@@ -101,8 +101,11 @@ from openhands.sdk.conversation.state import (
     ConversationState,
 )
 from openhands.sdk.conversation.title_utils import (
+    TitleCLIRunner,
     extract_message_text,
     generate_title_from_message,
+    generate_title_with_acp_cli,
+    run_title_cli,
 )
 from openhands.sdk.conversation.types import (
     PROJECT_TAG_KEY,
@@ -2997,6 +3000,10 @@ class AutoTitleSubscriber(Subscriber):
     # Where ``title_llm_profile`` is looked up; ``None`` leaves titling to the
     # agent's own LLM.
     llm_profile_store: LLMProfileStore | None = None
+    # Runs the one-shot CLI that titles an ACP conversation with no title
+    # LLM. default_factory keeps it an instance attribute (not a bound method)
+    # so tests can stub it.
+    acp_title_cli: TitleCLIRunner = field(default_factory=lambda: run_title_cli)
 
     async def __call__(self, event: Event) -> None:
         # Only act on incoming user messages
@@ -3015,30 +3022,47 @@ class AutoTitleSubscriber(Subscriber):
 
         # Precedence: title_llm_profile (if configured and loads) → agent.llm →
         # truncation. This keeps auto-titling non-breaking for consumers who
-        # don't configure title_llm_profile.
+        # don't configure title_llm_profile. An ACP agent's ``llm`` cannot be
+        # called, so without a profile it is titled by one call of its own CLI
+        # instead, and stays untitled if that fails (no truncation).
         conversation = self.service._conversation
         title_llm = await run_store(self._load_title_llm)
-        if title_llm is None:
-            title_llm = conversation.agent.llm if conversation else None
 
         # Surface an LLM failure during auto-titling to the UI (issue #16686);
         # generation itself stays non-fatal and falls back to truncation.
         def _on_title_error(exc: Exception) -> None:
             self.service._publish_error_event_sync(exc)
 
+        generate: Callable[[], str | None]
+        if (
+            title_llm is None
+            and conversation
+            and isinstance(conversation.agent, ACPAgent)
+        ):
+            generate = partial(
+                generate_title_with_acp_cli,
+                message_text,
+                conversation.agent.acp_command,
+                self.service.stored.prompt,
+                run_cli=self.acp_title_cli,
+            )
+        else:
+            if title_llm is None:
+                title_llm = conversation.agent.llm if conversation else None
+            generate = partial(
+                _generate_title_traced,
+                conversation,
+                message_text,
+                title_llm,
+                50,
+                _on_title_error,
+                self.service.stored.prompt,
+            )
+
         async def _generate_and_save() -> None:
             try:
                 loop = asyncio.get_running_loop()
-                title = await loop.run_in_executor(
-                    None,
-                    _generate_title_traced,
-                    conversation,
-                    message_text,
-                    title_llm,
-                    50,
-                    _on_title_error,
-                    self.service.stored.prompt,
-                )
+                title = await loop.run_in_executor(None, generate)
                 if title and self.service.stored.title is None:
                     await self.service.save_meta(
                         self.service.stored.model_copy(

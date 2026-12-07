@@ -1,6 +1,9 @@
 """Utility functions for generating conversation titles."""
 
+import os
 import re
+import subprocess
+import tempfile
 from collections.abc import Callable, Sequence
 from typing import Final
 
@@ -63,6 +66,23 @@ def strip_reasoning_blocks(text: str) -> str:
     return _UNCLOSED_REASONING.sub("", text)
 
 
+def _build_title_prompt(message: str, max_length: int, prompt: str | None) -> str:
+    """Fill the caller's title prompt template, or build the default prompt."""
+    template = (prompt or "").strip()
+    if template:
+        user_prompt = template.replace(
+            CONVERSATION_CONTENT_PLACEHOLDER, message
+        ).replace(MAX_LENGTH_PLACEHOLDER, str(max_length))
+        if CONVERSATION_CONTENT_PLACEHOLDER not in template:
+            user_prompt = f"{user_prompt}\n\nConversation content:\n{message}"
+        return user_prompt
+    return (
+        f"Generate a title (maximum {max_length} characters) "
+        f"for a conversation that starts with this message:\n\n"
+        f"{message}"
+    )
+
+
 def generate_title_with_llm(
     message: str,
     llm: LLM,
@@ -89,19 +109,7 @@ def generate_title_with_llm(
     Returns:
         Generated title, or None if LLM fails or returns empty response.
     """
-    template = (prompt or "").strip()
-    if template:
-        user_prompt = template.replace(
-            CONVERSATION_CONTENT_PLACEHOLDER, message
-        ).replace(MAX_LENGTH_PLACEHOLDER, str(max_length))
-        if CONVERSATION_CONTENT_PLACEHOLDER not in template:
-            user_prompt = f"{user_prompt}\n\nConversation content:\n{message}"
-    else:
-        user_prompt = (
-            f"Generate a title (maximum {max_length} characters) "
-            f"for a conversation that starts with this message:\n\n"
-            f"{message}"
-        )
+    user_prompt = _build_title_prompt(message, max_length, prompt)
 
     try:
         # Create messages for the LLM to generate a title
@@ -257,3 +265,141 @@ def generate_conversation_title(
         call_context=call_context,
         on_error=on_error,
     )
+
+
+# ACP agents have no callable LLM of their own (their ``llm`` is a sentinel),
+# so without a title LLM profile their conversation is named by a short,
+# separate call of the same agent's CLI, on the same subscription login.
+TITLE_CLI_TIMEOUT_SECONDS: Final[float] = 60.0
+TITLE_CLI_MAX_WORDS: Final[int] = 3
+
+TitleCLIRunner = Callable[[list[str], str, float], str]
+"""Runs ``command`` with ``prompt`` on stdin within ``timeout`` seconds and
+returns its stdout. Raises when the CLI is missing, fails or times out."""
+
+_TITLE_CLI_COMMANDS: Final[dict[str, list[str]]] = {
+    "claude": [
+        "claude",
+        "-p",
+        "--model",
+        "haiku",
+        "--tools",
+        "",
+        "--no-session-persistence",
+        "--setting-sources",
+        "",
+        "--strict-mcp-config",
+        "--system-prompt",
+        "You write concise conversation titles. Return only the title.",
+    ],
+    "codex": [
+        "codex",
+        "exec",
+        "--model",
+        "gpt-5.4-mini",
+        "-c",
+        'model_reasoning_effort="low"',
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-",
+    ],
+}
+
+# Launch-command basename prefixes of each ACP server, by the CLI it wraps.
+_ACP_SERVER_CLIS: Final[tuple[tuple[str, str], ...]] = (
+    ("claude-agent-acp", "claude"),
+    ("claude-code-acp", "claude"),
+    ("codex-acp", "codex"),
+)
+
+_TITLE_INSTRUCTION: Final[str] = (
+    "Return only the title, with no additional text, quotes, or explanations."
+)
+_TITLE_PREFIX = re.compile(r"^title\s*:\s*", re.IGNORECASE)
+_TITLE_WRAPPING: Final[str] = "\"'`«»“”‘’*"
+
+
+def acp_title_cli_command(acp_command: Sequence[str]) -> list[str] | None:
+    """The one-shot CLI command that titles a conversation of this ACP server.
+
+    ``claude-agent-acp`` / ``claude-code-acp`` map to ``claude -p`` on Haiku and
+    ``codex-acp`` to ``codex exec`` on a mini model. Each launch-command token
+    is reduced to its basename without an ``@version`` pin, as in
+    ``detect_acp_provider_by_command``. Any other server gives ``None``.
+    """
+    for token in acp_command:
+        base = token.rsplit("/", 1)[-1].lower()
+        at = base.rfind("@")
+        if at > 0:
+            base = base[:at]
+        for prefix, cli in _ACP_SERVER_CLIS:
+            if base.startswith(prefix):
+                return list(_TITLE_CLI_COMMANDS[cli])
+    return None
+
+
+def run_title_cli(command: list[str], prompt: str, timeout: float) -> str:
+    """Run a title CLI once, in an empty directory, and return its stdout.
+
+    ``CLAUDECODE`` is dropped from the environment: Claude Code refuses to
+    start while it is set, and it leaks in when the server itself was
+    started from a Claude Code session. Non-essential traffic (telemetry,
+    update checks) is turned off so the one-shot call starts faster.
+    """
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+    env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    with tempfile.TemporaryDirectory(prefix="oh-title-") as cwd:
+        result = subprocess.run(
+            command,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            check=False,
+        )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"{command[0]} exited with {result.returncode}: "
+            f"{result.stderr.strip()[-500:]}"
+        )
+    return result.stdout
+
+
+def _clean_cli_title(output: str) -> str | None:
+    """First non-empty line of the CLI's answer, unwrapped, capped in words."""
+    text = strip_reasoning_blocks(output)
+    line = next((ln.strip() for ln in text.splitlines() if ln.strip()), "")
+    line = _TITLE_PREFIX.sub("", line).strip().strip(_TITLE_WRAPPING).strip()
+    words = line.split()[:TITLE_CLI_MAX_WORDS]
+    return " ".join(words) or None
+
+
+def generate_title_with_acp_cli(
+    message: str,
+    acp_command: Sequence[str],
+    prompt: str | None = None,
+    max_length: int = 50,
+    *,
+    run_cli: TitleCLIRunner = run_title_cli,
+) -> str | None:
+    """Title an ACP conversation with one call of the agent's own CLI.
+
+    Returns ``None`` (no title) for an ACP server without a known CLI, or when
+    the CLI is missing, fails, times out or answers nothing.
+    """
+    command = acp_title_cli_command(acp_command)
+    if command is None:
+        logger.info("No title CLI for ACP command %s", list(acp_command))
+        return None
+    cli_prompt = (
+        f"{_build_title_prompt(message, max_length, prompt)}\n\n{_TITLE_INSTRUCTION}"
+    )
+    try:
+        output = run_cli(command, cli_prompt, TITLE_CLI_TIMEOUT_SECONDS)
+    except Exception as e:
+        logger.warning(f"Title CLI {command[0]!r} failed: {e}")
+        return None
+    return _clean_cli_title(output)

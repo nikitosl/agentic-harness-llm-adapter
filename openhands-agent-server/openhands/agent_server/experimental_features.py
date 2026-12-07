@@ -119,6 +119,18 @@ PROJECTS = ExperimentalFeatureDefinition(
     ),
 )
 
+# Read where an ACP agent is launched (finalize's ``acp_elicitation``), not a tool.
+ACP_QUESTIONS = ExperimentalFeatureDefinition(
+    key="acp_questions",
+    label="Questions from Claude Code and Codex",
+    description=(
+        "ACP agents such as Claude Code and Codex can ask you questions with "
+        "options, shown as a form you answer in the conversation; the agent "
+        "waits for your answer. Turned off, their questions are declined. "
+        "Applies to conversations started after you turn it on."
+    ),
+)
+
 EXPERIMENTAL_FEATURES: list[ExperimentalFeatureDefinition] = [
     CONVERSATION_REACTIONS,
     ASK_USER,
@@ -126,6 +138,7 @@ EXPERIMENTAL_FEATURES: list[ExperimentalFeatureDefinition] = [
     MESSAGE_EDITS,
     FACTORIES,
     PROJECTS,
+    ACP_QUESTIONS,
 ]
 
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, TypeVar, cast
+from typing import Any, Literal, TypeVar, cast
 from uuid import UUID, uuid4
 
 from pydantic import ValidationError
@@ -2360,6 +2360,26 @@ class EventService:
             keep_goal_loop=sender is not None,
         )
         return answer
+
+    def respond_elicitation(
+        self,
+        request_id: str,
+        action: Literal["accept", "decline", "cancel"],
+        content: dict[str, Any] | None = None,
+    ) -> None:
+        """Answer an ACP agent's pending form question.
+
+        The question waits inside the agent's running turn, which holds the
+        state lock, so this hands the answer to the agent without taking it;
+        the agent records the answer and continues the turn.
+
+        Raises:
+            ValueError: No such question is waiting, or the answer is invalid.
+        """
+        agent = self.get_conversation().agent
+        if not isinstance(agent, ACPAgent):
+            raise ValueError("That question is not waiting for an answer")
+        agent.respond_elicitation(request_id, action, content)
 
     def pending_ask(self, before: str | None = None) -> PendingAsk | None:
         """The agent's unanswered ``ask_user`` question, from the event log.

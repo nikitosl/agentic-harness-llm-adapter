@@ -2830,6 +2830,34 @@ describe('Auxiliary API clients', () => {
     });
   });
 
+  it('ConversationClient answers an ACP elicitation', async () => {
+    global.fetch = vi.fn().mockImplementation(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ success: true }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+    ) as typeof fetch;
+
+    const client = new ConversationClient({ host: 'http://example.com' });
+    await client.respondToElicitation('conv-1', 'q1', {
+      action: 'accept',
+      content: { question_0: 'Redis', question_1: ['Tests'] },
+    });
+    await client.respondToElicitation('conv-1', 'q1', { action: 'decline' });
+
+    const fetchMock = global.fetch as Mock;
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://example.com/api/conversations/conv-1/elicitations/q1/respond'
+    );
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      action: 'accept',
+      content: { question_0: 'Redis', question_1: ['Tests'] },
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ action: 'decline' });
+  });
+
   it('SettingsClient fetches and updates settings and secrets', async () => {
     const responses = [
       { agent_settings: { llm_model: 'gpt-4o' }, conversation_settings: {} },

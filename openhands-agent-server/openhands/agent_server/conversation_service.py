@@ -37,8 +37,10 @@ from openhands.agent_server.exceptions import (
     UnavailableAgentTool,
 )
 from openhands.agent_server.experimental_features import (
+    ACP_QUESTIONS,
     experimental_feature_tools,
     host_experimental_features,
+    is_enabled,
 )
 from openhands.agent_server.launch import (
     is_codex_source,
@@ -1803,6 +1805,7 @@ class ConversationService:
                 experimental_feature_tools=experimental_feature_tools(
                     experimental_features
                 ),
+                acp_elicitation=is_enabled(experimental_features, ACP_QUESTIONS.key),
                 project_role=project_role,
                 load_memory=load_memory,
                 managed_secrets=(

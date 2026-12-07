@@ -503,6 +503,21 @@ class AskUserAnswerRequest(BaseModel):
     )
 
 
+class ElicitationResponseRequest(BaseModel):
+    """The person's answer to an ACP agent's pending form question."""
+
+    action: Literal["accept", "decline", "cancel"] = Field(
+        description=(
+            "`accept` with the filled-in `content`, `decline` to not answer, "
+            "`cancel` to withdraw the question."
+        )
+    )
+    content: dict[str, str | int | float | bool | list[str]] | None = Field(
+        default=None,
+        description="The form's values by field name; required with `accept`.",
+    )
+
+
 class ConfirmationResponseRequest(BaseModel):
     """Payload to accept or reject a pending action."""
 

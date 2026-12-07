@@ -70,6 +70,7 @@ def finalize(
     extra_suffixes: Sequence[str] = (),
     client_tools: Sequence[Tool] = (),
     experimental_feature_tools: Sequence[Tool] = (),
+    acp_elicitation: bool = False,
     project_role: ProjectRole | None = None,
     load_memory: bool = False,
     managed_secrets: Collection[str] = (),
@@ -85,6 +86,9 @@ def finalize(
     ``experimental_feature_tools`` are tools the user turned on through a feature flag.
     Only an OpenHands :class:`~openhands.sdk.agent.Agent` gets them: an ACP
     agent runs its own tools, so it is left as it is.
+
+    ``acp_elicitation`` lets an ACP agent ask the person questions through
+    form elicitations; an OpenHands agent ignores it.
 
     ``project_role`` is set only by the agent server, for the coordinator and
     workers of a project; no launch request carries it.
@@ -118,6 +122,8 @@ def finalize(
         agent = _with_client_tools(agent, client_tools)
     if experimental_feature_tools and not isinstance(agent, ACPAgent):
         agent = _with_client_tools(agent, experimental_feature_tools)
+    if acp_elicitation and isinstance(agent, ACPAgent):
+        agent = agent.model_copy(update={"acp_elicitation": True})
     return LaunchedAgent(agent=agent, profile=profile, _token=_FINALIZE_TOKEN)
 
 

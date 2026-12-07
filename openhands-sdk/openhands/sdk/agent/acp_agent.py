@@ -35,6 +35,7 @@ from collections.abc import (
     Callable,
     Collection,
     Generator,
+    Iterable,
     Sequence,
 )
 from concurrent.futures import Future
@@ -45,15 +46,22 @@ from acp.client.connection import ClientSideConnection
 from acp.exceptions import RequestError as ACPRequestError
 from acp.meta import AGENT_METHODS
 from acp.schema import (
+    AcceptElicitationResponse,
     AcpMcpServer,
     AgentMessageChunk,
     AgentThoughtChunk,
     AllowedOutcome,
+    CancelElicitationResponse,
+    ClientCapabilities,
     ConnectMcpResponse,
     CreateElicitationResponse,
     CreateTerminalResponse,
     DeclineElicitationResponse,
     DisconnectMcpResponse,
+    ElicitationCapabilities,
+    ElicitationFormCapabilities,
+    ElicitationFormRequestMode,
+    ElicitationFormSessionMode,
     ElicitationMode,
     EnvVariable,
     HttpHeader,
@@ -121,12 +129,16 @@ from openhands.sdk.credential import (
     VersionedCredentialBinding,
 )
 from openhands.sdk.event import (
+    ACPElicitationRequestEvent,
+    ACPElicitationResponseEvent,
     ACPToolCallEvent,
     ActionEvent,
+    Event,
     MessageEvent,
     ObservationEvent,
     SystemPromptEvent,
 )
+from openhands.sdk.event.acp_elicitation import ElicitationAction
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.llm import LLM, ImageContent, Message, MessageToolCall, TextContent
 from openhands.sdk.logger import get_logger
@@ -1469,6 +1481,15 @@ class _OpenHandsACPBridge:
         self._fork_lock = threading.Lock()
         self._fork_session_id: str | None = None
         self._fork_accumulated_text: list[str] = []
+        # Form elicitations waiting for the person, by the id of their
+        # ACPElicitationRequestEvent (see create_elicitation). Answered from
+        # API threads, so guarded by a lock and settled on the portal loop.
+        self.elicitation_enabled = False
+        self._elicitations_lock = threading.Lock()
+        self._pending_elicitations: dict[
+            str,
+            tuple[asyncio.AbstractEventLoop, asyncio.Future[CreateElicitationResponse]],
+        ] = {}
 
     def reset(self) -> None:
         self.accumulated_text.clear()
@@ -1503,8 +1524,11 @@ class _OpenHandsACPBridge:
         Drives the prompt idle-timeout: any streamed token, thought, tool-call
         start/progress, or usage update from the ACP server resets the clock,
         so a steadily-progressing agent never trips the deadline while a
-        genuinely silent (hung) server still does.
+        genuinely silent (hung) server still does. A server waiting for the
+        person to answer its question is not idle.
         """
+        if self._pending_elicitations:
+            return 0.0
         return time.monotonic() - self._last_activity_monotonic
 
     def prepare_usage_sync(self, session_id: str) -> asyncio.Event:
@@ -1809,17 +1833,111 @@ class _OpenHandsACPBridge:
 
     async def create_elicitation(
         self,
-        message: str,  # noqa: ARG002
-        mode: ElicitationMode,  # noqa: ARG002
+        message: str,
+        mode: ElicitationMode,
         **kwargs: Any,  # noqa: ARG002
     ) -> CreateElicitationResponse:
-        """Decline elicitation requests; the headless bridge has no user to ask.
+        """Ask the person a form question and wait for the answer.
 
-        Added to the ``Client`` protocol in agent-client-protocol 0.12.x. None
-        of the pinned ACP providers elicit during a headless turn, so this is a
-        defensive default rather than an exercised code path.
+        With ``elicitation_enabled`` off, outside a turn, or for a URL
+        elicitation, decline as a headless bridge must. Otherwise record an
+        :class:`ACPElicitationRequestEvent`, wait for
+        :meth:`respond_elicitation` (or a cancel), and record the
+        :class:`ACPElicitationResponseEvent` before returning it to the server.
+        Both events go through this turn's ``on_event`` on the portal thread,
+        like the turn's tool calls.
         """
-        return DeclineElicitationResponse(action="decline")
+        on_event = self.on_event
+        is_form = isinstance(
+            mode, ElicitationFormSessionMode | ElicitationFormRequestMode
+        )
+        if not self.elicitation_enabled or on_event is None or not is_form:
+            return DeclineElicitationResponse(action="decline")
+        request = ACPElicitationRequestEvent(
+            message=self._mask_value(message),
+            requested_schema=self._mask_value(
+                mode.requested_schema.model_dump(
+                    mode="json", by_alias=True, exclude_none=True
+                )
+            ),
+            tool_call_id=(
+                mode.tool_call_id
+                if isinstance(mode, ElicitationFormSessionMode)
+                else None
+            ),
+        )
+        loop = asyncio.get_running_loop()
+        answer: asyncio.Future[CreateElicitationResponse] = loop.create_future()
+        with self._elicitations_lock:
+            self._pending_elicitations[request.id] = (loop, answer)
+        response: CreateElicitationResponse = CancelElicitationResponse()
+        try:
+            on_event(request)
+            response = await answer
+            return response
+        finally:
+            with self._elicitations_lock:
+                self._pending_elicitations.pop(request.id, None)
+            self.arm_activity_clock()
+            action: ElicitationAction = "cancel"
+            content = None
+            if isinstance(response, AcceptElicitationResponse):
+                action = "accept"
+                content = response.model_dump(mode="json")["content"]
+            elif isinstance(response, DeclineElicitationResponse):
+                action = "decline"
+            try:
+                on_event(
+                    ACPElicitationResponseEvent(
+                        request_id=request.id, action=action, content=content
+                    )
+                )
+            except Exception:
+                logger.debug("on_event callback failed", exc_info=True)
+
+    def respond_elicitation(
+        self,
+        request_id: str,
+        action: ElicitationAction,
+        content: dict[str, Any] | None = None,
+    ) -> None:
+        """Answer a pending question; safe to call from any thread.
+
+        Raises:
+            ValueError: The question is not waiting for an answer, or an
+                accepted answer has no valid content.
+        """
+        if action == "accept":
+            if content is None:
+                raise ValueError("An accepted answer needs the form's content")
+            response: CreateElicitationResponse = AcceptElicitationResponse(
+                content=content  # pyright: ignore[reportArgumentType]
+            )
+        elif action == "decline":
+            response = DeclineElicitationResponse()
+        else:
+            response = CancelElicitationResponse()
+        with self._elicitations_lock:
+            pending = self._pending_elicitations.pop(request_id, None)
+        if pending is None:
+            raise ValueError("That question is not waiting for an answer")
+        loop, answer = pending
+
+        def _settle() -> None:
+            if not answer.done():
+                answer.set_result(response)
+
+        loop.call_soon_threadsafe(_settle)
+
+    def pending_elicitation_ids(self) -> list[str]:
+        with self._elicitations_lock:
+            return list(self._pending_elicitations)
+
+    def cancel_pending_elicitations(self) -> None:
+        """Withdraw every pending question (interrupt, new message, shutdown)."""
+        for request_id in self.pending_elicitation_ids():
+            with contextlib.suppress(ValueError, RuntimeError):
+                self.respond_elicitation(request_id, "cancel")
 
     async def complete_elicitation(
         self,
@@ -2071,6 +2189,18 @@ class ACPAgent(AgentBase):
             "shared HOME is already private, and relocating it would hide a "
             "pre-existing interactive login. Downstream policy decides when to "
             "enable it; the SDK owns where the root lives."
+        ),
+    )
+
+    acp_elicitation: bool = Field(
+        default=False,
+        description=(
+            "Let the ACP server ask the person questions through form "
+            "elicitations (Claude Code's AskUserQuestion, Codex's "
+            "request_user_input). Off, the client does not advertise form "
+            "elicitation and declines any request, as a headless client must. "
+            "On, each question is recorded as an ACPElicitationRequestEvent and "
+            "the turn waits for respond_elicitation()."
         ),
     )
 
@@ -2670,6 +2800,8 @@ class ACPAgent(AgentBase):
                 tools=[],
             )
         )
+        if self.acp_elicitation:
+            self._cancel_orphaned_elicitations(state.events, on_event)
 
     def _skill_directories(self) -> list[str] | None:
         if self._skills_root and self._additional_directories_supported:
@@ -3177,6 +3309,7 @@ class ACPAgent(AgentBase):
         # session updates AND for ask_agent() forks, which run on the shared
         # client and may fire while no step()/astep() turn is active.
         client.mask = state.secret_registry.mask_secrets_in_output
+        client.elicitation_enabled = self.acp_elicitation
         self._bind_file_credential_masking()
 
         # Build the subprocess environment. Precedence, highest first:
@@ -3357,7 +3490,10 @@ class ACPAgent(AgentBase):
             self._stderr_log_task = stderr_log_task
 
             # Initialize the protocol and discover server identity
-            init_response = await conn.initialize(protocol_version=1)
+            init_response = await conn.initialize(
+                protocol_version=1,
+                client_capabilities=self._acp_client_capabilities(),
+            )
             agent_name = ""
             agent_version = ""
             if init_response.agent_info is not None:
@@ -3784,6 +3920,7 @@ class ACPAgent(AgentBase):
 
     async def _arequest_session_cancel(self) -> None:
         """Async variant of _request_session_cancel that waits for cancel send."""
+        self._cancel_pending_elicitations()
         if self._conn is None or self._executor is None or self._session_id is None:
             return
         conn = self._conn
@@ -3891,8 +4028,56 @@ class ACPAgent(AgentBase):
             self._restart_session_after_drain_timeout, state, on_event
         )
 
+    def _acp_client_capabilities(self) -> ClientCapabilities | None:
+        """Advertise form elicitation when the person can be asked."""
+        if not self.acp_elicitation:
+            return None
+        return ClientCapabilities(
+            elicitation=ElicitationCapabilities(form=ElicitationFormCapabilities())
+        )
+
+    def respond_elicitation(
+        self,
+        request_id: str,
+        action: ElicitationAction,
+        content: dict[str, Any] | None = None,
+    ) -> None:
+        """Answer the ACP server's pending question ``request_id``.
+
+        Does not take the conversation state lock: the question waits inside
+        the running turn, which holds it.
+
+        Raises:
+            ValueError: The question is not waiting for an answer, or an
+                accepted answer has no valid content.
+        """
+        if self._client is None:
+            raise ValueError("That question is not waiting for an answer")
+        self._client.respond_elicitation(request_id, action, content)
+
+    def _cancel_pending_elicitations(self) -> None:
+        if self._client is not None:
+            self._client.cancel_pending_elicitations()
+
+    @staticmethod
+    def _cancel_orphaned_elicitations(
+        events: Iterable[Event], on_event: ConversationCallbackType
+    ) -> None:
+        """Close questions a restart left without an answer, as cancelled."""
+        unanswered: dict[str, None] = {}
+        for event in events:
+            if isinstance(event, ACPElicitationRequestEvent):
+                unanswered[event.id] = None
+            elif isinstance(event, ACPElicitationResponseEvent):
+                unanswered.pop(event.request_id, None)
+        for request_id in unanswered:
+            on_event(
+                ACPElicitationResponseEvent(request_id=request_id, action="cancel")
+            )
+
     def _request_session_cancel(self) -> None:
         """Ask the ACP server to cancel the active session prompt."""
+        self._cancel_pending_elicitations()
         if self._conn is None or self._executor is None or self._session_id is None:
             return
         conn = self._conn
@@ -4989,6 +5174,7 @@ class ACPAgent(AgentBase):
         self._raise_first_file_credential_failure("restart", failures)
 
     def _shutdown_runtime(self, *, discard_bindings: bool) -> dict[str, Exception]:
+        self._cancel_pending_elicitations()
         failures: dict[str, Exception] = {}
         if self._conn is not None and self._executor is not None:
             conn = self._conn

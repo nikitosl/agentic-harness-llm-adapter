@@ -164,3 +164,25 @@ async def test_an_openhands_agent_has_no_questions_to_answer(client, service, tm
     response = await client.post(_url(cid, "q"), json={"action": "decline"})
 
     assert response.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_conversation_info_shows_a_question_waiting_for_an_answer(
+    client, service, tmp_path
+):
+    cid = await _start(service, tmp_path, ACPAgent(acp_command=["echo"]))
+
+    async def waiting() -> tuple[bool, bool]:
+        info = await service.get_conversation(cid)
+        page = await service.search_conversations()
+        [row] = [item for item in page.items if item.id == cid]
+        assert info is not None
+        return info.waiting_for_answer, row.waiting_for_answer
+
+    assert await waiting() == (False, False)
+    task, request_id = await _ask(service, cid)
+    assert await waiting() == (True, True)
+
+    await client.post(_url(cid, request_id), json={"action": "decline"})
+    await asyncio.wait_for(task, 1)
+    assert await waiting() == (False, False)

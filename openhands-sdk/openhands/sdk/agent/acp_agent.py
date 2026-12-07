@@ -4064,6 +4064,12 @@ class ACPAgent(AgentBase):
             raise ValueError("That question is not waiting for an answer")
         self._client.respond_elicitation(request_id, action, content)
 
+    def pending_elicitation_ids(self) -> list[str]:
+        """Ids of the questions waiting for the person's answer."""
+        if self._client is None:
+            return []
+        return self._client.pending_elicitation_ids()
+
     def _cancel_pending_elicitations(self) -> None:
         if self._client is not None:
             self._client.cancel_pending_elicitations()

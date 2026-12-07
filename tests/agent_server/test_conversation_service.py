@@ -4152,6 +4152,64 @@ class TestAutoTitle:
         assert mock_llm_title.call_args.args[1] is profile_llm
         assert service.stored.title == "Profile Title"
 
+    def _make_acp_service(self, prompt: str | None = None) -> AsyncMock:
+        service = self._make_service(prompt=prompt)
+        service._conversation.agent = ACPAgent(
+            acp_command=["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
+        )
+        return service
+
+    @pytest.mark.asyncio
+    async def test_autotitle_acp_agent_titles_via_agent_cli(self):
+        """ACP agent without a title profile: the agent's CLI names it."""
+        service = self._make_acp_service(prompt="1-3 words: {conversation_content}")
+        calls: list[tuple[list[str], str]] = []
+
+        def fake_cli(command: list[str], prompt: str, timeout: float) -> str:
+            calls.append((command, prompt))
+            return "Login Bug Fix"
+
+        subscriber = AutoTitleSubscriber(service=service, acp_title_cli=fake_cli)
+        await subscriber(self._user_message_event("Fix the login bug"))
+        await self._drain_title_task(lambda: service.stored.title is not None)
+
+        assert service.stored.title == "Login Bug Fix"
+        assert calls[0][0][0] == "claude"
+        assert "1-3 words: Fix the login bug" in calls[0][1]
+
+    @pytest.mark.asyncio
+    async def test_autotitle_acp_agent_cli_failure_leaves_title_unset(self):
+        """No truncated first-words title when the CLI cannot name it."""
+        service = self._make_acp_service()
+
+        def failing_cli(*_):
+            raise FileNotFoundError("claude")
+
+        subscriber = AutoTitleSubscriber(service=service, acp_title_cli=failing_cli)
+        await subscriber(self._user_message_event("Fix the login bug"))
+        await self._drain_title_task(max_iterations=10)
+
+        assert service.stored.title is None
+        service.save_meta.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_autotitle_acp_agent_prefers_title_profile_over_cli(self):
+        service = self._make_acp_service()
+        service.stored.title_llm_profile = "cheap-model"
+        profile_store = MagicMock(spec=LLMProfileStore)
+        profile_store.load.return_value = LLM(model="gpt-4o-mini", usage_id="t")
+        cli = MagicMock()
+
+        with patch(self._TITLE_WITH_LLM_PATH, return_value="Profile Title"):
+            subscriber = AutoTitleSubscriber(
+                service=service, llm_profile_store=profile_store, acp_title_cli=cli
+            )
+            await subscriber(self._user_message_event())
+            await self._drain_title_task(lambda: service.stored.title is not None)
+
+        assert service.stored.title == "Profile Title"
+        cli.assert_not_called()
+
     @pytest.mark.asyncio
     async def test_autotitle_integration_routes_through_profile_store(
         self, tmp_path, monkeypatch, request

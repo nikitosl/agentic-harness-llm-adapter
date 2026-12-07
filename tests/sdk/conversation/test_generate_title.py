@@ -642,7 +642,10 @@ def test_acp_title_cli_command_uses_small_models():
     assert claude is not None and claude[:2] == ["claude", "-p"]
     assert claude[claude.index("--model") + 1] == "haiku"
     assert codex is not None and codex[:2] == ["codex", "exec"]
-    assert codex[codex.index("--model") + 1] == "gpt-5.4-mini"
+    # A ChatGPT login rejects API-only models such as gpt-5.4-mini, so Codex
+    # keeps the account's configured model and only lowers reasoning effort.
+    assert "--model" not in codex
+    assert 'model_reasoning_effort="low"' in codex
 
 
 def test_generate_title_with_acp_cli_fills_prompt_template_and_cleans_title():
@@ -708,6 +711,9 @@ def test_generate_title_with_acp_cli_unknown_server_does_not_call_cli():
 
 def test_run_title_cli_feeds_prompt_on_stdin_and_drops_nesting_marker(monkeypatch):
     monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setattr(
+        "openhands.sdk.conversation.title_utils.shutil.which", lambda _: None
+    )
     with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
         run.return_value = MagicMock(returncode=0, stdout="Title\n", stderr="")
 
@@ -727,3 +733,36 @@ def test_run_title_cli_raises_on_nonzero_exit():
 
         with pytest.raises(RuntimeError, match="not logged in"):
             run_title_cli(["claude", "-p"], "p", 60)
+
+
+def test_run_title_cli_finds_codex_bundled_with_chatgpt(monkeypatch):
+    bundled = (
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/"
+        "CodexCLI.app/Contents/MacOS/codex"
+    )
+    monkeypatch.setattr(
+        "openhands.sdk.conversation.title_utils.shutil.which", lambda _: None
+    )
+    monkeypatch.setattr(
+        "openhands.sdk.conversation.title_utils.os.access",
+        lambda path, _mode: path == bundled,
+    )
+    with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout="Title\n", stderr="")
+
+        run_title_cli(["codex", "exec", "-"], "p", 60)
+
+    assert run.call_args.args[0] == [bundled, "exec", "-"]
+
+
+def test_run_title_cli_prefers_the_cli_on_path(monkeypatch):
+    monkeypatch.setattr(
+        "openhands.sdk.conversation.title_utils.shutil.which",
+        lambda name: f"/usr/local/bin/{name}",
+    )
+    with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout="Title\n", stderr="")
+
+        run_title_cli(["codex", "exec", "-"], "p", 60)
+
+    assert run.call_args.args[0] == ["/usr/local/bin/codex", "exec", "-"]

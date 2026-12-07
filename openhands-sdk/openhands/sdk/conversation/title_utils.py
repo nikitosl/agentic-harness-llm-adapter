@@ -2,6 +2,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Sequence
@@ -292,11 +293,11 @@ _TITLE_CLI_COMMANDS: Final[dict[str, list[str]]] = {
         "--system-prompt",
         "You write concise conversation titles. Return only the title.",
     ],
+    # A ChatGPT login rejects API-only models, so Codex keeps the account's
+    # configured model and only lowers its reasoning effort.
     "codex": [
         "codex",
         "exec",
-        "--model",
-        "gpt-5.4-mini",
         "-c",
         'model_reasoning_effort="low"',
         "--skip-git-repo-check",
@@ -304,6 +305,15 @@ _TITLE_CLI_COMMANDS: Final[dict[str, list[str]]] = {
         "read-only",
         "-",
     ],
+}
+
+# Where a CLI lives when it is installed without being put on PATH: the
+# ChatGPT desktop app bundles Codex.
+_CLI_BUNDLED_PATHS: Final[dict[str, tuple[str, ...]]] = {
+    "codex": (
+        "/Applications/ChatGPT.app/Contents/Resources/codex-cli/"
+        "CodexCLI.app/Contents/MacOS/codex",
+    ),
 }
 
 # Launch-command basename prefixes of each ACP server, by the CLI it wraps.
@@ -324,7 +334,7 @@ def acp_title_cli_command(acp_command: Sequence[str]) -> list[str] | None:
     """The one-shot CLI command that titles a conversation of this ACP server.
 
     ``claude-agent-acp`` / ``claude-code-acp`` map to ``claude -p`` on Haiku and
-    ``codex-acp`` to ``codex exec`` on a mini model. Each launch-command token
+    ``codex-acp`` to ``codex exec`` at low reasoning effort. Each launch-command token
     is reduced to its basename without an ``@version`` pin, as in
     ``detect_acp_provider_by_command``. Any other server gives ``None``.
     """
@@ -339,6 +349,17 @@ def acp_title_cli_command(acp_command: Sequence[str]) -> list[str] | None:
     return None
 
 
+def _resolve_cli(name: str) -> str:
+    """The CLI on PATH, else a known bundled copy, else the bare name."""
+    found = shutil.which(name)
+    if found:
+        return found
+    return next(
+        (path for path in _CLI_BUNDLED_PATHS.get(name, ()) if os.access(path, os.X_OK)),
+        name,
+    )
+
+
 def run_title_cli(command: list[str], prompt: str, timeout: float) -> str:
     """Run a title CLI once, in an empty directory, and return its stdout.
 
@@ -351,7 +372,7 @@ def run_title_cli(command: list[str], prompt: str, timeout: float) -> str:
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
     with tempfile.TemporaryDirectory(prefix="oh-title-") as cwd:
         result = subprocess.run(
-            command,
+            [_resolve_cli(command[0]), *command[1:]],
             input=prompt,
             capture_output=True,
             text=True,

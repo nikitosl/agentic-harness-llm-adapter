@@ -175,6 +175,7 @@ async def test_every_feature_is_listed_and_off(client):
         ("message_edits", False),
         ("factories", False),
         ("projects", False),
+        ("acp_questions", False),
     ]
 
 
@@ -208,6 +209,59 @@ def test_feature_tools_follow_the_flags():
 
 def _runtime() -> LaunchRuntime:
     return LaunchRuntime(acp_skill_sourcing="native", browser_available=False)
+
+
+def test_acp_questions_give_no_tools():
+    assert experimental_feature_tools({"acp_questions": True}) == []
+
+
+def test_finalize_lets_only_acp_agents_ask_through_forms():
+    agent = Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+    acp = ACPAgent(acp_command=["echo"])
+
+    assert not finalize(acp, _runtime()).agent.acp_elicitation  # type: ignore[union-attr]
+    launched_acp = finalize(acp, _runtime(), acp_elicitation=True)
+    launched = finalize(agent, _runtime(), acp_elicitation=True)
+
+    assert launched_acp.agent.acp_elicitation  # type: ignore[union-attr]
+    assert launched.agent == agent.model_copy(update={"tools": launched.agent.tools})
+
+
+@pytest.mark.asyncio
+async def test_new_acp_conversations_ask_through_forms_only_while_on(
+    tmp_path, server_stores, monkeypatch
+):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    monkeypatch.setattr(ACPAgent, "init_state", lambda self, state, on_event: None)
+
+    def request() -> StartConversationRequest:
+        return StartConversationRequest(
+            agent=ACPAgent(acp_command=["echo"]),
+            workspace=LocalWorkspace(working_dir=str(workspace)),
+        )
+
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations", stores=server_stores
+    ) as service:
+        off, _ = await service.start_conversation(request())
+
+        def turn_on(settings: PersistedSettings) -> PersistedSettings:
+            settings.experimental_features = {"acp_questions": True}
+            return settings
+
+        server_stores.settings.update(turn_on)
+        on, _ = await service.start_conversation(request())
+
+        flags = {}
+        for info in (off, on):
+            event_service = await service.get_event_service(info.id)
+            assert event_service is not None
+            agent = event_service.get_conversation().agent
+            assert isinstance(agent, ACPAgent)
+            flags[info.id] = agent.acp_elicitation
+
+    assert flags == {off.id: False, on.id: True}
 
 
 def test_finalize_adds_feature_tools_to_openhands_agents_only():

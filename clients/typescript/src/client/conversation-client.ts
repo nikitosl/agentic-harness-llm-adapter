@@ -301,6 +301,27 @@ export class ConversationClient {
     return response.data;
   }
 
+  /**
+   * Answer an ACP agent's pending question (an `ACPElicitationRequestEvent`):
+   * `accept` with the form's `content`, `decline`, or `cancel`. The agent waits
+   * inside its turn and records the answer as an `ACPElicitationResponseEvent`.
+   * The server answers 400 when the question is no longer pending.
+   */
+  async respondToElicitation(
+    conversationId: string,
+    requestId: string,
+    answer: {
+      action: 'accept' | 'decline' | 'cancel';
+      content?: Record<string, string | number | boolean | string[]> | null;
+    }
+  ): Promise<Success> {
+    const response = await this.client.post<Success>(
+      `/api/conversations/${conversationId}/elicitations/${requestId}/respond`,
+      answer
+    );
+    return response.data;
+  }
+
   async pauseConversation(conversationId: string): Promise<Success> {
     const response = await this.client.post<Success>(
       `/api/conversations/${conversationId}/pause`,

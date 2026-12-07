@@ -35,6 +35,7 @@ from openhands.agent_server.message_sender import SenderError, sender_message_li
 from openhands.agent_server.models import (
     AskUserAnswerRequest,
     ConfirmationResponseRequest,
+    ElicitationResponseRequest,
     EventSortOrder,
     ReactionRequest,
     SendMessageRequest,
@@ -562,8 +563,46 @@ async def answer_ask_user(
             raise Invalid(str(exc))
 
 
+elicitation_router = APIRouter(
+    prefix="/conversations/{conversation_id}/elicitations", tags=["Events"]
+)
+
+
+@elicitation_router.post(
+    "/{request_id}/respond",
+    responses=error_responses(
+        {
+            Invalid: "That question is not waiting for an answer",
+            NotFound: "Item not found",
+        }
+    ),
+)
+async def respond_to_elicitation(
+    request_id: str,
+    request: ElicitationResponseRequest,
+    event_service: EventService = Depends(get_event_service),
+) -> Success:
+    """Answer an ACP agent's pending question (`ACPElicitationRequestEvent`).
+
+    `accept` with the form's `content`, `decline`, or `cancel`. The agent is
+    waiting inside its turn: it records an `ACPElicitationResponseEvent`,
+    which clients use to show the question as answered, and continues. A
+    question already answered or withdrawn (interrupt, a new message, a
+    restart) is refused (400). Conversations started with the
+    `acp_questions` feature on can ask.
+    """
+    try:
+        event_service.respond_elicitation(request_id, request.action, request.content)
+    except ServiceInactive:
+        raise
+    except ValueError as exc:
+        raise Invalid(str(exc))
+    return Success()
+
+
 event_router = APIRouter()
 event_router.include_router(event_read_router)
 event_router.include_router(event_write_router)
 event_router.include_router(reaction_router)
 event_router.include_router(ask_user_router)
+event_router.include_router(elicitation_router)

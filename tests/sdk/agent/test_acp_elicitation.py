@@ -13,6 +13,7 @@ from acp.schema import (
     ElicitationFormSessionMode,
 )
 
+import openhands.sdk.agent.acp_agent as acp_agent_module
 from openhands.sdk.agent.acp_agent import ACPAgent, _OpenHandsACPBridge
 from openhands.sdk.event import (
     ACPElicitationRequestEvent,
@@ -279,3 +280,21 @@ def test_events_round_trip():
     assert Event.model_validate_json(answer.model_dump_json()) == answer
     assert request.source == "agent"
     assert answer.source == "user"
+
+
+def test_elicitations_need_the_unstable_protocol_on_the_connection(monkeypatch):
+    """ACP routes `elicitation/create` only on a connection with the unstable
+    protocol on; without it the server's question fails as method-not-found."""
+    made: list[dict] = []
+    monkeypatch.setattr(
+        acp_agent_module,
+        "_ACPClientConnection",
+        lambda *args, **kwargs: made.append(kwargs),
+    )
+
+    ACPAgent(acp_command=["x"], acp_elicitation=True)._open_acp_connection(
+        "client", "writer", "reader"
+    )
+    ACPAgent(acp_command=["x"])._open_acp_connection("client", "writer", "reader")
+
+    assert made == [{"use_unstable_protocol": True}, {"use_unstable_protocol": False}]

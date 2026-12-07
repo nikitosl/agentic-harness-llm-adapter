@@ -3471,7 +3471,7 @@ class ACPAgent(AgentBase):
                 _log_acp_subprocess_stderr(process.stderr)
             )
 
-            conn = _ACPClientConnection(
+            conn = self._open_acp_connection(
                 client,
                 process.stdin,  # write to subprocess
                 filtered_reader,  # read filtered output
@@ -4026,6 +4026,15 @@ class ACPAgent(AgentBase):
         # initial _ensure_agent_ready() path.
         await asyncio.to_thread(
             self._restart_session_after_drain_timeout, state, on_event
+        )
+
+    def _open_acp_connection(
+        self, client: Any, writer: Any, reader: Any
+    ) -> _ACPClientConnection:
+        """Connect to the ACP server; elicitation is UNSTABLE in ACP, so the
+        connection routes ``elicitation/create`` only with that protocol on."""
+        return _ACPClientConnection(
+            client, writer, reader, use_unstable_protocol=self.acp_elicitation
         )
 
     def _acp_client_capabilities(self) -> ClientCapabilities | None:

@@ -455,6 +455,22 @@ def _compose_conversation_info(
     )
 
 
+def _with_waiting_for_answer(
+    info: ConversationInfo, event_service: EventService | None
+) -> ConversationInfo:
+    """Mark a live conversation whose ACP agent waits for an answer.
+
+    Listing rows come from the persisted snapshot, which has no pending
+    questions, so the flag is read from the live agent without the state lock.
+    """
+    if event_service is None or not event_service.is_open():
+        return info
+    agent = event_service.get_conversation().agent
+    if not isinstance(agent, ACPAgent) or not agent.pending_elicitation_ids():
+        return info
+    return info.model_copy(update={"waiting_for_answer": True})
+
+
 def _compose_conversation_info_sync(
     stored: StoredConversation,
     state: ConversationState,
@@ -1264,8 +1280,11 @@ class ConversationService:
                 execution_status=state.execution_status,
             )
             self._conversation_records[conversation_id] = record
-            return _compose_conversation_info(
-                event_service.stored, state, self._children_of(conversation_id)
+            return _with_waiting_for_answer(
+                _compose_conversation_info(
+                    event_service.stored, state, self._children_of(conversation_id)
+                ),
+                event_service,
             )
         item = await self._catalog_item(conversation_id, record)
         return item if isinstance(item, ConversationInfo) else None
@@ -1281,7 +1300,11 @@ class ConversationService:
                 conversation_id, record, children_index
             )
             if info is not None:
-                return info
+                # _conversation_info raised already if the services are gone.
+                assert self._event_services is not None
+                return _with_waiting_for_answer(
+                    info, self._event_services.get(conversation_id)
+                )
         except (OSError, ValueError, TypeError):
             pass
         return BrokenConversationInfo(

@@ -405,6 +405,13 @@ class ConversationInfo(_ConversationInfoBase):
             "this when the hosting server manages runtime lifecycle."
         ),
     )
+    waiting_for_answer: bool = Field(
+        default=False,
+        description=(
+            "An ACP agent's form question is waiting for the person's answer. "
+            "The execution status stays ``running`` meanwhile."
+        ),
+    )
 
 
 class BrokenConversationInfo(BaseModel):

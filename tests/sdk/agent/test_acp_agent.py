@@ -10696,3 +10696,92 @@ if sys.argv[3] == "False":
                 except BlockingIOError:
                     with suppress(ProcessLookupError):
                         os.kill(child_pid, signal.SIGKILL)
+
+
+# ---------------------------------------------------------------------------
+# Plan updates (Claude Code TodoWrite / Codex update_plan)
+# ---------------------------------------------------------------------------
+
+
+def _mk_plan(*entries: tuple[str, str, str]) -> Any:
+    from acp.schema import AgentPlanUpdate, PlanEntry
+
+    return AgentPlanUpdate(
+        session_update="plan",
+        entries=[
+            PlanEntry(content=content, status=status, priority=priority)  # type: ignore[arg-type]
+            for content, status, priority in entries
+        ],
+    )
+
+
+class TestACPPlanEvent:
+    @pytest.mark.asyncio
+    async def test_plan_update_emits_plan_event_with_full_entry_list(self):
+        from openhands.sdk.event import ACPPlanEvent
+
+        client = _OpenHandsACPBridge()
+        events: list[Any] = []
+        client.on_event = events.append
+
+        await client.session_update(
+            "s1",
+            _mk_plan(
+                ("Read the code", "completed", "high"),
+                ("Write tests", "in_progress", "medium"),
+                ("Ship it", "pending", "low"),
+            ),
+        )
+
+        assert len(events) == 1
+        event = events[0]
+        assert isinstance(event, ACPPlanEvent)
+        assert event.source == "agent"
+        assert [e.model_dump() for e in event.entries] == [
+            {"content": "Read the code", "status": "completed", "priority": "high"},
+            {"content": "Write tests", "status": "in_progress", "priority": "medium"},
+            {"content": "Ship it", "status": "pending", "priority": "low"},
+        ]
+
+    @pytest.mark.asyncio
+    async def test_plan_update_masks_entry_content(self):
+        client = _OpenHandsACPBridge()
+        client.mask = _redacting_mask
+        events: list[Any] = []
+        client.on_event = events.append
+
+        await client.session_update(
+            "s1", _mk_plan(("Export SEKRET to env", "pending", "high"))
+        )
+
+        assert events[0].entries[0].content == "Export <secret-hidden> to env"
+
+    @pytest.mark.asyncio
+    async def test_fork_session_plan_update_is_ignored(self):
+        client = _OpenHandsACPBridge()
+        client._fork_session_id = "fork-sess"
+        events: list[Any] = []
+        client.on_event = events.append
+
+        await client.session_update("fork-sess", _mk_plan(("x", "pending", "low")))
+
+        assert events == []
+
+    def test_plan_event_serializes_with_kind_and_round_trips(self):
+        from openhands.sdk.event import ACPPlanEvent, Event
+
+        event = ACPPlanEvent(
+            entries=[
+                {"content": "Write tests", "status": "pending", "priority": "high"}
+            ]  # type: ignore[list-item]
+        )
+
+        data = json.loads(event.model_dump_json())
+        assert data["kind"] == "ACPPlanEvent"
+        assert data["source"] == "agent"
+        assert data["entries"] == [
+            {"content": "Write tests", "status": "pending", "priority": "high"}
+        ]
+        restored = Event.model_validate(data)
+        assert isinstance(restored, ACPPlanEvent)
+        assert restored.entries == event.entries

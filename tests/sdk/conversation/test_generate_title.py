@@ -16,8 +16,11 @@ from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.request import ConversationConfig
 from openhands.sdk.conversation.title_utils import (
+    acp_title_cli_command,
     generate_fallback_title,
+    generate_title_with_acp_cli,
     generate_title_with_llm,
+    run_title_cli,
 )
 from openhands.sdk.event.llm_convertible import MessageEvent
 from openhands.sdk.llm import LLM, LLMResponse, Message, MetricsSnapshot, TextContent
@@ -601,3 +604,126 @@ def test_generate_title_keeps_text_without_reasoning(mock_completion):
 @pytest.mark.parametrize("max_length", [0, 1, 2])
 def test_fallback_title_never_exceeds_tiny_max_length(max_length):
     assert len(generate_fallback_title("hello world", max_length)) <= max_length
+
+
+# ---------------------------------------------------------------------------
+# ACP agents: title from a one-shot call of the agent's own CLI
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("acp_command", "cli"),
+    [
+        (["npx", "-y", "@agentclientprotocol/claude-agent-acp@0.30.0"], "claude"),
+        (["npx", "--package=@agentclientprotocol/claude-agent-acp@1"], "claude"),
+        (["/usr/local/bin/claude-code-acp"], "claude"),
+        (["npx", "-y", "@zed-industries/codex-acp"], "codex"),
+        (["/opt/node_modules/.bin/codex-acp"], "codex"),
+    ],
+)
+def test_acp_title_cli_command_picks_cli_from_acp_command(acp_command, cli):
+    command = acp_title_cli_command(acp_command)
+
+    assert command is not None
+    assert command[0] == cli
+
+
+@pytest.mark.parametrize(
+    "acp_command", [["npx", "-y", "@google/gemini-cli"], ["my-codex-acp-wrapper"], []]
+)
+def test_acp_title_cli_command_none_for_other_servers(acp_command):
+    assert acp_title_cli_command(acp_command) is None
+
+
+def test_acp_title_cli_command_uses_small_models():
+    claude = acp_title_cli_command(["claude-agent-acp"])
+    codex = acp_title_cli_command(["codex-acp"])
+
+    assert claude is not None and claude[:2] == ["claude", "-p"]
+    assert claude[claude.index("--model") + 1] == "haiku"
+    assert codex is not None and codex[:2] == ["codex", "exec"]
+    assert codex[codex.index("--model") + 1] == "gpt-5.4-mini"
+
+
+def test_generate_title_with_acp_cli_fills_prompt_template_and_cleans_title():
+    calls: list[tuple[list[str], str, float]] = []
+
+    def fake_cli(command: list[str], prompt: str, timeout: float) -> str:
+        calls.append((command, prompt, timeout))
+        return '  "Fix Login Bug Quickly Now"\n'
+
+    title = generate_title_with_acp_cli(
+        "Fix the login bug",
+        ["claude-agent-acp"],
+        prompt="One to three words for: {conversation_content}",
+        run_cli=fake_cli,
+    )
+
+    assert title == "Fix Login Bug"
+    (command, prompt, timeout) = calls[0]
+    assert command[0] == "claude"
+    assert "One to three words for: Fix the login bug" in prompt
+    assert timeout == 60
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("«Refactor auth»", "Refactor auth"),
+        ("`Deploy`", "Deploy"),
+        ("\n\nTitle: Plan Sprint\n", "Plan Sprint"),
+        ("<think>hmm</think> Debug CI", "Debug CI"),
+    ],
+)
+def test_generate_title_with_acp_cli_strips_wrapping(raw, expected):
+    title = generate_title_with_acp_cli("msg", ["codex-acp"], run_cli=lambda *_: raw)
+
+    assert title == expected
+
+
+@pytest.mark.parametrize("output", ["", "   \n", '""'])
+def test_generate_title_with_acp_cli_empty_output_gives_no_title(output):
+    assert (
+        generate_title_with_acp_cli("msg", ["codex-acp"], run_cli=lambda *_: output)
+        is None
+    )
+
+
+def test_generate_title_with_acp_cli_failure_gives_no_title():
+    def failing_cli(*_):
+        raise FileNotFoundError("claude")
+
+    assert (
+        generate_title_with_acp_cli("msg", ["claude-agent-acp"], run_cli=failing_cli)
+        is None
+    )
+
+
+def test_generate_title_with_acp_cli_unknown_server_does_not_call_cli():
+    cli = MagicMock()
+
+    assert generate_title_with_acp_cli("msg", ["gemini"], run_cli=cli) is None
+    cli.assert_not_called()
+
+
+def test_run_title_cli_feeds_prompt_on_stdin_and_drops_nesting_marker(monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout="Title\n", stderr="")
+
+        assert run_title_cli(["claude", "-p"], "the prompt", 60) == "Title\n"
+
+    kwargs = run.call_args.kwargs
+    assert run.call_args.args[0] == ["claude", "-p"]
+    assert kwargs["input"] == "the prompt"
+    assert kwargs["timeout"] == 60
+    assert "CLAUDECODE" not in kwargs["env"]
+    assert kwargs["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
+
+
+def test_run_title_cli_raises_on_nonzero_exit():
+    with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=1, stdout="", stderr="not logged in")
+
+        with pytest.raises(RuntimeError, match="not logged in"):
+            run_title_cli(["claude", "-p"], "p", 60)

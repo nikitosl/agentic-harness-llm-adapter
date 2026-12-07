@@ -49,6 +49,7 @@ from acp.schema import (
     AcceptElicitationResponse,
     AcpMcpServer,
     AgentMessageChunk,
+    AgentPlanUpdate,
     AgentThoughtChunk,
     AllowedOutcome,
     CancelElicitationResponse,
@@ -131,6 +132,8 @@ from openhands.sdk.credential import (
 from openhands.sdk.event import (
     ACPElicitationRequestEvent,
     ACPElicitationResponseEvent,
+    ACPPlanEntry,
+    ACPPlanEvent,
     ACPToolCallEvent,
     ActionEvent,
     Event,
@@ -1710,6 +1713,8 @@ class _OpenHandsACPBridge:
                 self.trace.tool_finished(target)
                 self._emit_tool_call_event(target)
             self._maybe_signal_activity()
+        elif isinstance(update, AgentPlanUpdate):
+            self._emit_plan_event(update)
         else:
             logger.debug("ACP session update: %s", type(update).__name__)
 
@@ -1786,6 +1791,25 @@ class _OpenHandsACPBridge:
                 raw_output=raw_output,
                 content=tc.get("content"),
                 is_error=tc.get("status") == "failed",
+            )
+            self.on_event(event)
+        except Exception:
+            logger.debug("on_event callback failed", exc_info=True)
+
+    def _emit_plan_event(self, update: AgentPlanUpdate) -> None:
+        """Emit an ACPPlanEvent carrying the server's whole, current plan."""
+        if self.on_event is None:
+            return
+        try:
+            event = ACPPlanEvent(
+                entries=[
+                    ACPPlanEntry(
+                        content=self._mask_value(entry.content),
+                        status=entry.status,
+                        priority=entry.priority,
+                    )
+                    for entry in update.entries
+                ]
             )
             self.on_event(event)
         except Exception:

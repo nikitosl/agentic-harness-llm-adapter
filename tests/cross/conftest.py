@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import socket
 import threading
 import time
 from collections.abc import Generator
@@ -13,7 +14,13 @@ import pytest
 import uvicorn
 
 from openhands.agent_server.__main__ import preload_modules
-from openhands.workspace.docker.workspace import find_available_tcp_port
+
+
+def find_available_tcp_port() -> int:
+    """Return a free localhost TCP port chosen by the OS."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @pytest.fixture

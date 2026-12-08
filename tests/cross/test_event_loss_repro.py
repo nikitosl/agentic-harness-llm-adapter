@@ -11,6 +11,7 @@ Run with: uv run pytest tests/cross/test_event_loss_repro.py -v
 """
 
 import json
+import socket
 import threading
 import time
 from pathlib import Path
@@ -25,7 +26,13 @@ from openhands.sdk import LLM, Agent, Conversation
 from openhands.sdk.conversation import RemoteConversation
 from openhands.sdk.event import ActionEvent, Event, ObservationEvent
 from openhands.sdk.workspace import RemoteWorkspace
-from openhands.workspace.docker.workspace import find_available_tcp_port
+
+
+def find_available_tcp_port() -> int:
+    """Return a free localhost TCP port chosen by the OS."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @pytest.fixture

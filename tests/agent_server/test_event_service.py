@@ -82,7 +82,7 @@ from openhands.sdk.utils.cipher import FERNET_TOKEN_PREFIX, Cipher
 from openhands.sdk.utils.pydantic_secrets import REDACTED_SECRET_VALUE
 from openhands.sdk.workspace import LocalWorkspace
 from openhands.tools.terminal import TerminalAction, TerminalObservation
-from tests.agent_server.stress.scripts import (
+from tests.agent_server.scripted_llm import (
     SlowTestLLM,
     start_conversation_with_test_llm,
     text_message,

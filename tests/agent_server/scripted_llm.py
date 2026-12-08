@@ -1,4 +1,4 @@
-"""Helpers shared by stress suites.
+"""Scripted-LLM helpers shared by agent-server tests.
 
 Centralises: scripted-LLM construction, the "create conversation through the
 service then swap the LLM" dance, and a small polling helper. Lives here (not

@@ -95,6 +95,10 @@ from openhands.sdk.agent.base import (
 )
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.persistence_const import BASE_STATE
+from openhands.sdk.conversation.reply_suggestions import (
+    ReplySuggestion,
+    generate_reply_suggestions_with_acp_cli,
+)
 from openhands.sdk.conversation.request import ConversationWorktreeOptions
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
@@ -455,6 +459,7 @@ def _compose_conversation_info(
         client_tools=stored.client_tools,
         tool_module_qualnames=dict(stored.tool_module_qualnames),
         launched_agent_profile=stored.launched_agent_profile,
+        reply_suggestions=stored.reply_suggestions,
     )
 
 
@@ -2827,6 +2832,9 @@ class ConversationService:
                         ),
                     )
                 )
+            await event_service.subscribe_to_events(
+                ReplySuggestionsSubscriber(service=event_service)
+            )
             await self._maybe_subscribe_telemetry(
                 event_service, stored, is_new_conversation=is_new_conversation
             )
@@ -3121,6 +3129,76 @@ class AutoTitleSubscriber(Subscriber):
                 "Falling back to the agent's LLM."
             )
             return None
+
+
+@dataclass
+class ReplySuggestionsSubscriber(Subscriber):
+    """Offer quick replies when an ACP agent's turn ends with a question.
+
+    The agent's last message of the turn goes to one call of its own CLI; the
+    replies are stored in ``meta.json`` (for the conversation list) and sent
+    as a ``reply_suggestions`` state update (for the open chat). The person's
+    next message clears them.
+    """
+
+    service: EventService
+    # Same seam as AutoTitleSubscriber.acp_title_cli, so tests can stub it.
+    acp_reply_cli: TitleCLIRunner = field(default_factory=lambda: run_title_cli)
+    _last_agent_text: str | None = field(default=None, init=False)
+    # Bumped by every user message: replies generated for an earlier turn
+    # are dropped instead of overwriting the person's answer.
+    _turn: int = field(default=0, init=False)
+
+    async def __call__(self, event: Event) -> None:
+        if isinstance(event, MessageEvent) and event.source == "user":
+            self._turn += 1
+            self._last_agent_text = None
+            if self.service.stored.reply_suggestions:
+                await self._save([])
+        elif isinstance(event, MessageEvent) and event.source == "agent":
+            self._last_agent_text = extract_message_text(event)
+        elif (
+            isinstance(event, ConversationStateUpdateEvent)
+            and event.key == "execution_status"
+            and event.value == ConversationExecutionStatus.FINISHED
+            and self._last_agent_text
+        ):
+            conversation = self.service._conversation
+            if conversation and isinstance(conversation.agent, ACPAgent):
+                generate = partial(
+                    generate_reply_suggestions_with_acp_cli,
+                    self._last_agent_text,
+                    conversation.agent.acp_command,
+                    run_cli=self.acp_reply_cli,
+                )
+                asyncio.create_task(self._generate_and_save(generate, self._turn))
+
+    async def _generate_and_save(
+        self, generate: Callable[[], list[ReplySuggestion]], turn: int
+    ) -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            replies = await loop.run_in_executor(None, generate)
+            if replies and turn == self._turn:
+                await self._save(replies)
+        except Exception:
+            logger.warning(
+                f"Reply suggestions failed for conversation {self.service.stored.id}",
+                exc_info=True,
+            )
+
+    async def _save(self, replies: list[ReplySuggestion]) -> None:
+        await self.service.save_meta(
+            self.service.stored.model_copy(
+                update={"reply_suggestions": replies, "updated_at": utc_now()}
+            )
+        )
+        self.service._emit_event_from_thread(
+            ConversationStateUpdateEvent(
+                key="reply_suggestions",
+                value=[reply.model_dump() for reply in replies],
+            )
+        )
 
 
 @dataclass

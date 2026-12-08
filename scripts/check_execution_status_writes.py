@@ -26,7 +26,6 @@ PACKAGE_ROOTS = (
     "openhands-sdk",
     "openhands-agent-server",
     "openhands-tools",
-    "openhands-workspace",
 )
 
 

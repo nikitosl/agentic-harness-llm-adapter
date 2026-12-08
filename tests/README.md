@@ -18,8 +18,8 @@ tests/
 └── tools/         # Tools unit tests
 ```
 
-## CI Execution
+## Running
 
-`.github/workflows/tests.yml` runs every suite on `macos-latest` for each push
-to `main` and each pull request. Live ACP tests (`-m acp_live`) are deselected
+There is no CI: run the suites locally on macOS with
+`uv run python -m pytest tests/sdk tests/tools tests/agent_server tests/cross`. Live ACP tests (`-m acp_live`) are deselected
 by default and run only on demand.

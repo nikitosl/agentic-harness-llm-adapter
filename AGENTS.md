@@ -281,7 +281,7 @@ gh run rerun <RUN_ID> --repo <OWNER>/<REPO> --failed
 - For each behavior you add or change, test at least one failure or edge input it must handle (invalid or missing input, legacy or persisted data, an error from a dependency, cancellation), not only the success path. Keep it focused: one test per case is enough.
 - Take expected values from the issue, the spec, or the documented contract, not from what the code returns today. A test whose expectation was copied from the implementation passes on the bug.
 - For a bug fix, the regression test must fail without the fix.
-- Check how we perform tests in .github/workflows/tests.yml
+- There is no CI; run the affected suites locally as described in `tests/README.md`.
 - Put unit tests under the corresponding domain folder in `tests/` (e.g., `tests/sdk`, `tests/tools`, `tests/agent_server`). For example, changes to `openhands-sdk/openhands/sdk/tool/tool.py` should be covered in `tests/sdk/tool/test_tool.py`.
 - DON'T write TEST CLASSES unless absolutely necessary!
 - If you find yourself duplicating logics in preparing mocks, loading data etc, these logic should be fixtures in conftest.py!

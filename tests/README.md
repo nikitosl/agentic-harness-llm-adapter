@@ -1,6 +1,6 @@
 ---
 title: OpenHands Agent SDK Tests
-description: Test suite structure and execution strategy for the OpenHands Agent SDK. Includes unit tests, integration tests, and CI configuration.
+description: Test suite structure and execution strategy for this macOS-only fork of the OpenHands Agent SDK.
 ---
 
 # OpenHands Agent SDK Tests
@@ -13,31 +13,13 @@ This directory contains the test suite for the OpenHands Agent SDK.
 tests/
 ├── agent_server/  # Agent Server unit tests
 ├── cross/         # Cross-package tests
-├── examples/      # Runs the scripts under examples/
-├── integration/   # Integration tests
+├── fixtures/      # Shared test data
 ├── sdk/           # SDK unit tests
-├── tools/         # Tools unit tests
-└── workspace/     # Workspace unit tests
+└── tools/         # Tools unit tests
 ```
 
-## Test Categories
+## CI Execution
 
-### Integration Tests (`integration`)
-
-End-to-end tests that cover large parts of the code base and are generally slower than other tests.
-**CI Execution:** Code changes do not trigger these tests, and they do not run on a schedule. They run when a
-maintainer adds the `integration-test`, `behavior-test`, `condenser-test` or `api-compliance-test` label to a
-PR, or through a manual dispatch of `integration-runner.yml`.
-
-### Unit Tests (`agent_server`, `cross`, `sdk`, `tools`, `workspace`)
-
-Component-specific tests that prevent regressions in core functionality.
-
-**CI Execution:** The CI runs each suite when its package, its tests, or a package it depends on changes:
-- **SDK Tests** (`sdk/`): `openhands-sdk/**` or `tests/sdk/**`
-- **Tools Tests** (`tools/`): `openhands-sdk/**`, `openhands-tools/**` or `tests/tools/**`
-- **Agent Server Tests** (`agent_server/`): `openhands-sdk/**`, `openhands-tools/**`, `openhands-agent-server/**` or `tests/agent_server/**`
-- **Workspace Tests** (`workspace/`): any `openhands-*/**` package or `tests/workspace/**`
-- **Cross Tests** (`cross/`): any `openhands-*/**` package, any file under `tests/`, `.github/scripts/remove_pr_artifacts.py`, `.github/workflows/prepare-release.yml` or `.github/workflows/precommit.yml`
-
-Every suite also runs when `pyproject.toml`, `uv.lock` or `.github/workflows/tests.yml` changes.
+`.github/workflows/tests.yml` runs every suite on `macos-latest` for each push
+to `main` and each pull request. Live ACP tests (`-m acp_live`) are deselected
+by default and run only on demand.

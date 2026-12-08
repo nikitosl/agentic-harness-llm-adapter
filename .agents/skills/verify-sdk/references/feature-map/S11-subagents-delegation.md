@@ -213,7 +213,6 @@ Programs give each programmatic sub-agent its own scripted LLM (`programs/S11/s1
 - Example 25 tells the model to use "the bash sub-agent"; the registered name is `bash-runner` (`bash` survives only as a deprecated alias).
 - Sub-agent LLMs are copies of the parent's LLM with `stream=False`; `model:` in a definition switches to an LLM profile, not to a raw model string.
 - `TaskAction.max_turns` is deprecated and ignored.
-- All three examples run in `tests/examples/test_examples.py` (none is in `_EXCLUDED_EXAMPLES`) but only on the `test-examples` label.
 - The user-level `.openhands/agents` directory is `$OH_PERSISTENCE_DIR/agents` (default `~/.openhands/agents`); only `.agents/agents` is resolved against `$HOME`.
 - `TaskToolSet` builds its type list and examples when the agent initializes (the first `send_message()`), after workspace agents are registered; agents registered later still run but are not in the description.
 - `TaskManager._resume_task` drops the parent's `prompt_cache_key` (see the known failure above); a resumed sub-agent starts a new cache shard.

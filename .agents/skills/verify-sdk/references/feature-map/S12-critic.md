@@ -24,7 +24,7 @@ Examples: `examples/01_standalone_sdk/34_critic_example.py`
 - `S12.chat-template`: `ChatTemplateRenderer` reproduces the `transformers` rendering of the Qwen3 template, tools included. Unit: `tests/sdk/critic/api/test_template_render.py`. Example: none. Real-LLM: none.
 - `S12.api-key-handling`: `APIBasedCritic.api_key` accepts `str` or `SecretStr`, treats empty and whitespace keys and the redacted placeholder as missing, refuses inference without a key, hides the key in `repr` and dumps, and exposes or encrypts it only with an expose or cipher context, also when nested in a dumped `Agent`. Unit: `tests/sdk/critic/test_critic_client.py`. Example: none. Real-LLM: none.
 - `S12.settings-critic`: `OpenHandsAgentSettings.verification` (`critic_enabled`, `critic_mode`, `enable_iterative_refinement`, `critic_threshold`, `max_refinement_iterations`, `critic_server_url`, `critic_model_name`, `critic_api_key`) builds an `APIBasedCritic` in `create_agent()`, falls back to the LLM key, and builds none without any key. Unit: `tests/sdk/test_settings.py` (`test_llm_create_agent_*critic*`, `test_verification_settings_critic_api_key_roundtrip`). Example: none. Real-LLM: none.
-- `S12.end-to-end-refinement`: a live run with a critic below threshold performs exactly the configured number of refinements and still finishes. Unit: **none (untested)**. Example: `examples/01_standalone_sdk/34_critic_example.py`. Real-LLM: none (only via the example on the `test-examples` label).
+- `S12.end-to-end-refinement`: a live run with a critic below threshold performs exactly the configured number of refinements and still finishes. Unit: **none (untested)**. Example: `examples/01_standalone_sdk/34_critic_example.py`. Real-LLM: none.
 
 ## How to get to it (agent POV)
 
@@ -128,7 +128,7 @@ Preconditions:
 - `CriticResult.success` uses a fixed 0.5 threshold, independent of `IterativeRefinementConfig.success_threshold` (default 0.6).
 - `mode="all_actions"` makes one HTTP call per action and is much slower.
 - Example 31 (`31_iterative_refinement.py`) is a user-written refinement loop with a second LLM, not the critic; example 54 (goal completion loop) is a separate mechanism in `conversation/goal/`. Neither belongs here.
-- `34_critic_example.py` is not in `_EXCLUDED_EXAMPLES`, so it runs on the `test-examples` label and needs the critic credentials there.
+- `34_critic_example.py` needs the critic credentials.
 - `huggingface.co` is unreachable from this container (proxy 403); seed `~/.cache/chat_templates/<md5(tokenizer_name)>_tokenizer_config.json` (the repo has a fixture copy) to run `APIBasedCritic` offline. The cache path is computed from `Path.home()` at import time.
 - The critic is evaluated on a `FinishAction` before `PreToolUse` hooks decide whether it runs; a hook-blocked finish still carries a `critic_result` but never triggers a follow-up.
 - `categorize_features` (called by `APIBasedCritic.evaluate`) applies the 0.2 display threshold and the sort; `CriticResult.visualize` renders whatever `categorized_features` it is given.

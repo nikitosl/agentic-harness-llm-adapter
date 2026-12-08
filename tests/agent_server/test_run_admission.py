@@ -18,7 +18,7 @@ from openhands.sdk.conversation.request import StartConversationRequest
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.testing import TestLLM
 from openhands.sdk.workspace import LocalWorkspace
-from tests.agent_server.stress.scripts import start_conversation_with_test_llm
+from tests.agent_server.scripted_llm import start_conversation_with_test_llm
 
 
 async def wait_until(predicate):

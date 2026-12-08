@@ -1,6 +1,6 @@
 # UV workspace configuration
 [tool.uv.workspace]
-members = ["openhands-sdk", "openhands-tools", "openhands-workspace", "openhands-agent-server"]
+members = ["openhands-sdk", "openhands-tools", "openhands-agent-server"]
 
 # Security: Apply workspace-wide dependency guardrails.
 [tool.uv]
@@ -26,7 +26,6 @@ constraint-dependencies = [
 [tool.uv.sources]
 openhands-sdk = { workspace = true }
 openhands-tools = { workspace = true }
-openhands-workspace = { workspace = true }
 openhands-agent-server = { workspace = true }
 
 [dependency-groups]
@@ -108,14 +107,12 @@ testpaths = [
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
-addopts = "-v --tb=short -m 'not stress and not acp_live and not docker_live'"
+addopts = "-v --tb=short -m 'not acp_live'"
 asyncio_mode = "auto"
 markers = [
-    "stress: stress / scale tests, deselected by default. Run with `pytest -m stress` (see tests/agent_server/stress/__init__.py for details).",
     "acp_live: live ACP conformance/pin-installability tests that launch real npx subprocesses and hit the npm registry, deselected by default. Run with `pytest -m acp_live` (see tests/sdk/agent/test_acp_conformance.py).",
     "projects_on: agent-server test (or file, via pytestmark) that runs with the Projects experimental feature on; see tests/agent_server/conftest.py.",
     "projects_off: test in a projects_on file that keeps the Projects experimental feature at its shipped default (off).",
-    "docker_live: scenarios against a real Docker daemon and agent-server image, deselected by default. Run with `pytest -m docker_live` (see tests/agent_server/docker_runtime/STORAGE_SCENARIO.md).",
 ]
 
 # Pyright configuration for PEP 420 namespace packages
@@ -124,7 +121,6 @@ markers = [
 include = [
     "openhands-sdk",
     "openhands-tools",
-    "openhands-workspace",
     "openhands-agent-server",
     "examples",
     "tests",
@@ -133,7 +129,6 @@ include = [
 extraPaths = [
     "openhands-sdk",
     "openhands-tools",
-    "openhands-workspace",
     "openhands-agent-server"
 ]
 venvPath = "."

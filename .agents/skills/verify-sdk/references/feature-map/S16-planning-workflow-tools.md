@@ -52,7 +52,6 @@ Examples: `examples/01_standalone_sdk/24_planning_agent_workflow.py`, `examples/
 - Message edits: `from openhands.tools.message_edit import EditMessageTool`; `Agent(tools=[Tool(name=EditMessageTool.name)])` (not in any preset); `MessageEditEvent` from `openhands.sdk.event`, `message_text` from `openhands.sdk.event.message_edit`. `S16.message-edit-*`.
 - Conversation mentions: `from openhands.sdk.conversation.types import conversation_mention`; `from openhands.tools.conversation_mentions import FindConversationsTool, ReadConversationTool` (not in any preset; the agent server adds them for its `conversation_mentions` experimental feature, F38). `OH_INTERNAL_SERVER_URL` and `OH_SESSION_API_KEYS_0`/`SESSION_API_KEY` pick the server and its key. `S16.conversation-mention-*`.
 - Ask user: `from openhands.tools.ask_user import AskUserTool`; `Agent(tools=[Tool(name=AskUserTool.name)])` (not in any preset, and not user-selectable in agent settings; the agent server adds it for its `ask_user` experimental feature, F40); `conversation.answer_ask(ask_id, option_index, text)`; `AskUserAnswerEvent`, `find_pending_ask`, `answer_message_text` and `ANSWER_HEADER_PREFIX` from `openhands.sdk.event.ask_user`. `S16.ask-user-*`; `run_goal` and questions: S04 `S04.goal-asked`.
-- Integration runner: `tests/integration/run_infer.py --tool-preset planning` swaps in `get_planning_tools()`.
 
 ## Driving it
 
@@ -315,7 +314,6 @@ Preconditions:
 
 ## Gotchas
 
-- `tests/integration/run_infer.py --tool-preset planning` (also offered by the integration-runner workflow) pairs the planning tools with task tests that edit files. The planner can write only its plan, so a task test that edits files, such as t01, fails by construction (on 2026-11-03, t01 with DeepSeek: "Typos were not fully corrected"). The map therefore drives the preset with the scripted program above, not through the runner.
 - `TaskTrackerExecutor`'s docstring says tasks go to `TASKS.md`; the file actually written and read is `TASKS.json`.
 - `TaskTrackerTool` only persists when the conversation has a persistence directory; with none, `save_dir` is `None` and the list lives in memory.
 - Example 30 stores its conversations and the ToM user model under `~/.openhands` (it sets `persistence_dir` to `~/.openhands/conversations`); set `OH_PERSISTENCE_DIR` to keep a test run out of your home directory. Its ToM tools get the API key in plain `params`.

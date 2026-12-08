@@ -78,16 +78,12 @@ if [ -n "$CHANGED_FILES" ]; then
         case "$file" in
             openhands-sdk/*) add_project "tests/sdk" ;;
             openhands-tools/*) add_project "tests/tools" ;;
-            openhands-workspace/*) add_project "tests/workspace" ;;
             openhands-agent-server/*) add_project "tests/agent_server" ;;
             tests/sdk/*) add_project "tests/sdk" ;;
             tests/tools/*) add_project "tests/tools" ;;
-            tests/workspace/*) add_project "tests/workspace" ;;
             tests/agent_server/*) add_project "tests/agent_server" ;;
             tests/cross/*) add_project "tests/cross" ;;
-            tests/examples/*) add_project "tests/examples" ;;
             tests/github_workflows/*) add_project "tests/github_workflows" ;;
-            examples/*) add_project "tests/examples" ;;
             scripts/*) add_project "tests/cross" ;;
             pyproject.toml|uv.lock) add_project "tests/cross" ;;
         esac

@@ -223,7 +223,7 @@ Preconditions:
 
 - Enablement is decided from env vars at import and at each decorated call, and `maybe_init_laminar()` runs when `openhands.sdk.agent` is imported: set `LMNR_PROJECT_API_KEY` / `OTEL_*` before importing the SDK, or call `Laminar.initialize()` yourself first.
 - Once enabled, the process stays enabled (cached); tests that toggle it reset the module global.
-- `27_observability_laminar.py` is in `_EXCLUDED_EXAMPLES`; it never runs in CI and does not print `EXAMPLE_COST`. Without a key it still runs the conversation, just without traces.
+- `27_observability_laminar.py` does not print `EXAMPLE_COST`. Without a key it still runs the conversation, just without traces.
 - `LOG_*` and `DEBUG_LLM` are read once at import. `DEBUG_LLM=true` calls `input()` at import to confirm, which blocks or raises `EOFError` in a non-interactive run.
 - `setup_logging` never removes handlers and skips adding a stream handler if one exists (Uvicorn or a test runner may already have one), so `LOG_JSON` can appear to do nothing.
 - `CI=true` or `GITHUB_ACTIONS` switches console logs to JSON.

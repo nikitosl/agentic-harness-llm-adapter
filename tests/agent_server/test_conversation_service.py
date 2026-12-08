@@ -4471,7 +4471,7 @@ class TestConversationTreeForkAndNavigate:
     async def _start_with_events(self, svc, workspace_dir, texts):
         """Start a conversation and append ``texts`` as user messages (no run)."""
         from openhands.sdk.testing import TestLLM
-        from tests.agent_server.stress.scripts import (
+        from tests.agent_server.scripted_llm import (
             start_conversation_with_test_llm,
         )
 

@@ -55,45 +55,6 @@ def pytest_configure(config: pytest.Config) -> None:
         del os.environ[name]
 
 
-def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("examples")
-    group.addoption(
-        "--run-examples",
-        action="store_true",
-        default=False,
-        help="Execute example scripts. Disabled by default for faster test runs.",
-    )
-    group.addoption(
-        "--examples-results-dir",
-        action="store",
-        default=None,
-        help=(
-            "Directory to store per-example JSON results "
-            "(defaults to .example-test-results)."
-        ),
-    )
-
-
-@pytest.fixture(scope="session")
-def examples_enabled(pytestconfig: pytest.Config) -> bool:
-    return bool(pytestconfig.getoption("--run-examples"))
-
-
-@pytest.fixture(scope="session")
-def examples_results_dir(pytestconfig: pytest.Config) -> Path:
-    configured = pytestconfig.getoption("--examples-results-dir")
-    result_dir = (
-        Path(configured)
-        if configured is not None
-        else REPO_ROOT / ".example-test-results"
-    )
-    result_dir.mkdir(parents=True, exist_ok=True)
-    if not hasattr(pytestconfig, "workerinput"):
-        for existing in result_dir.glob("*.json"):
-            existing.unlink()
-    return result_dir
-
-
 @pytest.fixture(scope="session")
 def tokenizer_fixtures_dir() -> Path:
     """Get the tokenizer fixtures directory path."""

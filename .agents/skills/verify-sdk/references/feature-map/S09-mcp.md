@@ -269,7 +269,7 @@ Every server here is `programs/S09/mcp_server.py`, a small FastMCP server the pr
 
 ## Gotchas
 
-- `examples/01_standalone_sdk/08_mcp_with_oauth.py` is in `_EXCLUDED_EXAMPLES` of `tests/examples/test_examples.py`; the OAuth flow has only the mocked tests in `tests/sdk/mcp/test_oauth.py`.
+- The OAuth flow of `examples/01_standalone_sdk/08_mcp_with_oauth.py` has only the mocked tests in `tests/sdk/mcp/test_oauth.py`.
 - Example 07 pins `mcp-server-fetch==2026.7.10` through `uvx` and `repomix@1.4.2` through `npx`; the first run downloads both, which can exceed the 30 s listing timeout on a cold cache. The conversation then logs `MCP server startup failed ... continuing without its tools` and the agent has no `fetch` tool instead of failing.
 - MCP startup failures inside a conversation are warnings, not errors; check the log or `conversation.agent.tools_map` to confirm the MCP tools exist before judging the model.
 - With two or more servers, tool names are prefixed `<server>_<tool>`; with one server they are not. A `filter_tools_regex` written for one case drops tools in the other.

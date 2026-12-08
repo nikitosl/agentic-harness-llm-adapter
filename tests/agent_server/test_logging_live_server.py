@@ -7,6 +7,7 @@ A child process and external timeouts keep the pre-fix wedge safe to test.
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -20,7 +21,13 @@ from websockets.sync.client import connect
 
 from openhands.agent_server.models import ServerErrorEvent
 from openhands.sdk import LLM, Agent
-from openhands.workspace.docker.workspace import find_available_tcp_port
+
+
+def find_available_tcp_port() -> int:
+    """Return a free localhost TCP port chosen by the OS."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX SIGTERM shutdown contract")

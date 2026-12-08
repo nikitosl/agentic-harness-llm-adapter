@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator
 from openhands.sdk.agent.acp_models import ACPEffortOption, ACPModelInfo
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.conversation_stats import ConversationStats
+from openhands.sdk.conversation.reply_suggestions import ReplySuggestion
 from openhands.sdk.conversation.request import (  # re-export for backward compat
     ACPEnabledAgent as ACPEnabledAgent,
     ConversationConfig as ConversationConfig,
@@ -147,6 +148,13 @@ class StoredConversation(ConversationConfig):
             "conversation. Set at creation when `agent_profile_id` is supplied; "
             "``None`` for conversations started directly with `agent` or "
             "`agent_settings`."
+        ),
+    )
+    reply_suggestions: list[ReplySuggestion] = Field(
+        default_factory=list,
+        description=(
+            "Replies offered to the person after the agent's last turn ended "
+            "with a question. Cleared by the person's next message."
         ),
     )
 
@@ -410,6 +418,13 @@ class ConversationInfo(_ConversationInfoBase):
         description=(
             "An ACP agent's form question is waiting for the person's answer. "
             "The execution status stays ``running`` meanwhile."
+        ),
+    )
+    reply_suggestions: list[ReplySuggestion] = Field(
+        default_factory=list,
+        description=(
+            "Replies offered to the person while the agent waits for an answer "
+            "to its last message."
         ),
     )
 

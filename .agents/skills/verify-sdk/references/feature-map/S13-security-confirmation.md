@@ -237,7 +237,7 @@ Preconditions:
 
 ## Gotchas
 
-- Examples 04 and 16 are in `_EXCLUDED_EXAMPLES` (they call `input()`); on EOF they reject by default, so piping no input rejects every action.
+- Examples 04 and 16 call `input()`; on EOF they reject by default, so piping no input rejects every action.
 - Example 16 runs with `persistence_dir="./.conversations"` and `workspace="."`, leaving state in the current directory.
 - Example 47 only builds the ensemble and policy; it proves construction, not detection. Detection is proven by the defense-in-depth unit tests.
 - Choosing an analyzer does not change the confirmation policy: without `set_confirmation_policy`, the default `NeverConfirm` only records `SecurityAnalysisEvent`s.

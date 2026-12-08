@@ -36,7 +36,7 @@ Examples: `examples/01_standalone_sdk/40_acp_agent_example.py`
 - `S21.masking`: secret values are masked in relayed message and thought chunks, tool-call fields and terminal output, fork text and the persisted turn; a masking failure fails safe. Unit: `tests/sdk/agent/test_acp_agent.py::TestACPBridgeMasking`, `::TestMaskJsonValue`, `::TestACPStepMasksPersistedTurn`. Example: none. Real-LLM: none.
 - `S21.tracing`: with observability on, each turn emits an `LLM` span whose output is the assistant message and child TOOL spans with output and the ACP call id, all marked ACP with the server name; the prompt is capped and masked (dropped if masking fails); tracing is inert when disabled and a broken backend never breaks the turn. Unit: `tests/sdk/agent/test_acp_tracing.py`. Example: none. Real-LLM: none.
 - `S21.cleanup`: on POSIX the server starts in its own process group, and `close()` (also through `Conversation.close()`) terminates that whole group, so helper processes the server started do not outlive it; it waits a bounded time before killing, closes the executor, is idempotent and error-tolerant, and an atexit hook (weak, not retaining the agent) cleans up forgotten agents. Unit: `tests/sdk/agent/test_acp_agent.py::TestACPAgentCleanup`, `::TestACPProcessGroupShutdown`, `::TestFilterJsonrpcLines`. Example: `examples/01_standalone_sdk/40_acp_agent_example.py` (calls `agent.close()`). Real-LLM: none.
-- `S21.live-turn`: a full conversation against a real ACP server (text turn, image turn, `ask_agent`) produces a reply and a non-zero cost. Unit: **none (untested)**. Example: `examples/01_standalone_sdk/40_acp_agent_example.py`. Real-LLM: none (only the example on the `test-examples` label).
+- `S21.live-turn`: a full conversation against a real ACP server (text turn, image turn, `ask_agent`) produces a reply and a non-zero cost. Unit: **none (untested)**. Example: `examples/01_standalone_sdk/40_acp_agent_example.py`. Real-LLM: none.
 
 ## How to get to it (agent POV)
 
@@ -320,7 +320,7 @@ Preconditions:
 
 - `pyproject.toml` `addopts` deselects `acp_live`; a plain `pytest tests/sdk/agent` silently skips the conformance probes. They are skipped (not failed) when `npx` or the npm registry is unreachable. CI runs them in a separate non-required `acp-live-tests` job.
 - The first live run downloads the ACP packages through `npx` and is slow (about 2 minutes here for six providers); `acp_startup_timeout` (90 s) can trip on a cold npm cache for the example.
-- Example 40 is not in `_EXCLUDED_EXAMPLES`, so it runs on the `test-examples` label; it needs network for `npx` and for the image URL, and its first prompt assumes the current directory is the repo root.
+- Example 40 needs network for `npx` and for the image URL, and its first prompt assumes the current directory is the repo root.
 - The SDK auto-approves every ACP permission request: `set_confirmation_policy` and security analyzers do not gate ACP tool calls, and the server runs in `bypassPermissions` (claude) or `agent-full-access` (codex) mode by default.
 - `agent.llm` is a sentinel; cost and tokens come from the server's usage notifications. Some servers report no cost, in which case it is estimated from tokens or stays 0.
 - `ACPProviderInfo.available_models` and `default_model` are deprecated since 1.54.0 (removal in 1.59.0); ask the server through `discover_acp_models()` instead. The conformance test emits these `DeprecatedWarning`s.

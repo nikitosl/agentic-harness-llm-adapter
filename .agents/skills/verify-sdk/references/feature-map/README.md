@@ -12,7 +12,7 @@ that map's `Fnn`.
 
 Maintenance baseline: main@514d7349156db350832a3aa40db3317525690423 (2026-12-02). The next maintenance pass starts from this commit, a pass proposes the next baseline in its PR, and merging that PR accepts it.
 
-The map has **513 sub-features**, **33 of them untested** (no unit or cross
+The map has **502 sub-features**, **35 of them untested** (no unit or cross
 test exercises the behavior; most of those have an example script).
 
 ## What each sub-feature links
@@ -23,16 +23,16 @@ Every sub-feature bullet ends with three links:
   (`openhands.sdk.testing.TestLLM` or mocks). These run on every PR; the map
   links them for reference and never reruns them. `**none (untested)**` means
   a search of `tests/` found nothing.
-- `Example:` the example script that shows it with a real model. Examples run
-  only on the `test-examples` label (`run-examples.yml`), and the ones in
-  `_EXCLUDED_EXAMPLES` (`tests/examples/test_examples.py`) never run in CI.
-- `Real-LLM:` the integration test (`tests/integration/tests/`: t01-t10 tasks,
-  b01-b05 behavior, c01-c05 condenser, a01-a08 API compliance), which run
-  only on labels or dispatch.
+- `Example:` the example script that shows it with a real model. No CI job
+  runs the examples; they run only when someone (or a recipe here) starts
+  them.
+- `Real-LLM:` always `none` in this fork: the real-LLM integration suite
+  (the former tests/integration tasks) was removed, so no test drives a
+  sub-feature with a real model.
 
 So a row with a `Unit:` link is checked on every PR, and a row with only an
-`Example:` or `Real-LLM:` link is checked only when someone adds a label. The
-map's own recipes are a third, independent proof: programs that use the SDK
+`Example:` link is checked only when someone runs the example. The map's own
+recipes are a third, independent proof: programs that use the SDK
 the way a user's program does (see [recipes.md](../recipes.md)).
 
 ## Baseline preconditions
@@ -54,8 +54,7 @@ the way a user's program does (see [recipes.md](../recipes.md)).
 
 Each family file starts with an H1 title, one paragraph describing the
 behavior as an SDK user sees it, a `Source:` line, an optional `Needs:` line
-(`llm`, `tmux`, `git`, `node`, `uvx`, `docker`, `apptainer`, `chromium`,
-`network`, `cloud`, `k8s`) and an `Examples:` line. Then exactly four H2
+(`llm`, `tmux`, `git`, `node`, `uvx`, `chromium`, `network`) and an `Examples:` line. Then exactly four H2
 sections: `Sub-features`, `How to get to it (agent POV)`, `Driving it`
 (starting with `Preconditions:`), and `Gotchas`. This is the #5621 contract
 with `Routes:` replaced by `Examples:` and `Driving it with
@@ -68,8 +67,8 @@ with that prefix), and a label that says "blocked" is reported, not run;
 `sdk-map check` fails when a sub-feature has no bullet or a cited path is
 gone, or a `control-sdk` call does not parse or names a missing program.
 
-Bullets that need Docker, Apptainer, a cloud account, a Kubernetes cluster or
-an interactive login are labeled **blocked**.
+Bullets that need hardware, an account or an interactive login the run does
+not have are labeled **blocked**.
 
 ## Families
 
@@ -88,11 +87,11 @@ an interactive login are labeled **blocked**.
 | S11 | [Sub-agents and delegation](S11-subagents-delegation.md) | the `task` tool lifecycle, agent registry, Markdown agent files and `AgentDefinition`, built-in agents, `SubAgentScope`, legacy delegation event models | `Tool(name=TaskToolSet.name)`, `register_agent`, `.agents/agents/*.md` | llm | 23 | 2 |
 | S12 | [Critic and critic-driven refinement](S12-critic.md) | `CriticResult`, rule critics, evaluation modes, iterative refinement, `APIBasedCritic`, critic from settings | `Agent(critic=APIBasedCritic(...))`, `event.critic_result` | llm, network | 15 | 4 |
 | S13 | [Security analyzers, confirmation mode and secrets](S13-security-confirmation.md) | risk levels, confirmation policies, approve and reject, LLM, pattern, policy-rail, ensemble, ToolShield and GraySwan analyzers, secret sources, env injection, masking | `set_confirmation_policy`, `set_security_analyzer`, `Conversation(secrets=)` | llm, network | 22 | 0 |
-| S14 | [Core tools and tool presets](S14-core-tools.md) | terminal (tmux and subprocess), file editor, apply_patch, Gemini file tools, glob, grep, output masking, the terminal's observation wait cap and closed-shell recovery, default, GPT-5 and Gemini presets | `Tool(name="terminal" \| "file_editor" \| ...)`, `get_default_agent`, `get_gpt5_*`, `get_gemini_*` | llm, tmux, git, network | 26 | 0 |
+| S14 | [Core tools and tool presets](S14-core-tools.md) | terminal (tmux and subprocess), file editor, apply_patch, Gemini file tools, glob, grep, output masking, the terminal's observation wait cap and closed-shell recovery, default, GPT-5 and Gemini presets | `Tool(name="terminal" \| "file_editor" \| ...)`, `get_default_agent`, `get_gpt5_*`, `get_gemini_*` | llm, tmux, git, network | 26 | 2 |
 | S15 | [Browser tools and session recording](S15-browser.md) | `BrowserToolSet`, Chromium detection and fallback, navigation, interaction, tabs, storage, screenshots, rrweb recording | `Tool(name="browser_tool_set")`, `BrowserToolExecutor` | chromium, llm, network | 17 | 0 |
 | S16 | [Planning, task tracking, oracle, ToM, workflow, reaction, message-edit, mention and ask-user tools](S16-planning-workflow-tools.md) | task tracker, planning preset and PLAN.md editor, plan-then-execute, `ask_oracle`, `tom_consult`, sleeptime compute, the workflow tool, emoji reactions (`react`/`unreact`, `conversation.react`), message edits (`edit_message`, `MessageEditEvent`, `message_text`), `ask_user` questions and answers, conversation mention links and the `find_conversations`/`read_conversation` tools (server-backed, F38) | `Tool(name="task_tracker" \| "ask_oracle" \| "tom_consult" \| "workflow_tool_set" \| "react" \| "unreact" \| "edit_message" \| "ask_user" \| "find_conversations" \| "read_conversation")`, `get_planning_agent`, `LocalConversation.react`, `LocalConversation.answer_ask`, `conversation_mention` | llm | 30 | 6 |
 | S17 | [Custom tools, client-defined tools and the tool registry](S17-custom-and-client-tools.md) | custom tool classes and tool sets, registration and naming, tool schemas, injected fields, catalog seal, module qualnames, client tools, `execute_tool` | `register_tool`, `Tool(name, params)`, `Conversation(client_tools=)`, `execute_tool` | llm | 24 | 1 |
-| S18 | [Workspaces and sandbox backends](S18-workspace-backends.md) | the `Workspace` factory, `LocalWorkspace`, `RemoteWorkspace`, and the Docker, API-remote, Cloud, Apptainer and agent-sandbox backends (start, health, commands, files, pause, cleanup) | `Workspace(...)`, `LocalWorkspace`, `openhands.workspace.*Workspace` | docker, apptainer, cloud, k8s, network, llm, git | 24 | 2 |
+| S18 | [Local and remote workspaces](S18-workspace-backends.md) | the `Workspace` factory, `LocalWorkspace`, `RemoteWorkspace` and `AsyncRemoteWorkspace` against a running agent server (commands, files, git, settings, repositories, runtime scope, completion callback) | `Workspace(...)`, `LocalWorkspace`, `RemoteWorkspace` | llm, git | 13 | 2 |
 | S19 | [Agent settings, persisted schema migrations and agent profiles](S19-settings.md) | `OpenHandsAgentSettings`, ACP settings, schema migrations v0 to v8, settings diffs and export, the persisted-settings compatibility gate, agent profiles (sandbox spec and grouping strategy) and their store | `openhands.sdk.settings`, `openhands.sdk.profiles`, `~/.openhands/agent-profiles/` | llm, tmux, network | 27 | 0 |
 | S20 | [Observability, tracing and logging](S20-observability.md) | enabling tracing, Laminar and OTLP backends, conversation, step, tool and LLM spans, sub-agent trace links, automation helpers, the logger, LLM gateway attribution headers | `LMNR_*`/`OTEL_*` env vars, `OH_LLM_GATEWAY_ATTRIBUTION`, `Conversation(observability_*=)`, `get_logger` | llm, network | 23 | 5 |
 | S21 | [ACP agent (in-process)](S21-acp-agent.md) | construction, provider registry, handshake, turns and tool-call events, permission auto-approval, timeouts and cancel, session resume, model switching, usage, MCP forwarding, secrets, cleanup | `ACPAgent(acp_command=...)`, `switch_acp_model`, `ACPAgentSettings` | node, network, llm | 27 | 2 |
@@ -105,8 +104,6 @@ Left out of this map, with the reason:
   (`openhands-sdk/openhands/sdk/conversation/impl/remote_conversation.py`), and `examples/02_remote_agent_server/`
   as a client: owned by the agent-server map, mostly F33. S18 maps
   only the SDK-side workspace classes those examples construct.
-- `examples/03_github_workflows/`: GitHub Actions recipes built on the SDK,
-  not SDK features; they need a repository and Actions to run.
 - `clients/typescript`: owned by the agent-server map's F34.
 - `openhands-sdk/openhands/sdk/launch/` (two-stage profile resolve and
   finalize) and `openhands-sdk/openhands/sdk/git/` (git change and diff

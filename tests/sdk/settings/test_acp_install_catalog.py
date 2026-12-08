@@ -144,7 +144,7 @@ class TestACPInstallCatalogMatchesACPProviders:
 
     def test_pinned_versions_unchanged(self):
         assert CLAUDE_AGENT_ACP_VERSION == "0.99.1"
-        assert CODEX_ACP_VERSION == "2.2.2"
+        assert CODEX_ACP_VERSION == "2.6.0"
         assert GEMINI_CLI_VERSION == "0.46.0"
 
 

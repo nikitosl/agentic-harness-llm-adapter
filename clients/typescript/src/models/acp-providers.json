@@ -73,7 +73,7 @@
       "npx",
       "-y",
       "--prefer-offline",
-      "@agentclientprotocol/codex-acp@2.2.2"
+      "@agentclientprotocol/codex-acp@2.6.0"
     ],
     "default_session_mode": "agent-full-access",
     "display_name": "Codex",

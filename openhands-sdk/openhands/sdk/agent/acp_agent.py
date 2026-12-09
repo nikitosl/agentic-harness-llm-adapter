@@ -3371,6 +3371,9 @@ class ACPAgent(AgentBase):
         self._materialise_file_secrets(state, env)
         # Strip CLAUDECODE so nested Claude Code instances don't refuse to start
         env.pop("CLAUDECODE", None)
+        # Lets the CLI and its MCP servers look up their own conversation (e.g.
+        # its title) through the agent-server API at OH_INTERNAL_SERVER_URL.
+        env["OH_CONVERSATION_ID"] = state.id.hex
 
         self._strip_conflicting_env(env)
 

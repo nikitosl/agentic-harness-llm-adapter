@@ -79,6 +79,25 @@ def test_returns_cli_continues_summary(client, conversation, acp_server, tmp_pat
     assert not written.exists()
 
 
+def test_custom_acp_uses_reported_agent_name(client, conversation, tmp_path):
+    conversation.get_state.return_value = _state(
+        "custom",
+        {
+            "acp_agent_name": "opencode",
+            "acp_session_id": SESSION_ID,
+            "acp_session_cwd": str(tmp_path),
+        },
+    )
+
+    with patch.object(
+        agent_handoff.subprocess, "run", side_effect=_fake_cli("# OpenCode handoff")
+    ):
+        response = _get(client)
+
+    assert response.status_code == 200
+    assert response.json() == {"markdown": "# OpenCode handoff"}
+
+
 def test_unsupported_agent_is_not_supported(client, conversation):
     conversation.get_state.return_value = _state(
         "gemini-cli", {"acp_session_id": SESSION_ID}

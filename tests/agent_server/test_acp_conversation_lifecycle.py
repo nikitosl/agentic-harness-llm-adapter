@@ -88,6 +88,40 @@ def test_acp_profile_survives_server_restart_and_fork(tmp_path, monkeypatch, tag
         assert fork.json()["agent"]["kind"] == "ACPAgent"
 
 
+def test_planner_uses_acp_plan_mode_without_changing_saved_profile(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "settings"))
+    config = Config(
+        conversations_path=tmp_path / "chats",
+        workspace_path=tmp_path,
+        static_files_path=None,
+        session_api_keys=[],
+    )
+    with TestClient(create_app(config)) as client:
+        profile = client.post(
+            "/api/agent-profiles/planner", json={"acp_server": "codex"}
+        )
+        assert profile.status_code == 201
+        profile_id = client.get("/api/agent-profiles").json()["active_agent_profile_id"]
+        response = client.post(
+            "/api/conversations",
+            json={
+                "agent_profile_id": profile_id,
+                "agent_launch_additions": {"acp_session_mode": "plan"},
+                "workspace": {"working_dir": str(tmp_path)},
+            },
+        )
+        assert response.status_code == 201, response.text
+        assert response.json()["agent"]["acp_session_mode"] == "plan"
+        assert (
+            client.get("/api/agent-profiles/planner")
+            .json()["profile"]
+            .get("acp_session_mode")
+            != "plan"
+        )
+
+
 def test_project_routes_are_absent(tmp_path):
     app = create_app(Config(conversations_path=tmp_path, static_files_path=None))
     with TestClient(app) as client:

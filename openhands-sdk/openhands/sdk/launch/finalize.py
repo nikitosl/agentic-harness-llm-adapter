@@ -101,6 +101,10 @@ def finalize(
         agent = source
         profile = None
 
+    if additions and additions.acp_session_mode and isinstance(agent, ACPAgent):
+        agent = agent.model_copy(
+            update={"acp_session_mode": additions.acp_session_mode}
+        )
     agent = _with_current_datetime(agent, launched_at)
     if load_memory:
         agent = _with_load_memory(agent)

@@ -77,4 +77,4 @@ def build_agent_handoff(acp_server: str | None, agent_state: dict) -> str:
             raise UpstreamFailed("The session summary tool could not start.") from None
         if result.returncode != 0 or not output.exists():
             raise UpstreamFailed("The session summary tool failed.")
-        return output.read_text(encoding="utf-8")
+        return output.read_text(encoding="utf-8").replace(session_id, "[redacted]")

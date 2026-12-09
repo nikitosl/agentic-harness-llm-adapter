@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.settings import OpenHandsAgentSettings
+from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.utils.cipher import FERNET_TOKEN_PREFIX, Cipher
 from openhands.sdk.utils.pydantic_secrets import (
     REDACTED_SECRET_VALUE,
@@ -403,18 +403,18 @@ def test_real_pydantic_persisted_settings_roundtrip(cipher):
     """Test PersistedSettings serialization with encrypted LLM api_key.
 
     This tests the primary use case: full PersistedSettings with
-    agent_settings.llm.api_key encrypted and round-tripped.
+    agent_settings.verification.critic_api_key encrypted and round-tripped.
     """
     from openhands.agent_server.persistence.models import PersistedSettings
 
     # Create settings with secret
     settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    settings.agent_settings.llm.api_key = SecretStr("sk-test-key-12345")
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    settings.agent_settings.verification.critic_api_key = SecretStr("sk-test-key-12345")
 
     # Serialize with cipher
     data = settings.model_dump(mode="json", context={"cipher": cipher})
-    encrypted_key = data["agent_settings"]["llm"]["api_key"]
+    encrypted_key = data["agent_settings"]["verification"]["critic_api_key"]
 
     # Should be encrypted (not plaintext, not redacted)
     assert encrypted_key != "sk-test-key-12345"
@@ -422,8 +422,8 @@ def test_real_pydantic_persisted_settings_roundtrip(cipher):
 
     # Deserialize (decrypt)
     restored = PersistedSettings.model_validate(data, context={"cipher": cipher})
-    assert isinstance(restored.agent_settings, OpenHandsAgentSettings)
-    restored_key = restored.agent_settings.llm.api_key
+    assert isinstance(restored.agent_settings, ACPAgentSettings)
+    restored_key = restored.agent_settings.verification.critic_api_key
     assert restored_key is not None
     assert isinstance(restored_key, SecretStr)
     assert restored_key.get_secret_value() == "sk-test-key-12345"

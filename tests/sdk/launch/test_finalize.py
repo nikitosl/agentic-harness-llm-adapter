@@ -4,9 +4,8 @@ from uuid import uuid4
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, AgentContext
+from openhands.sdk import LLM, AgentContext
 from openhands.sdk.agent import ACPAgent
-from openhands.sdk.agent.base import PROJECT_WORKER_PROMPT
 from openhands.sdk.conversation.request import AgentLaunchAdditions
 from openhands.sdk.launch import (
     AgentLaunchError,
@@ -15,27 +14,23 @@ from openhands.sdk.launch import (
     ResolvedLaunch,
     finalize,
 )
-from openhands.sdk.launch.finalize import ProjectRole
 from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
 from openhands.sdk.secret import StaticSecret
-from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
+from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills import Skill
 from openhands.sdk.tool import Tool
+from tests.fixtures.agents import FixtureAgent
 
 
 LAUNCHED_AT = datetime(2026, 9, 30, 12, 10, tzinfo=UTC)
 
 
 def _settings(**kwargs) -> ResolvedLaunch:
-    return ResolvedLaunch(
-        settings=OpenHandsAgentSettings(
-            llm=LLM(model="gpt-4o", usage_id="agent"), **kwargs
-        )
-    )
+    return ResolvedLaunch(settings=ACPAgentSettings(**kwargs))
 
 
-def _agent(context: AgentContext | None = None) -> Agent:
-    return Agent(
+def _agent(context: AgentContext | None = None) -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="agent"), tools=[], agent_context=context
     )
 
@@ -47,34 +42,6 @@ def _tool_names(launched: LaunchedAgent) -> list[str]:
 def test_only_finalize_builds_a_launched_agent():
     with pytest.raises(TypeError, match="finalize"):
         LaunchedAgent(agent=_agent(), profile=None)
-
-
-@pytest.mark.parametrize(
-    ("browser", "expected"),
-    [
-        (True, ["terminal", "file_editor", "task_tracker", "browser_tool_set"]),
-        (False, ["terminal", "file_editor", "task_tracker"]),
-    ],
-)
-def test_unset_tools_get_the_default_set_with_browser_when_usable(browser, expected):
-    launched = finalize(_settings(), LaunchRuntime(browser_available=browser))
-
-    assert _tool_names(launched) == expected
-    assert isinstance(launched.agent, Agent)
-    assert "SwitchLLMTool" in launched.agent.include_default_tools
-
-
-@pytest.mark.parametrize(
-    ("browser", "expected"),
-    [(True, ["terminal", "browser_tool_set"]), (False, ["terminal"])],
-)
-def test_an_explicit_tool_list_keeps_the_browser_only_when_usable(browser, expected):
-    launched = finalize(
-        _settings(tools=[Tool(name="terminal"), Tool(name="browser_tool_set")]),
-        LaunchRuntime(browser_available=browser),
-    )
-
-    assert _tool_names(launched) == expected
 
 
 def test_an_acp_agent_never_gets_the_browser():
@@ -182,7 +149,7 @@ def test_settings_that_cannot_build_an_agent_are_a_launch_error(monkeypatch):
     def fail(self):
         raise ValueError("OpenAI subscription login is required")
 
-    monkeypatch.setattr(OpenHandsAgentSettings, "create_agent", fail)
+    monkeypatch.setattr(ACPAgentSettings, "create_agent", fail)
 
     with pytest.raises(AgentLaunchError, match="subscription login"):
         finalize(_settings(), LaunchRuntime())
@@ -233,51 +200,3 @@ def test_client_tools_are_added_once():
     )
 
     assert _tool_names(launched) == ["canvas_ui", "launch_child"]
-
-
-def test_a_project_role_sets_the_prompt_and_the_project_block():
-    agent = _agent(AgentContext(system_message_suffix="PROFILE"))
-
-    launched = finalize(
-        agent,
-        LaunchRuntime(),
-        project_role=ProjectRole(PROJECT_WORKER_PROMPT, "  Project: Docs  "),
-    )
-
-    assert isinstance(launched.agent, Agent)
-    assert launched.agent.system_prompt_filename == PROJECT_WORKER_PROMPT
-    context = launched.agent.agent_context
-    assert context is not None
-    assert context.project_context == "Project: Docs"
-    # The user's suffix stays theirs.
-    assert context.system_message_suffix == "PROFILE"
-
-
-def test_an_inline_system_prompt_keeps_its_text():
-    agent = Agent(
-        llm=LLM(model="gpt-4o", api_key="k", usage_id="agent"), system_prompt="Hi."
-    )
-
-    launched = finalize(
-        agent,
-        LaunchRuntime(),
-        project_role=ProjectRole(PROJECT_WORKER_PROMPT, ""),
-    )
-
-    assert isinstance(launched.agent, Agent)
-    assert launched.agent.system_prompt_filename == "system_prompt.j2"
-    assert launched.agent.static_system_message.startswith("Hi.")
-
-
-def test_an_acp_agent_takes_no_project_role():
-    """Projects do not run ACP agents; finalize leaves one as it is."""
-    agent = ACPAgent(acp_command=["true"])
-
-    launched = finalize(
-        agent,
-        LaunchRuntime(),
-        project_role=ProjectRole(PROJECT_WORKER_PROMPT, "Project: Docs"),
-    )
-
-    context = launched.agent.agent_context
-    assert context is None or not context.system_message_suffix

@@ -8,7 +8,6 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.conversation_stats import ConversationStats
@@ -33,6 +32,7 @@ from openhands.sdk.llm import LLM, Message, Metrics, TextContent
 from openhands.sdk.llm.streaming import LLMStreamChunk
 from openhands.sdk.security.confirmation_policy import AlwaysConfirm
 from openhands.sdk.workspace import LocalWorkspace, RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.mark.parametrize("operation", ["confirmation_policy", "interrupt"])
@@ -57,7 +57,9 @@ def test_mutation_updates_state_before_websocket_delivery(
         return httpx.Response(200, json=server_state)
 
     workspace = RemoteWorkspace(host="http://test", working_dir="/tmp")
-    agent = Agent(llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[])
+    agent = FixtureAgent(
+        llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[]
+    )
     with httpx.Client(
         transport=httpx.MockTransport(handle_request), base_url="http://test"
     ) as client:
@@ -85,7 +87,7 @@ class TestRemoteConversation:
         """Set up test environment."""
         self.host: str = "http://localhost:8000"
         self.llm: LLM = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"))
-        self.agent: Agent = Agent(llm=self.llm, tools=[])
+        self.agent: FixtureAgent = FixtureAgent(llm=self.llm, tools=[])
         self.mock_client: Mock = Mock(spec=httpx.Client)
         self.workspace: RemoteWorkspace = RemoteWorkspace(
             host=self.host, working_dir="/tmp"
@@ -757,7 +759,7 @@ class TestRemoteConversation:
             log_completions=True,
             log_completions_folder=str(tmp_path),
         )
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         conversation_id = str(uuid.uuid4())
         self.setup_mock_client(conversation_id=conversation_id)
 

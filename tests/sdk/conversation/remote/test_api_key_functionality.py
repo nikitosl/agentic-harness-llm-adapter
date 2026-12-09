@@ -5,7 +5,6 @@ from unittest.mock import Mock, patch
 
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.impl.remote_conversation import (
     RemoteConversation,
@@ -13,14 +12,15 @@ from openhands.sdk.conversation.impl.remote_conversation import (
 )
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 from ..conftest import create_mock_http_client
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def test_conversation_factory_passes_api_key_to_remote():

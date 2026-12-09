@@ -42,7 +42,9 @@ from openhands.agent_server.persistence import (
     PERSISTED_SETTINGS_SCHEMA_VERSION,
     PersistedSettings,
 )
+from openhands.sdk.errors import Invalid
 from openhands.sdk.profiles import AGENT_PROFILE_SCHEMA_VERSION, validate_agent_profile
+from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
 from openhands.sdk.settings import (
     AGENT_SETTINGS_SCHEMA_VERSION,
     CONVERSATION_SETTINGS_SCHEMA_VERSION,
@@ -247,7 +249,7 @@ SURFACES: dict[str, SurfaceConfig] = {
         key="agent_settings",
         display_name="AgentSettings",
         current_version=AGENT_SETTINGS_SCHEMA_VERSION,
-        loader=validate_agent_settings,
+        loader=lambda data: validate_agent_settings(data, persisted=True),
         migration_guidance=(
             "If this persisted shape changed intentionally, bump "
             "AGENT_SETTINGS_SCHEMA_VERSION and add a migration in "
@@ -595,6 +597,24 @@ def _validate_single_payload(
 ) -> None:
     raw_payload = _copy_payload(payload)
     raw_version = raw_payload.get("schema_version")
+    if (
+        surface is SURFACES["agent_profile"]
+        and raw_payload.get("agent_kind", "openhands") == "openhands"
+    ):
+        # Historical profiles remain on disk and cannot be launched.
+        with tempfile.TemporaryDirectory() as directory:
+            store = AgentProfileStore(directory)
+            archive = Path(directory) / "legacy.json"
+            original = json.dumps(raw_payload).encode()
+            archive.write_bytes(original)
+            try:
+                store.load("legacy")
+            except Invalid:
+                if archive.read_bytes() == original:
+                    return
+            raise PersistedSettingsCompatError(
+                f"Legacy profile from {origin} was altered or launchable."
+            )
 
     try:
         loaded = surface.loader(raw_payload)

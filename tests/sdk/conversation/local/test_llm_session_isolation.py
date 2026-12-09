@@ -13,13 +13,13 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse, Usage
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.condenser import LLMSummarizingCondenser
 from openhands.sdk.conversation.impl.local_conversation import (
     ASK_AGENT_LLM_USAGE_ID,
     LocalConversation,
 )
 from openhands.sdk.llm import LLM, Message, TextContent
+from tests.fixtures.agents import FixtureAgent
 
 
 PROMPT_TOKENS = 100
@@ -34,7 +34,7 @@ def _conversation(tmp_path: Path, llm: LLM, name: str = "conv") -> LocalConversa
         llm=llm.model_copy(update={"usage_id": "condenser"}), max_size=80
     )
     return LocalConversation(
-        agent=Agent(llm=llm, tools=[], condenser=condenser),
+        agent=FixtureAgent(llm=llm, tools=[], condenser=condenser),
         workspace=tmp_path / name,
         visualizer=None,
     )
@@ -163,7 +163,7 @@ def test_resumed_conversation_continues_from_its_persisted_usage(tmp_path):
     persistence = tmp_path / "persist"
     workspace = tmp_path / "ws"
     first = LocalConversation(
-        agent=Agent(llm=_llm(), tools=[]),
+        agent=FixtureAgent(llm=_llm(), tools=[]),
         workspace=workspace,
         persistence_dir=persistence,
         visualizer=None,
@@ -174,7 +174,7 @@ def test_resumed_conversation_continues_from_its_persisted_usage(tmp_path):
 
     llm = _llm()
     resumed = LocalConversation(
-        agent=Agent(llm=llm, tools=[]),
+        agent=FixtureAgent(llm=llm, tools=[]),
         workspace=workspace,
         persistence_dir=persistence,
         conversation_id=conversation_id,

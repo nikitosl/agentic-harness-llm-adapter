@@ -14,12 +14,13 @@ from openhands.agent_server.event_service import EventService
 from openhands.agent_server.models import StoredConversation
 from openhands.agent_server.pub_sub import Subscriber
 from openhands.sdk import Event
-from openhands.sdk.agent import ACPAgent, Agent
+from openhands.sdk.agent import ACPAgent
 from openhands.sdk.agent.acp_agent import ACTIVITY_SIGNAL_INTERVAL
 from openhands.sdk.agent.stream_context import StreamProgress, StreamStarted
 from openhands.sdk.event import StreamingDeltaEvent
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_chunk(
@@ -66,7 +67,7 @@ def event_service(tmp_path):
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir=str(tmp_path / "workspace")),
             ),
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(
                     usage_id="test-llm",
                     model="test-model",
@@ -206,7 +207,7 @@ async def test_token_callbacks_not_wired_when_stream_disabled(tmp_path):
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir=str(tmp_path / "workspace")),
             ),
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(
                     usage_id="test-llm",
                     model="test-model",

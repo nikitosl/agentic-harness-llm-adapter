@@ -6,13 +6,13 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.impl.remote_conversation import RemoteConversation
 from openhands.sdk.llm import LLM
 from openhands.sdk.secret import SecretSource
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 from .conftest import create_mock_http_client
 
@@ -32,10 +32,10 @@ class _CallableApiKeySource(SecretSource):
         return "callable-api-key"
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def test_local_conversation_constructor_with_secrets():

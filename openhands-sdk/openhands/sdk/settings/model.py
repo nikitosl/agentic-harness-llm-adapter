@@ -26,7 +26,6 @@ from pydantic import (
     SecretStr,
     Tag,
     TypeAdapter,
-    field_validator,
     model_validator,
 )
 from pydantic.fields import FieldInfo
@@ -41,7 +40,6 @@ from openhands.sdk.conversation.types import (
 )
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.llm import LLM
-from openhands.sdk.llm.meta_profile_store import MetaProfile
 from openhands.sdk.llm.utils.openhands_provider import (
     canonicalize_openhands_llm_payload,
 )
@@ -53,14 +51,9 @@ from openhands.sdk.mcp.config import (
 )
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.subagent.schema import AgentDefinition
-from openhands.sdk.tool import Tool
-from openhands.sdk.tool.builtins import BUILT_IN_TOOLS, ClassifyAndSwitchLLMTool
 from openhands.sdk.tool.defaults import (
     drop_retired_tool_switches,
-    effective_builtin_class,
     fold_retired_tool_switches,
-    merge_duplicate_tools,
-    resolve_tool_specs,
 )
 from openhands.sdk.utils.pydantic_secrets import SecretField, client_context
 from openhands.sdk.workspace import LocalWorkspace
@@ -81,9 +74,8 @@ from .metadata import (
 
 
 if TYPE_CHECKING:
-    from openhands.sdk.agent import ACPAgent, Agent
+    from openhands.sdk.agent import ACPAgent
     from openhands.sdk.context.condenser import CondenserBase, LLMSummarizingCondenser
-    from openhands.sdk.critic.base import CriticBase
 
 
 logger = get_logger(__name__)
@@ -506,7 +498,7 @@ def _default_llm_settings() -> LLM:
 _RequestT = TypeVar("_RequestT")
 
 type AgentKind = Literal["openhands", "llm", "acp"]
-AGENT_SETTINGS_SCHEMA_VERSION = 10
+AGENT_SETTINGS_SCHEMA_VERSION = 11
 CONVERSATION_SETTINGS_SCHEMA_VERSION = 1
 
 _RUNTIME_SECTION_METADATA = SettingsSectionMetadata(
@@ -785,11 +777,30 @@ def _migrate_agent_settings_v9_to_v10(payload: dict[str, Any]) -> dict[str, Any]
     return migrated
 
 
+def _migrate_agent_settings_v10_to_v11(payload: dict[str, Any]) -> dict[str, Any]:
+    """Retain shared settings when loading a retired agent from disk."""
+    if payload.get("agent_kind") not in {"openhands", "llm"}:
+        return {**payload, "schema_version": 11}
+    migrated: dict[str, Any] = {
+        "schema_version": 11,
+        "agent_kind": "acp",
+    }
+    for key in ("mcp_config", "agent_context"):
+        if key in payload:
+            migrated[key] = payload[key]
+    verification = payload.get("verification")
+    if isinstance(verification, Mapping) and "critic_api_key" in verification:
+        migrated["verification"] = {"critic_api_key": verification["critic_api_key"]}
+    return migrated
+
+
 def _migrate_agent_settings_payload(
     data: Any, *, persisted: bool = False
 ) -> dict[str, Any]:
     payload = _copy_persisted_payload(data)
     is_request = not persisted and payload.get("schema_version") is None
+    if not persisted and payload.get("agent_kind") in {"openhands", "llm"}:
+        _AGENT_SETTINGS_ADAPTER.validate_python(payload)
     if is_request:
         _reject_removed_settings_input(payload)
     return _apply_persisted_migrations(
@@ -1114,6 +1125,7 @@ _AGENT_SETTINGS_MIGRATIONS: dict[int, PersistedSettingsMigrator] = {
     7: _migrate_agent_settings_v7_to_v8,
     8: _migrate_agent_settings_v8_to_v9,
     9: _migrate_agent_settings_v9_to_v10,
+    10: _migrate_agent_settings_v10_to_v11,
 }
 _REQUEST_AGENT_SETTINGS_MIGRATIONS: dict[int, PersistedSettingsMigrator] = {
     **_AGENT_SETTINGS_MIGRATIONS,
@@ -1479,304 +1491,6 @@ ACPServerKind = Literal[
 the other choices map to a default ACP launch command stored in
 :data:`~openhands.sdk.settings.acp_providers.ACP_PROVIDERS`.
 """
-
-
-class OpenHandsAgentSettings(AgentSettingsBase):
-    """Settings for a standard LLM-backed :class:`Agent`.
-
-    This is the long-standing ``AgentSettings`` shape; fields here build
-    the default ``Agent`` (LLM + tools + MCP + condenser + critic).
-    """
-
-    agent_kind: Literal["openhands"] = Field(  # type: ignore[reportIncompatibleVariableOverride]
-        default="openhands",
-        description=(
-            "Discriminator for the ``AgentSettings`` union. ``'openhands'`` selects "
-            "the standard built-in OpenHands agent."
-        ),
-    )
-    agent: str = Field(
-        default="CodeActAgent",
-        description="Agent class to use.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Agent",
-                prominence=SettingProminence.MAJOR,
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    llm: LLM = Field(
-        default_factory=_default_llm_settings,
-        description="LLM settings for the agent.",
-        json_schema_extra={
-            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
-                key="llm",
-                label="LLM",
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    tools: list[Tool] | None = Field(
-        default=None,
-        description=(
-            "Tools available to the agent. None (the default) resolves to the "
-            "standard exec set plus switch_llm (see openhands.sdk.tool.defaults); "
-            "[] is an explicitly bare agent; a non-empty list is used exactly as "
-            "given. Environment-dependent tools (browser) are injected by the "
-            "serving layer, not the default."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Tools",
-                prominence=SettingProminence.MAJOR,
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    enable_classify_and_switch_llm_tool: bool = Field(
-        default=False,
-        description=(
-            "Enable the built-in route_task_to_model tool, which routes the "
-            "task to the best LLM profile using the active meta-profile. When no "
-            "active_meta_profile is set, the first available meta-profile is used."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Enable intelligent model routing tool",
-                prominence=SettingProminence.MINOR,
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    active_meta_profile: str | None = Field(
-        default=None,
-        description=(
-            "Name of the active meta-profile (in ~/.openhands/meta-profiles) used "
-            "by the route_task_to_model tool to route tasks to LLM profiles."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Active meta-profile",
-                prominence=SettingProminence.MINOR,
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    meta_profile: MetaProfile | None = Field(
-        default=None,
-        description=(
-            "Inline configuration for the active meta-profile. Cloud runtimes "
-            "use this field because their ephemeral filesystem does not contain "
-            "the control plane's meta-profile store."
-        ),
-    )
-    meta_profile_llms: dict[str, LLM] = Field(
-        default_factory=dict,
-        description=(
-            "Resolved LLM configurations referenced by the active meta-profile. "
-            "Cloud control planes hydrate this map for ephemeral runtimes."
-        ),
-    )
-    tool_concurrency_limit: int = Field(
-        default=1,
-        ge=1,
-        description=(
-            "Maximum number of tool calls to execute concurrently per agent step. "
-            "1 = sequential (default). Values > 1 enable parallel tool calls; "
-            "concurrent tools share the conversation object, filesystem, and "
-            "working directory, so mutations to shared state may race."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Parallel tool calls",
-                prominence=SettingProminence.MAJOR,
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-
-    mcp_config: dict[str, MCPServer] = Field(
-        default_factory=dict,
-        description="MCP servers available to the agent.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="MCP servers",
-                prominence=SettingProminence.MINOR,
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    persona: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=65536,
-        description=(
-            "Persona text that replaces OpenHands' built-in persona and "
-            "coding-workflow guidance. Capability and policy guidance (memory, "
-            "security policy, risk assessment, browser, external services, process "
-            "management, model-specific notes) and the dynamic context are still "
-            "included. None keeps the built-in persona."
-        ),
-    )
-    agent_context: AgentContext = Field(
-        default_factory=AgentContext,
-        description="Context for the agent (skills, secrets, message suffixes).",
-        json_schema_extra={
-            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
-                key="agent_context",
-                label="Memory",
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    condenser: CondenserSettingsConfig = Field(
-        default_factory=LLMSummarizingCondenserSettings,
-        description="Condenser settings for the agent.",
-        json_schema_extra={
-            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
-                key="condenser",
-                label="Condenser",
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-    verification: VerificationSettings = Field(
-        default_factory=VerificationSettings,
-        description="Verification settings for the agent critic.",
-        json_schema_extra={
-            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
-                key="verification",
-                label="Verification",
-                variant="openhands",
-            ).model_dump()
-        },
-    )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _reject_removed_tool_switches(cls, data: Any) -> Any:
-        return _reject_removed_settings_input(data)
-
-    @field_validator("condenser", mode="before")
-    @classmethod
-    def _upgrade_base_condenser_settings(cls, value: Any) -> Any:
-        if type(value) is CondenserSettings:
-            return LLMSummarizingCondenserSettings.model_validate(value.model_dump())
-        return value
-
-    def create_agent(self) -> Agent:
-        """Build an :class:`Agent` purely from these settings.
-
-        Example::
-
-            settings = OpenHandsAgentSettings(
-                llm=LLM(model="m", api_key="k"),
-                tools=[Tool(name="TerminalTool")],
-            )
-            agent = settings.create_agent()
-        """
-        from openhands.sdk.agent import Agent
-        from openhands.sdk.llm.auth.openai import create_subscription_llm_from_config
-
-        specs = merge_duplicate_tools(resolve_tool_specs(self.tools))
-        include_default_tools = [tool.__name__ for tool in BUILT_IN_TOOLS]
-        tools: list[Tool] = []
-        for spec in specs:
-            builtin = effective_builtin_class(spec.name)
-            if builtin is None:
-                tools.append(spec)
-            elif spec.params:
-                tools.append(Tool(name=builtin.__name__, params=spec.params))
-                if builtin.__name__ in include_default_tools:
-                    include_default_tools.remove(builtin.__name__)
-            elif builtin.__name__ not in include_default_tools:
-                include_default_tools.append(builtin.__name__)
-
-        # The routing tool needs the active meta-profile name, which the
-        # name-only ``include_default_tools`` path cannot pass, so add it as a
-        # ``Tool`` spec carrying the param. When no meta-profile is active, the
-        # tool falls back to the first available one, so we still wire it.
-        if self.enable_classify_and_switch_llm_tool:
-            params: dict[str, Any] = {}
-            if self.active_meta_profile:
-                params["active_meta_profile"] = self.active_meta_profile
-            if self.meta_profile:
-                params["meta_profile"] = self.meta_profile.model_dump(mode="json")
-            if self.meta_profile_llms:
-                params["meta_profile_llms"] = self.meta_profile_llms
-            if ClassifyAndSwitchLLMTool.__name__ in include_default_tools:
-                include_default_tools.remove(ClassifyAndSwitchLLMTool.__name__)
-            tools = [
-                spec for spec in tools if spec.name != ClassifyAndSwitchLLMTool.__name__
-            ]
-            tools.append(Tool(name=ClassifyAndSwitchLLMTool.__name__, params=params))
-
-        llm = create_subscription_llm_from_config(self.llm)
-        condenser = self.build_condenser(llm)
-        return Agent(
-            llm=llm,
-            tools=tools,
-            mcp_config=self.mcp_config,
-            include_default_tools=include_default_tools,
-            agent_context=self.agent_context,
-            persona=self.persona,
-            condenser=condenser,
-            critic=self.build_critic(),
-            tool_concurrency_limit=self.tool_concurrency_limit,
-        )
-
-    def build_condenser(self, llm: LLM) -> CondenserBase | None:
-        """Create a condenser from these settings, or ``None`` if disabled."""
-        return self.condenser.build_condenser(llm)
-
-    def build_critic(self) -> CriticBase | None:
-        """Create an :class:`APIBasedCritic` from these settings.
-
-        Returns ``None`` when the critic is disabled or when no API key
-        is available (the critic service requires authentication).
-
-        If ``verification.critic_api_key`` is set it is used to
-        authenticate with the critic service; otherwise the LLM's
-        ``api_key`` is reused. This preserves the existing
-        auto-configuration path for the All-Hands LLM proxy while
-        letting deployments route the critic through a different
-        provider (e.g. an LLM proxy with its own credential).
-
-        If ``verification.critic_server_url`` or
-        ``verification.critic_model_name`` are set they override the
-        ``APIBasedCritic`` defaults, allowing deployments to route
-        through a custom endpoint (e.g. an LLM proxy).
-        """
-        if not self.verification.critic_enabled:
-            return None
-
-        api_key = self.verification.critic_api_key or self.llm.api_key
-        if api_key is None:
-            return None
-
-        from openhands.sdk.critic.base import IterativeRefinementConfig
-        from openhands.sdk.critic.impl.api import APIBasedCritic
-
-        iterative_refinement = None
-        if self.verification.enable_iterative_refinement:
-            iterative_refinement = IterativeRefinementConfig(
-                success_threshold=self.verification.critic_threshold,
-                max_iterations=self.verification.max_refinement_iterations,
-            )
-
-        overrides: dict[str, Any] = {}
-        if self.verification.critic_server_url is not None:
-            overrides["server_url"] = self.verification.critic_server_url
-        if self.verification.critic_model_name is not None:
-            overrides["model_name"] = self.verification.critic_model_name
-
-        return APIBasedCritic(
-            api_key=api_key,
-            mode=self.verification.critic_mode,
-            iterative_refinement=iterative_refinement,
-            **overrides,
-        )
 
 
 class ACPAgentSettings(AgentSettingsBase):
@@ -2195,74 +1909,22 @@ class ACPAgentSettings(AgentSettingsBase):
         )
 
 
-class LLMAgentSettings(OpenHandsAgentSettings):
-    """Legacy ``agent_kind='llm'`` variant of :class:`OpenHandsAgentSettings`.
-
-    ``LLMAgentSettings`` was the public class name before the v1.19.0 rename.
-    The public import aliases (``from openhands.sdk import LLMAgentSettings`` and
-    ``from openhands.sdk.settings import LLMAgentSettings``) were removed in
-    v1.24.0 — use :class:`OpenHandsAgentSettings` for all new code.
-
-    The class itself is retained (reachable at
-    ``openhands.sdk.settings.model.LLMAgentSettings``) because it remains a
-    member of the settings discriminated union: it keeps ``agent_kind='llm'`` so
-    persisted legacy payloads still deserialize and the API-breakage checker
-    sees no field-value change versus the published release.
-    """
-
-    # Keep agent_kind as Literal["llm"] so the API-breakage checker sees no
-    # field-value change compared with the PyPI release (which had this class
-    # as the primary class with agent_kind="llm").  The discriminated union
-    # routes "llm" payloads here; validate_agent_settings({}) still defaults
-    # to OpenHandsAgentSettings ("openhands").
-    agent_kind: Literal["llm"] = Field(  # type: ignore[assignment]
-        default="llm",
-        description=(
-            "Discriminator for the ``AgentSettings`` union. ``'llm'`` selects "
-            "the standard LLM-backed agent. Deprecated; use ``'openhands'``."
-        ),
-    )
-
-
 def _agent_settings_discriminator(value: Any) -> str:
-    """Discriminator for :data:`AgentSettingsConfig` — defaults to ``'openhands'``.
-
-    Existing persisted payloads predate ``agent_kind`` and carry only
-    OpenHands-agent fields. Treating a missing discriminator as ``'openhands'``
-    lets those payloads validate without a migration.
-
-    ``'llm'`` is still a valid tag, routed to the deprecated
-    :class:`LLMAgentSettings` subclass.
-    """
+    """Return the stored agent kind, defaulting new payloads to ACP."""
     if isinstance(value, AgentSettingsBase):
         return value.agent_kind
     if isinstance(value, dict):
-        return value.get("agent_kind", "openhands")
-    return "openhands"
+        return value.get("agent_kind", "acp")
+    return "acp"
 
 
-AgentSettingsConfig = Annotated[
-    Annotated[OpenHandsAgentSettings, Tag("openhands")]
-    | Annotated[LLMAgentSettings, Tag("llm")]
-    | Annotated[ACPAgentSettings, Tag("acp")],
-    Discriminator(_agent_settings_discriminator),
-]
-"""Discriminated union over the agent-settings variants.
-
-Use :func:`validate_agent_settings` or a :class:`~pydantic.TypeAdapter`
-to validate/construct instances from raw payloads. Use
-:func:`default_agent_settings` for the default (LLM-agent) shape.
-
-Named ``AgentSettingsConfig`` rather than ``AgentSettings`` because the
-old concrete ``AgentSettings`` class was removed after its deprecation
-deadline. Use this union for fields that accept any supported settings
-variant.
-"""
+AgentSettingsConfig = ACPAgentSettings
+"""The only supported agent-settings variant."""
 
 
-_AGENT_SETTINGS_ADAPTER: TypeAdapter[
-    OpenHandsAgentSettings | LLMAgentSettings | ACPAgentSettings
-] = TypeAdapter(AgentSettingsConfig)
+_AGENT_SETTINGS_ADAPTER: TypeAdapter[ACPAgentSettings] = TypeAdapter(
+    AgentSettingsConfig
+)
 
 
 def validate_agent_settings(
@@ -2270,25 +1932,11 @@ def validate_agent_settings(
     *,
     context: Mapping[str, Any] | None = None,
     persisted: bool = False,
-) -> OpenHandsAgentSettings | LLMAgentSettings | ACPAgentSettings:
-    """Load and validate an agent-settings payload.
-
-    Persisted payloads are migrated to the current schema version before
-    validation, including legacy ``agent_kind: "llm"`` payloads from before the
-    ``OpenHandsAgentSettings`` rename. Pass ``persisted=True`` for stored data,
-    so a payload without ``schema_version`` is migrated as a legacy row rather
-    than validated as a request.
-    """
-    if isinstance(data, OpenHandsAgentSettings | ACPAgentSettings):
+) -> ACPAgentSettings:
+    """Load and validate an ACP agent-settings payload."""
+    if isinstance(data, ACPAgentSettings):
         return data
     payload = _migrate_agent_settings_payload(data, persisted=persisted)
-    # The v1->v2 migration renames the deprecated ``agent_kind: 'llm'`` tag, but
-    # only while advancing ``schema_version``. A payload already at the current
-    # version keeps the ``llm`` tag and would dispatch to the deprecated
-    # ``LLMAgentSettings`` subclass; canonicalize unconditionally so the loader
-    # always returns a ``{openhands, acp}`` variant.
-    if payload.get("agent_kind") == "llm":
-        payload["agent_kind"] = "openhands"
     return _AGENT_SETTINGS_ADAPTER.validate_python(payload, context=context)
 
 
@@ -2310,118 +1958,42 @@ def _merge_patch(base: dict[str, Any], diff: Mapping[str, Any]) -> dict[str, Any
     return result
 
 
-def _server_wide_settings(dumped: Mapping[str, Any]) -> dict[str, Any]:
-    """Project a settings dump onto the state no single agent variant owns."""
-    carried: dict[str, Any] = {"mcp_config": dumped["mcp_config"]}
-    if (dumped.get("agent_context") or {}).get("load_memory"):
-        carried["agent_context"] = {"load_memory": True}
-    if critic_api_key := dumped["verification"]["critic_api_key"]:
-        carried["verification"] = {"critic_api_key": critic_api_key}
-    return carried
-
-
 def apply_agent_settings_diff(
     base: Any,
     diff: Mapping[str, Any] | None,
     *,
     context: Mapping[str, Any] | None = None,
-) -> OpenHandsAgentSettings | ACPAgentSettings:
-    """Apply a sparse agent-settings diff to a base, narrowing on ``agent_kind``.
-
-    ``agent_kind`` is a one-way narrowing gate, never a conversion knob:
-
-    * When ``diff`` changes ``agent_kind``, start from a *fresh* base for the
-      target variant. Deep-merging across the union boundary would either fail
-      validation (ACP's nullable ``agent_context`` is invalid for OpenHands) or
-      silently drop the outgoing variant's fields (the variants ignore unknown
-      keys), producing a mongrel row.
-    * ``mcp_config``, ``agent_context.load_memory`` and
-      ``verification.critic_api_key`` are server-wide, not variant state: they are
-      preserved across a kind change and the diff patches them as it would within
-      a variant.
-    * When ``agent_kind`` is unchanged or omitted, deep-merge the diff within
-      the variant (``None`` unsets a key, per :func:`_merge_patch`).
-
-    ``base`` may be a raw persisted mapping or a settings instance; it is
-    migrated and validated first. The merged result is re-validated against
-    :data:`AgentSettingsConfig`, so the return is always a canonical variant.
-    This is the single owner of agent-settings diff application; settings stores
-    should delegate here instead of hand-rolling the dump/merge/validate dance.
-    """
+) -> ACPAgentSettings:
+    """Apply an RFC 7386 merge patch to ACP settings."""
     base_settings = validate_agent_settings(base, context=context, persisted=True)
     if not diff:
         return base_settings
     merge_base = base_settings.model_dump(
         mode="json", context=client_context("plaintext")
     )
-    new_kind = diff.get("agent_kind")
-    if new_kind and new_kind != base_settings.agent_kind:
-        merge_base = {"agent_kind": new_kind, **_server_wide_settings(merge_base)}
     return validate_agent_settings(_merge_patch(merge_base, diff), context=context)
 
 
-def default_agent_settings() -> OpenHandsAgentSettings:
-    """Return a default :class:`OpenHandsAgentSettings` instance.
-
-    This is the drop-in replacement for the old bare ``AgentSettings()``
-    constructor call — the default-ever-since variant is the LLM agent.
-    """
-    return OpenHandsAgentSettings()
+def default_agent_settings() -> ACPAgentSettings:
+    """Return the default ACP settings."""
+    return ACPAgentSettings()
 
 
-def create_agent_from_settings(
-    settings: OpenHandsAgentSettings | ACPAgentSettings,
-) -> AgentBase:
-    """Dispatch to the variant's ``create_agent()`` method.
-
-    Returns either :class:`~openhands.sdk.agent.Agent` (LLM variant) or
-    :class:`~openhands.sdk.agent.ACPAgent` (ACP variant).
-    """
+def create_agent_from_settings(settings: ACPAgentSettings) -> AgentBase:
+    """Build an ACP agent from validated settings."""
     return settings.create_agent()
 
 
 def export_agent_settings_schema() -> SettingsSchema:
-    """Export a combined schema for the :data:`AgentSettingsConfig` union.
-
-    Walks both variants, tags each non-shared section with its variant,
-    and returns a single :class:`SettingsSchema`. The discriminator
-    (``agent_kind``) is intentionally **not** emitted as a schema field
-    — each variant lives on its own settings page in the GUI, and the
-    page injects the correct ``agent_kind`` value on save. Sections
-    carry a ``variant`` tag (``'openhands'``, ``'acp'``, or ``None`` for
-    shared) so the frontend can filter by the page's variant.
-    """
-    llm_schema = OpenHandsAgentSettings.export_schema()
-    acp_schema = ACPAgentSettings.export_schema()
-
-    merged_sections: list[SettingsSectionSchema] = []
-    merged_by_key: dict[tuple[str, str | None], SettingsSectionSchema] = {}
-
-    def _merge(schema: SettingsSchema, default_variant: str) -> None:
-        for section in schema.sections:
-            # "general" is shared across variants; tag non-shared keys
-            # with the variant so the GUI can filter sections by variant.
-            if section.key == _GENERAL_SECTION_KEY and section.variant is None:
-                effective_variant: str | None = None
-            else:
-                effective_variant = section.variant or default_variant
-
-            existing = merged_by_key.get((section.key, effective_variant))
-            if existing is None:
-                merged = section.model_copy(update={"variant": effective_variant})
-                merged_by_key[(section.key, effective_variant)] = merged
-                merged_sections.append(merged)
-            else:
-                # Same (key, variant) across invocations — union fields by key.
-                seen_keys = {f.key for f in existing.fields}
-                for field in section.fields:
-                    if field.key not in seen_keys:
-                        existing.fields.append(field)
-
-    _merge(llm_schema, default_variant="openhands")
-    _merge(acp_schema, default_variant="acp")
-
-    return SettingsSchema(model_name="AgentSettings", sections=merged_sections)
+    """Export the ACP settings schema."""
+    schema = ACPAgentSettings.export_schema()
+    sections = [
+        section.model_copy(
+            update={"variant": (None if section.key == _GENERAL_SECTION_KEY else "acp")}
+        )
+        for section in schema.sections
+    ]
+    return SettingsSchema(model_name="AgentSettings", sections=sections)
 
 
 def settings_section_metadata(field: FieldInfo) -> SettingsSectionMetadata | None:

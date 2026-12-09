@@ -14,9 +14,10 @@ from litellm.llms.anthropic.chat.transformation import AnthropicConfig
 from litellm.types.llms.openai import AllMessageValues
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, AgentContext
+from openhands.sdk import LLM, AgentContext
 from openhands.sdk.llm import Message, MessageToolCall, TextContent
 from openhands.sdk.skills import Skill
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.mark.parametrize(
@@ -116,7 +117,7 @@ def test_static_system_message_is_constant_across_different_contexts():
         ),
     ]
 
-    agents = [Agent(llm=llm, agent_context=ctx) for ctx in contexts]
+    agents = [FixtureAgent(llm=llm, agent_context=ctx) for ctx in contexts]
 
     # All static system messages must be identical
     first_static_message = agents[0].static_system_message
@@ -160,7 +161,7 @@ def test_end_to_end_caching_flow(tmp_path, dynamic_context, expect_dynamic):
     if dynamic_context is not None:
         context = AgentContext(system_message_suffix=dynamic_context.text)
 
-    agent = Agent(llm=llm, agent_context=context)
+    agent = FixtureAgent(llm=llm, agent_context=context)
 
     workspace = LocalWorkspace(working_dir=str(tmp_path))
     state = ConversationState.create(
@@ -281,7 +282,9 @@ def test_cross_conversation_cache_sharing(tmp_path, first_suffix, second_suffix)
     dynamic_contexts = []
 
     for index, suffix in enumerate((first_suffix, second_suffix)):
-        agent = Agent(llm=llm, agent_context=AgentContext(system_message_suffix=suffix))
+        agent = FixtureAgent(
+            llm=llm, agent_context=AgentContext(system_message_suffix=suffix)
+        )
 
         conv_dir = tmp_path / f"conv_{index}"
         conv_dir.mkdir()

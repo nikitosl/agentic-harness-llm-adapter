@@ -12,12 +12,12 @@ import uuid
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent.agent import Agent
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.llm import LLM
 from openhands.sdk.mcp.config import coerce_mcp_config, dump_mcp_config
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 # A clearly identifiable secret value for testing
@@ -43,7 +43,7 @@ def agent_with_secret_in_mcp_config():
             },
         }
     }
-    return Agent(llm=llm, mcp_config=coerce_mcp_config(mcp_config))
+    return FixtureAgent(llm=llm, mcp_config=coerce_mcp_config(mcp_config))
 
 
 class TestMcpSecretsDoNotLeakToPersistence:
@@ -271,7 +271,7 @@ class TestMcpConfigPreservation:
                 }
             }
         }
-        agent = Agent(
+        agent = FixtureAgent(
             llm=llm,
             mcp_config=coerce_mcp_config(mcp_config["mcpServers"]),
         )

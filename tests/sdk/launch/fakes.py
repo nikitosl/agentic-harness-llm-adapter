@@ -12,12 +12,12 @@ from openhands.sdk import LLM
 from openhands.sdk.launch import LaunchStores
 from openhands.sdk.llm.meta_profile_store import MetaProfile
 from openhands.sdk.mcp.config import MCPServer
-from openhands.sdk.profiles.agent_profile import ACPAgentProfile, OpenHandsAgentProfile
+from openhands.sdk.profiles.agent_profile import ACPAgentProfile
 from openhands.sdk.skills import Skill
 
 
 class AgentProfiles:
-    def __init__(self, *profiles: OpenHandsAgentProfile | ACPAgentProfile) -> None:
+    def __init__(self, *profiles: ACPAgentProfile) -> None:
         self.profiles = {profile.name: profile for profile in profiles}
 
     def name_for_id(self, profile_id: str | UUID) -> str | None:
@@ -30,7 +30,7 @@ class AgentProfiles:
             None,
         )
 
-    def load(self, name: str) -> OpenHandsAgentProfile | ACPAgentProfile:
+    def load(self, name: str) -> ACPAgentProfile:
         try:
             return self.profiles[name]
         except KeyError:
@@ -66,7 +66,7 @@ def llm(model: str = "gpt-4o", **kwargs: Any) -> LLM:
 
 
 def stores(
-    *profiles: OpenHandsAgentProfile | ACPAgentProfile,
+    *profiles: ACPAgentProfile,
     llms: Mapping[str, LLM] | None = None,
     mcp: Mapping[str, MCPServer] | None = None,
     skills: Sequence[Skill] = (),
@@ -84,6 +84,4 @@ def stores(
             None if public_skill_names is None else lambda: list(public_skill_names)
         ),
         agent_profiles=AgentProfiles(*profiles),
-        meta_profiles=MetaProfiles(metas or {}),
-        critic_api_key=critic_api_key,
     )

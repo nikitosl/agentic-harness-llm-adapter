@@ -10,7 +10,6 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse, Usage
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.impl.remote_conversation import RemoteConversation
 from openhands.sdk.event.llm_convertible import (
@@ -30,6 +29,7 @@ from openhands.sdk.llm import (
 )
 from openhands.sdk.tool import Action, Observation
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 from tests.sdk.conversation.conftest import create_mock_http_client
 
 
@@ -50,9 +50,9 @@ class MockObservation(Observation):
         return [TextContent(text=self.result)]
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def create_mock_llm_response(content: str) -> LLMResponse:
@@ -99,7 +99,7 @@ def find_msg(messages: list[Message], role: str, text_substring: str | None = No
 
 
 @pytest.fixture
-def agent() -> Agent:
+def agent() -> FixtureAgent:
     return create_test_agent()
 
 
@@ -205,7 +205,7 @@ def test_local_conversation_ask_agent_copies_llm_config(mock_completion, tmp_pat
         native_tool_calling=False,  # Non-default value
         caching_prompt=False,  # Non-default value
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
 
     conv = Conversation(
         agent=agent,
@@ -248,7 +248,9 @@ def create_mock_model_response(content: str) -> ModelResponse:
 def test_ask_agent_reuses_normal_tool_schemas(mock_transport, tmp_path, agent):
     mock_transport.return_value = create_mock_model_response("Done.")
     conv = Conversation(
-        agent=Agent(llm=agent.llm, tools=[], include_default_tools=["SwitchLLMTool"]),
+        agent=FixtureAgent(
+            llm=agent.llm, tools=[], include_default_tools=["SwitchLLMTool"]
+        ),
         workspace=str(tmp_path),
         visualizer=None,
     )
@@ -280,7 +282,7 @@ def test_ask_agent_disables_streaming_when_llm_streams(mock_transport, tmp_path)
         usage_id="test-llm",
         stream=True,
     )
-    agent = Agent(llm=streaming_llm, tools=[])
+    agent = FixtureAgent(llm=streaming_llm, tools=[])
     conv = Conversation(
         agent=agent,
         persistence_dir=str(tmp_path),

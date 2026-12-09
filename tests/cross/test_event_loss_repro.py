@@ -22,10 +22,11 @@ import uvicorn
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, Conversation
+from openhands.sdk import LLM, Conversation
 from openhands.sdk.conversation import RemoteConversation
 from openhands.sdk.event import ActionEvent, Event, ObservationEvent
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def find_available_tcp_port() -> int:
@@ -171,7 +172,7 @@ def test_event_loss_race_condition_with_ws_delay(
     monkeypatch.setattr(LLM, "acompletion", fake_acompletion, raising=True)
 
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     workspace = RemoteWorkspace(
         host=server_env_for_repro["host"], working_dir="/tmp/workspace/project"
     )

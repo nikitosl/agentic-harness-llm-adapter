@@ -70,7 +70,6 @@ from openhands.sdk.errors import (
 from openhands.sdk.launch import AgentLaunchError, LaunchStoreError
 from openhands.sdk.llm.message import ImageContent, TextContent
 from openhands.sdk.llm.utils.metrics import TokenUsage
-from openhands.sdk.profiles import OpenHandsAgentProfile
 from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import client_context
@@ -263,16 +262,14 @@ def _create_conversation_request(
 ) -> StartConversationRequest:
     llm_profile = _profile_name_from_model(model)
     _require_llm_profile(llm_profile, stores, config.cipher)
-    profile = active_agent_profile(stores, config.cipher)
+    profile = active_agent_profile(stores)
     if profile is None:
         raise Conflict("No active Agent Profile; activate one to use the gateway")
     settings = stores.settings.load_existing() or PersistedSettings()
     try:
         additions = AgentLaunchAdditions(
             # An ACP server runs its own model.
-            llm_profile_ref=(
-                llm_profile if isinstance(profile, OpenHandsAgentProfile) else None
-            ),
+            llm_profile_ref=None,
             system_message_suffix_append=system_text or None,
         )
     except ValidationError:

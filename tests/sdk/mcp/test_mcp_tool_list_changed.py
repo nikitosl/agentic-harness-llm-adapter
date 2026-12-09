@@ -30,7 +30,6 @@ from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_context
 from pydantic import SecretStr, ValidationError
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.llm import LLM, TextContent
@@ -41,6 +40,7 @@ from openhands.sdk.mcp.utils import (
     _refresh_tools,
     _ToolListChangedHandler,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 def _native_config(raw: dict) -> dict:
@@ -490,7 +490,7 @@ def test_list_changed_in_multi_server_conversation_keeps_server_prefix(
     and its removal leaves the other server's tools in place."""
     repo_root = Path(__file__).resolve().parents[3]
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -561,7 +561,9 @@ def test_add_runtime_tools_does_not_leak_into_model_copy():
     Agent.model_copy() shares private-attr objects (e.g. _tools) by
     reference, so mutating the tool map in place would leak across copies.
     """
-    original = Agent(llm=LLM(model="test-model", api_key=SecretStr("k")), tools=[])
+    original = FixtureAgent(
+        llm=LLM(model="test-model", api_key=SecretStr("k")), tools=[]
+    )
     original._initialized = True
     copy = original.model_copy()
     client = _FakeClient([])

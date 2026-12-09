@@ -6,7 +6,6 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.view import View
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.event.condenser import Condensation, CondensationRequest
@@ -14,13 +13,14 @@ from openhands.sdk.event.llm_convertible import MessageEvent
 from openhands.sdk.llm import LLM
 from openhands.sdk.llm.message import Message, TextContent
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
 def state(tmp_path):
     """Create a minimal ConversationState backed by a temp directory."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="test")
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     working_dir = tmp_path / "work"
     working_dir.mkdir()
     return ConversationState.create(
@@ -185,7 +185,7 @@ def test_view_idempotent_on_repeated_reads(state):
 def test_resume_path_rebuilds_view(tmp_path):
     """Resuming a persisted ConversationState cold-loads the view."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="test")
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     working_dir = tmp_path / "work"
     working_dir.mkdir()
     persist = str(tmp_path / "persist")

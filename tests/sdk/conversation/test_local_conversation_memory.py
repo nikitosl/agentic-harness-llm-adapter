@@ -10,13 +10,13 @@ from unittest.mock import patch
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.context.memory import MEMORY_INDEX_RELPATH
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.event import SystemPromptEvent
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.testing import TestLLM
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture(autouse=True)
@@ -30,8 +30,8 @@ def isolated_home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     return home
 
 
-def _agent(agent_context: AgentContext) -> Agent:
-    return Agent(
+def _agent(agent_context: AgentContext) -> FixtureAgent:
+    return FixtureAgent(
         llm=TestLLM.from_messages(
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",

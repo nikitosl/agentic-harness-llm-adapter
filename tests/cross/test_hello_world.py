@@ -11,14 +11,7 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse, Usage
 from pydantic import SecretStr
 
-from openhands.sdk import (
-    LLM,
-    Agent,
-    Conversation,
-    Message,
-    TextContent,
-    get_logger,
-)
+from openhands.sdk import LLM, Conversation, Message, TextContent, get_logger
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.event.base import Event
 from openhands.sdk.event.llm_convertible import (
@@ -29,6 +22,7 @@ from openhands.sdk.event.llm_convertible import (
 from openhands.sdk.tool import Tool, register_tool
 from openhands.tools.file_editor import FileEditorTool
 from openhands.tools.terminal import TerminalTool
+from tests.fixtures.agents import FixtureAgent
 
 
 pytestmark = pytest.mark.skipif(
@@ -181,7 +175,7 @@ class TestHelloWorld:
         ]
 
         # Agent setup
-        agent = Agent(llm=llm, tools=tools)
+        agent = FixtureAgent(llm=llm, tools=tools)
 
         # Conversation setup
         conversation = Conversation(
@@ -301,7 +295,7 @@ class TestHelloWorld:
         ]
 
         # Create agent and conversation
-        agent = Agent(llm=llm, tools=tools)
+        agent = FixtureAgent(llm=llm, tools=tools)
         conversation = Conversation(
             agent=agent,
             workspace=self.temp_dir,
@@ -438,7 +432,7 @@ class TestHelloWorld:
 
         # Create agent with mocked LLM
         llm = LLM(model="claude-sonnet-4", usage_id="test-llm")
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
 
         # Mock the completion method
         with patch(
@@ -531,7 +525,9 @@ class TestHelloWorld:
             return mock_response
 
         # Create agent with mocked LLM
-        agent = Agent(llm=LLM(model="claude-sonnet-4", usage_id="test-llm"), tools=[])
+        agent = FixtureAgent(
+            llm=LLM(model="claude-sonnet-4", usage_id="test-llm"), tools=[]
+        )
 
         # Mock the completion method
         with patch(

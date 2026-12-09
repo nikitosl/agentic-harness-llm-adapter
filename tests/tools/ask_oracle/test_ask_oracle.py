@@ -6,7 +6,6 @@ import pytest
 from pydantic import PrivateAttr
 
 from openhands.sdk import LLM, LocalConversation, Tool
-from openhands.sdk.agent import Agent
 from openhands.sdk.llm import (
     LLMResponse,
     Message,
@@ -24,6 +23,7 @@ from openhands.tools.ask_oracle import (
     AskOracleTool,
 )
 from openhands.tools.ask_oracle.impl import AskOracleExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 class CapturingTestLLM(TestLLM):
@@ -75,7 +75,7 @@ def _message_text(message: Message) -> str:
 
 def _make_conversation() -> LocalConversation:
     return LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=_make_llm("default-model", "default"),
             tools=[Tool(name=AskOracleTool.name)],
             include_default_tools=[],
@@ -99,7 +99,7 @@ def test_ask_oracle_tool_rejects_parameters() -> None:
 
 
 def test_ask_oracle_tool_added_by_name() -> None:
-    agent = Agent(
+    agent = FixtureAgent(
         llm=_make_llm("default-model", "default"),
         tools=[Tool(name=AskOracleTool.name)],
         include_default_tools=[],

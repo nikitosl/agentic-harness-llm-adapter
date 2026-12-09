@@ -22,9 +22,8 @@ from openhands.agent_server.persistence import (
 )
 from openhands.agent_server.persistence.models import SettingsUpdatePayload
 from openhands.sdk import LLM
-from openhands.sdk.llm.meta_profile_store import MetaProfileStore
 from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
-from openhands.sdk.settings import OpenHandsAgentSettings
+from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.utils.cipher import Cipher
 
 
@@ -68,7 +67,9 @@ def _apply(
 
 def _seed_secret(settings_dir: Path, key: str) -> None:
     FileSettingsStore(settings_dir, cipher=Cipher(key)).update(
-        lambda s: _apply(s, {"agent_settings_diff": {"llm": {"api_key": SECRET}}})
+        lambda s: _apply(
+            s, {"agent_settings_diff": {"verification": {"critic_api_key": SECRET}}}
+        )
     )
 
 
@@ -112,8 +113,8 @@ def test_load_existing_keeps_plaintext_fields_under_another_key(settings_dir):
 
     assert settings is not None
     assert settings.conversation_settings.confirmation_mode is True
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    assert settings.agent_settings.llm.api_key is None
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    assert settings.agent_settings.verification.critic_api_key is None
 
 
 def test_strict_load_existing_refuses_secrets_under_another_key(settings_dir):
@@ -202,7 +203,7 @@ def test_profile_listing_fails_closed(client, settings_dir, route):
 
 
 def test_delete_fails_before_removing_an_agent_profile(client, settings_dir):
-    response = client.post("/api/agent-profiles/keep", json={"llm_profile_ref": "base"})
+    response = client.post("/api/agent-profiles/keep", json={"acp_server": "codex"})
     assert response.status_code == 201
     _write(settings_dir, TRUNCATED)
 
@@ -233,34 +234,23 @@ def test_deleting_a_missing_profile_stays_idempotent(client, settings_dir, route
     assert client.delete(f"{route}/gone").status_code == 200
 
 
-def test_meta_delete_keeps_an_activation_made_during_the_delete(
-    client, settings_dir, monkeypatch
-):
+def test_deleting_a_meta_profile_preserves_other_saved_profiles(client):
     body = {
         "classifier_model": "minimax",
         "classes": [{"description": "UI", "model": "deepseek"}],
     }
     for name in ("old", "new"):
         assert client.post(f"/api/meta-profiles/{name}", json=body).status_code == 201
-    assert client.post("/api/meta-profiles/old/activate").status_code == 200
-    real_delete = MetaProfileStore.delete
-
-    def delete_while_another_request_activates(self, name):
-        assert client.post("/api/meta-profiles/new/activate").status_code == 200
-        real_delete(self, name)
-
-    monkeypatch.setattr(
-        MetaProfileStore, "delete", delete_while_another_request_activates
-    )
-
+    assert client.post("/api/meta-profiles/new/activate").json()["applied"] is False
     assert client.delete("/api/meta-profiles/old").status_code == 200
-    assert client.get("/api/meta-profiles").json()["active_meta_profile"] == "new"
+    assert client.get("/api/meta-profiles/new").status_code == 200
+    assert client.get("/api/meta-profiles").json()["active_meta_profile"] is None
 
 
 def test_agent_delete_clears_a_pointer_set_during_the_delete(
     client, settings_dir, monkeypatch
 ):
-    response = client.post("/api/agent-profiles/gone", json={"llm_profile_ref": "base"})
+    response = client.post("/api/agent-profiles/gone", json={"acp_server": "codex"})
     assert response.status_code == 201
     profiles = client.get("/api/agent-profiles").json()["profiles"]
     gone_id = next(p["id"] for p in profiles if p["name"] == "gone")
@@ -278,7 +268,7 @@ def test_agent_delete_clears_a_pointer_set_during_the_delete(
     assert client.delete("/api/agent-profiles/gone").status_code == 200
     settings = FileSettingsStore(settings_dir).load()
     assert settings is not None
-    assert settings.active_agent_profile_id not in (None, gone_id)
+    assert settings.active_agent_profile_id is None
 
 
 def test_unreadable_settings_log_names_the_file_and_reason(settings_dir, caplog):

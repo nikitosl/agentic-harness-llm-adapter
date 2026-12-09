@@ -8,16 +8,14 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from openhands.sdk.agent.acp_agent import ACPAgent
-from openhands.sdk.agent.agent import Agent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.request import AgentLaunchAdditions
 from openhands.sdk.launch.errors import AgentLaunchError
 from openhands.sdk.launch.resolve import ResolvedLaunch
 from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
-from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
+from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills import Skill
-from openhands.sdk.tool.defaults import launch_tool_specs
 from openhands.sdk.tool.spec import Tool
 
 
@@ -71,7 +69,6 @@ def finalize(
     client_tools: Sequence[Tool] = (),
     experimental_feature_tools: Sequence[Tool] = (),
     acp_elicitation: bool = False,
-    project_role: ProjectRole | None = None,
     load_memory: bool = False,
     managed_secrets: Collection[str] = (),
     launched_at: datetime | None = None,
@@ -90,11 +87,11 @@ def finalize(
     ``acp_elicitation`` lets an ACP agent ask the person questions through
     form elicitations; an OpenHands agent ignores it.
 
-    ``project_role`` is set only by the agent server, for the coordinator and
-    workers of a project; no launch request carries it.
     """
     if isinstance(source, ResolvedLaunch):
-        settings = _settings_for_runtime(source.settings, runtime)
+        settings = source.settings
+        if not isinstance(settings, ACPAgentSettings):
+            raise AgentLaunchError("Only ACP agent settings are supported")
         try:
             agent: AgentBase = settings.create_agent()
         except (TypeError, ValueError) as exc:
@@ -111,8 +108,6 @@ def finalize(
     for suffix in (appended, *extra_suffixes):
         if suffix.strip():
             agent = _append_system_message_suffix(agent, suffix.strip())
-    if project_role is not None:
-        agent = _with_project_role(agent, project_role)
     agent = _apply_acp_skill_sourcing(agent, runtime.acp_skill_sourcing)
     if additions and additions.skills:
         agent = _with_launch_skills(agent, additions.skills)
@@ -125,17 +120,6 @@ def finalize(
     if acp_elicitation and isinstance(agent, ACPAgent):
         agent = agent.model_copy(update={"acp_elicitation": True})
     return LaunchedAgent(agent=agent, profile=profile, _token=_FINALIZE_TOKEN)
-
-
-def _settings_for_runtime(
-    settings: OpenHandsAgentSettings | ACPAgentSettings, runtime: LaunchRuntime
-) -> OpenHandsAgentSettings | ACPAgentSettings:
-    if not isinstance(settings, OpenHandsAgentSettings):
-        return settings
-    tools = launch_tool_specs(
-        settings.tools, browser_available=runtime.browser_available
-    )
-    return settings.model_copy(update={"tools": tools})
 
 
 def _with_current_datetime(agent: AgentBase, launched_at: datetime | None) -> AgentBase:
@@ -217,42 +201,6 @@ def _append_system_message_suffix(agent: AgentBase, addition: str) -> AgentBase:
             )
         }
     )
-
-
-@dataclass(frozen=True)
-class ProjectRole:
-    """What the agent server gives a project's coordinator or worker: its
-    prompt, the ``<PROJECT>`` block it renders and the project tools."""
-
-    prompt_filename: str
-    context: str | None = None
-    tools: Sequence[Tool] = ()
-
-
-def _with_project_role(agent: AgentBase, role: ProjectRole) -> AgentBase:
-    """Give an OpenHands agent the role's prompt, project context and tools.
-
-    Projects do not run ACP agents, so any other agent is left as it is. An
-    agent with an inline ``system_prompt`` keeps it.
-    """
-    if not isinstance(agent, Agent):
-        return agent
-    if agent.system_prompt is None:
-        agent = agent.model_copy(
-            update={"system_prompt_filename": role.prompt_filename}
-        )
-    if role.context and role.context.strip():
-        context = _context_of(agent)
-        agent = agent.model_copy(
-            update={
-                "agent_context": context.model_copy(
-                    update={"project_context": role.context.strip()}
-                )
-            }
-        )
-    if role.tools:
-        agent = _with_client_tools(agent, role.tools)
-    return agent
 
 
 def _with_launch_skills(agent: AgentBase, skills: Sequence[Skill]) -> AgentBase:

@@ -35,13 +35,13 @@ def _probe_auto_title_spans() -> dict[str, Any]:
     from openhands.agent_server.conversation_service import AutoTitleSubscriber
     from openhands.agent_server.event_service import EventService
     from openhands.agent_server.models import StoredConversation
-    from openhands.sdk.agent import Agent
     from openhands.sdk.conversation import Conversation
     from openhands.sdk.conversation.impl.local_conversation import LocalConversation
     from openhands.sdk.event.llm_convertible import MessageEvent
     from openhands.sdk.llm import LLM, Message, TextContent
     from openhands.sdk.security.confirmation_policy import NeverConfirm
     from openhands.sdk.workspace import LocalWorkspace
+    from tests.fixtures.agents import FixtureAgent
 
     Laminar.initialize(
         project_api_key="test-key",
@@ -62,7 +62,7 @@ def _probe_auto_title_spans() -> dict[str, Any]:
         return instrumented_completion(**{**kwargs, "mock_response": "Fix Auth Bug"})
 
     llm = LLM(usage_id="probe-llm", model="gpt-4o", api_key=SecretStr("test-key"))
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     conversation = Conversation(
         agent=agent,
         callbacks=[],

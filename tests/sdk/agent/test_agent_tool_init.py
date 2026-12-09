@@ -7,12 +7,12 @@ from pydantic import Field
 from rich.text import Text
 
 from openhands.sdk import LLM, Conversation
-from openhands.sdk.agent import Agent
 from openhands.sdk.llm.message import ImageContent, TextContent
 from openhands.sdk.tool import ToolDefinition
 from openhands.sdk.tool.registry import register_tool
 from openhands.sdk.tool.spec import Tool
 from openhands.sdk.tool.tool import Action, Observation, ToolExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 class _Action(Action):
@@ -54,7 +54,7 @@ def test_agent_initializes_tools_from_toolspec_locally(monkeypatch):
     register_tool("upper", _UpperTool)
 
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[Tool(name="upper")])
+    agent = FixtureAgent(llm=llm, tools=[Tool(name="upper")])
 
     # Build a conversation; agent init is lazy (deferred to first run/send_message)
     conv = Conversation(agent=agent, visualizer=None)
@@ -66,7 +66,7 @@ def test_agent_initializes_tools_from_toolspec_locally(monkeypatch):
     # Access the agent's runtime tools via a small shim
     # (We don't rely on private internals; we verify init_state produced a system prompt
     # with tools included by checking that agent.step can access tools without error.)
-    with patch.object(Agent, "step", wraps=agent.step):
+    with patch.object(FixtureAgent, "step", wraps=agent.step):
         runtime_tools = agent.tools_map
         assert "upper" in runtime_tools
         assert "finish" in runtime_tools
@@ -76,13 +76,13 @@ def test_agent_initializes_tools_from_toolspec_locally(monkeypatch):
 def test_agent_include_only_finish_tool():
     """Test that only the finish tool can be included (think tool excluded)."""
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[], include_default_tools=["FinishTool"])
+    agent = FixtureAgent(llm=llm, tools=[], include_default_tools=["FinishTool"])
 
     conv = Conversation(agent=agent, visualizer=None)
     # Trigger lazy agent initialization
     conv._ensure_agent_ready()
 
-    with patch.object(Agent, "step", wraps=agent.step):
+    with patch.object(FixtureAgent, "step", wraps=agent.step):
         runtime_tools = agent.tools_map
         assert "finish" in runtime_tools
         assert "think" not in runtime_tools
@@ -91,13 +91,13 @@ def test_agent_include_only_finish_tool():
 def test_agent_include_only_think_tool():
     """Test that only the think tool can be included (finish tool excluded)."""
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[], include_default_tools=["ThinkTool"])
+    agent = FixtureAgent(llm=llm, tools=[], include_default_tools=["ThinkTool"])
 
     conv = Conversation(agent=agent, visualizer=None)
     # Trigger lazy agent initialization
     conv._ensure_agent_ready()
 
-    with patch.object(Agent, "step", wraps=agent.step):
+    with patch.object(FixtureAgent, "step", wraps=agent.step):
         runtime_tools = agent.tools_map
         assert "finish" not in runtime_tools
         assert "think" in runtime_tools
@@ -106,13 +106,13 @@ def test_agent_include_only_think_tool():
 def test_agent_disable_all_default_tools():
     """Test that all default tools can be disabled with include_default_tools=[]."""
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[], include_default_tools=[])
+    agent = FixtureAgent(llm=llm, tools=[], include_default_tools=[])
 
     conv = Conversation(agent=agent, visualizer=None)
     # Trigger lazy agent initialization
     conv._ensure_agent_ready()
 
-    with patch.object(Agent, "step", wraps=agent.step):
+    with patch.object(FixtureAgent, "step", wraps=agent.step):
         runtime_tools = agent.tools_map
         assert "finish" not in runtime_tools
         assert "think" not in runtime_tools
@@ -121,7 +121,7 @@ def test_agent_disable_all_default_tools():
 def test_runtime_tools_cannot_replace_existing_tool():
     register_tool("upper", _UpperTool)
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[Tool(name="upper")], include_default_tools=[])
+    agent = FixtureAgent(llm=llm, tools=[Tool(name="upper")], include_default_tools=[])
     conv = Conversation(agent=agent, visualizer=None)
     conv._ensure_agent_ready()
 
@@ -175,7 +175,7 @@ def test_agent_replace_finish_with_custom_tool():
     register_tool("custom_finish", _CustomFinishTool)
 
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[Tool(name="custom_finish")],
         include_default_tools=[
@@ -187,7 +187,7 @@ def test_agent_replace_finish_with_custom_tool():
     # Trigger lazy agent initialization
     conv._ensure_agent_ready()
 
-    with patch.object(Agent, "step", wraps=agent.step):
+    with patch.object(FixtureAgent, "step", wraps=agent.step):
         runtime_tools = agent.tools_map
         # Custom finish tool should be present with the name "finish"
         assert "finish" in runtime_tools

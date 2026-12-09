@@ -1,8 +1,6 @@
-from pydantic import SecretStr
-
 from openhands.sdk.launch import LaunchRuntime, preview_launch
-from openhands.sdk.profiles.agent_profile import ACPAgentProfile, OpenHandsAgentProfile
-from openhands.sdk.settings.model import OpenHandsAgentSettings
+from openhands.sdk.profiles.agent_profile import ACPAgentProfile
+from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills import Skill
 from tests.sdk.launch import fakes
 
@@ -10,37 +8,11 @@ from tests.sdk.launch import fakes
 CATALOG = [Skill(name="alpha", content="a"), Skill(name="beta", content="b")]
 
 
-def test_a_dangling_mcp_ref_still_reports_the_llm_and_skills():
-    profile = OpenHandsAgentProfile(
-        name="p",
-        llm_profile_ref="default",
-        mcp_server_refs=["missing"],
-        disabled_skills=["beta"],
-    )
-    stores = fakes.stores(
-        llms={"default": fakes.llm(api_key=SecretStr("sk"))}, skills=CATALOG
-    )
-
-    report = preview_launch(profile, stores, LaunchRuntime())
-
+def test_preview_reports_missing_mcp_servers():
+    profile = ACPAgentProfile(name="p", mcp_server_refs=["missing"])
+    report = preview_launch(profile, fakes.stores(), LaunchRuntime())
     assert report.valid is False
     assert report.dangling_mcp_server_refs == ["missing"]
-    assert report.llm_profile_resolved is True
-    assert report.llm_api_key_set is True
-    assert report.resolved_skills == ["alpha"]
-
-
-def test_the_report_applies_the_public_skill_selection():
-    profile = OpenHandsAgentProfile(
-        name="p", llm_profile_ref="default", public_skills=["beta"]
-    )
-    catalog = [*CATALOG, Skill(name="mine", content="m")]
-    stores = fakes.stores(skills=catalog, public_skill_names=["alpha", "beta"])
-
-    report = preview_launch(profile, stores, LaunchRuntime())
-
-    assert report.public_skills == ["beta"]
-    assert report.resolved_skills == ["beta", "mine"]
 
 
 def test_resolved_settings_match_what_the_launch_builds():
@@ -64,10 +36,10 @@ def test_settings_that_cannot_build_an_agent_are_reported(monkeypatch):
     def fail(self):
         raise ValueError("OpenAI subscription login is required")
 
-    monkeypatch.setattr(OpenHandsAgentSettings, "create_agent", fail)
+    monkeypatch.setattr(ACPAgentSettings, "create_agent", fail)
 
     report = preview_launch(
-        OpenHandsAgentProfile(name="p", llm_profile_ref="default"),
+        ACPAgentProfile(name="p"),
         fakes.stores(),
         LaunchRuntime(),
     )

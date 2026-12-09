@@ -8,7 +8,6 @@ rename of that field (which would silently no-op the whole feature) is caught.
 
 from pathlib import Path
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.event import ActionEvent, ObservationEvent
@@ -17,6 +16,7 @@ from openhands.sdk.skills import PathTrigger, Skill
 from openhands.sdk.testing import TestLLM
 from openhands.tools.file_editor import FileEditorAction, FileEditorObservation
 from openhands.tools.file_editor.definition import CommandLiteral
+from tests.fixtures.agents import FixtureAgent
 
 
 def _conversation(tmp_path: Path) -> LocalConversation:
@@ -25,7 +25,7 @@ def _conversation(tmp_path: Path) -> LocalConversation:
         content="Use zod for API validation.",
         trigger=PathTrigger(paths=["src/api/**/*.ts"]),
     )
-    agent = Agent(
+    agent = FixtureAgent(
         llm=TestLLM.from_messages(
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",

@@ -9,19 +9,19 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.credential import CredentialSyncError
 from openhands.sdk.event.llm_convertible import MessageEvent
 from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.llm.utils.metrics import Metrics
+from tests.fixtures.agents import FixtureAgent
 from tests.platform_utils import maybe_mark_forked
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def create_test_event(event_id: str, content: str = "Test content") -> MessageEvent:
@@ -240,7 +240,7 @@ def test_close_propagates_agent_failure_and_allows_retry(tmp_path):
     conv = Conversation(agent=agent, persistence_dir=tmp_path, workspace=tmp_path)
 
     with patch.object(
-        Agent,
+        FixtureAgent,
         "close",
         side_effect=[CredentialSyncError("writeback failed"), None],
     ) as close:
@@ -285,7 +285,7 @@ def test_close_logs_noncredential_agent_failure_without_retry(tmp_path):
     conv = Conversation(agent=agent, persistence_dir=tmp_path, workspace=tmp_path)
 
     with patch.object(
-        Agent,
+        FixtureAgent,
         "close",
         side_effect=RuntimeError("custom agent close failed"),
     ) as close:
@@ -322,7 +322,7 @@ def test_conversation_lifecycle_flags_and_secret_propagation(tmp_path):
 
     ctx = AgentContext(secrets={"MY_KEY": "my_val"})
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"))
-    agent = Agent(llm=llm, agent_context=ctx, tools=[])
+    agent = FixtureAgent(llm=llm, agent_context=ctx, tools=[])
     conv = Conversation(agent=agent, persistence_dir=tmp_path, workspace=tmp_path)
     try:
         assert isinstance(conv, BaseConversation)

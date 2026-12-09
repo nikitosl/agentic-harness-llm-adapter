@@ -12,7 +12,6 @@ from aiohttp import web
 from litellm.exceptions import Timeout as LiteLLMTimeout
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -24,6 +23,7 @@ from openhands.sdk.event.error_classification import (
 from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.llm.exceptions import LLMNoResponseError, LLMTimeoutError
 from openhands.sdk.llm.utils.retry_mixin import TIMEOUT_EXHAUSTED_PHRASE
+from tests.fixtures.agents import FixtureAgent
 
 
 # Default timeout in seconds (5 minutes)
@@ -440,7 +440,7 @@ async def test_exhausted_stream_timeout_transitions_conversation_to_error(
     tmp_path,
 ) -> None:
     conversation = LocalConversation(
-        agent=Agent(llm=_TimedOutLLM(model="test-model"), tools=[]),
+        agent=FixtureAgent(llm=_TimedOutLLM(model="test-model"), tools=[]),
         workspace=str(tmp_path),
         visualizer=None,
     )

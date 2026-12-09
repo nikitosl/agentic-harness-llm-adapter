@@ -12,7 +12,7 @@ from openhands.agent_server.conversation_lease import (
 )
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.models import StartConversationRequest
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.context.view import View, get_observation_dispositions
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import (
@@ -29,11 +29,12 @@ from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.security.risk import SecurityRisk
 from openhands.sdk.workspace import LocalWorkspace
 from openhands.tools.terminal.definition import TerminalAction, TerminalObservation
+from tests.fixtures.agents import FixtureAgent
 
 
 def _request(workspace_dir: Path) -> StartConversationRequest:
     return StartConversationRequest(
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
         confirmation_policy=NeverConfirm(),
     )

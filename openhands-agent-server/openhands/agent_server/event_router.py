@@ -21,6 +21,7 @@ from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import (
     get_conversation_registry,
     get_conversation_service,
+    get_event_reader,
     get_event_service,
     get_settings_store,
 )
@@ -31,7 +32,7 @@ from openhands.agent_server.experimental_features import (
     host_experimental_features,
     is_enabled,
 )
-from openhands.agent_server.message_sender import SenderError, sender_message_line
+from openhands.agent_server.message_sender import SenderError, sender_message_header
 from openhands.agent_server.models import (
     AskUserAnswerRequest,
     ConfirmationResponseRequest,
@@ -47,7 +48,6 @@ from openhands.agent_server.persistence import (
     SettingsStore,
     run_store,
 )
-from openhands.agent_server.project_wake import project_sender_line
 from openhands.agent_server.server_context import ServerContext, get_server_context
 from openhands.sdk import Message, TextContent
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -141,7 +141,7 @@ async def search_conversation_events(
         datetime | None,
         Query(title="Filter: event timestamp < this datetime"),
     ] = None,
-    event_service: EventService = Depends(get_event_service),
+    event_service: EventService = Depends(get_event_reader),
 ) -> JSONResponse:
     """Search / List local events"""
 
@@ -203,7 +203,7 @@ async def count_conversation_events(
         datetime | None,
         Query(title="Filter: event timestamp < this datetime"),
     ] = None,
-    event_service: EventService = Depends(get_event_service),
+    event_service: EventService = Depends(get_event_reader),
 ) -> int:
     """Count local events matching the given filters"""
     # Normalize timezone-aware datetimes to server timezone
@@ -228,7 +228,7 @@ async def count_conversation_events(
 )
 async def get_conversation_event(
     event_id: str,
-    event_service: EventService = Depends(get_event_service),
+    event_service: EventService = Depends(get_event_reader),
 ) -> Event:
     """Get a local event given an id"""
     event = await event_service.get_event(event_id)
@@ -240,7 +240,7 @@ async def get_conversation_event(
 @event_read_router.get("")
 async def batch_get_conversation_events(
     event_ids: list[str],
-    event_service: EventService = Depends(get_event_service),
+    event_service: EventService = Depends(get_event_reader),
 ) -> list[Event | None]:
     """Get a batch of local events given their ids, returning null for any
     missing item."""
@@ -251,7 +251,7 @@ async def batch_get_conversation_events(
 @event_read_router.post("/batch")
 async def batch_get_conversation_events_via_post(
     event_ids: list[str],
-    event_service: EventService = Depends(get_event_service),
+    event_service: EventService = Depends(get_event_reader),
 ) -> list[Event | None]:
     """Browser-safe form of the batch get above.
 
@@ -288,9 +288,8 @@ async def send_message(
     With ``sender_conversation_id``, the saved message records
     ``sender: "conversation:<id hex>"`` and opens with a line telling the
     receiving agent which conversation sent it, so agents and UIs can tell it
-    from the user's words. The sender must be another existing conversation,
-    and a sender in a project may only message its own project's
-    conversations (422 otherwise).
+    from the user's words. The sender must be another existing conversation
+    (422 otherwise).
     """
     content = list(request.content)
     sender: str | None = None
@@ -298,22 +297,14 @@ async def send_message(
         if context.conversation_service is None:
             raise Unavailable("Conversation service is not available")
         try:
-            sender_line = await sender_message_line(
+            header = await sender_message_header(
                 context.conversation_service,
                 request.sender_conversation_id,
                 conversation_id,
             )
-            sender_line = (
-                await project_sender_line(
-                    context.conversation_service,
-                    request.sender_conversation_id,
-                    event_service.stored.tags,
-                )
-                or sender_line
-            )
         except SenderError as e:
             raise Unprocessable(str(e))
-        content.insert(0, TextContent(text=sender_line))
+        content.insert(0, TextContent(text=header))
         sender = conversation_sender(request.sender_conversation_id)
     message = Message(role=request.role, content=content)
     # The inner gateway route holds the lock for its whole turn; refuse before

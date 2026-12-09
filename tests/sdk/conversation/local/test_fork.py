@@ -11,7 +11,6 @@ from typing import Self
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
@@ -21,10 +20,11 @@ from openhands.sdk.event.llm_convertible import MessageEvent, SystemPromptEvent
 from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.tool import Action, Observation, ToolDefinition, ToolExecutor
 from openhands.sdk.utils.cipher import Cipher
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent() -> Agent:
-    return Agent(
+def _agent() -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test"),
         tools=[],
     )
@@ -216,7 +216,7 @@ def test_fork_accepts_replacement_agent():
     """Providing an agent kwarg replaces the source agent in the fork."""
     with tempfile.TemporaryDirectory() as tmpdir:
         src = Conversation(agent=_agent(), persistence_dir=tmpdir, workspace=tmpdir)
-        alt_agent = Agent(
+        alt_agent = FixtureAgent(
             llm=LLM(
                 model="gpt-4o",
                 api_key=SecretStr("other-key"),

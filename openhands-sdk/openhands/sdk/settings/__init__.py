@@ -41,7 +41,6 @@ if TYPE_CHECKING:
         ConversationSettings,
         LLMSummarizingCondenserSettings,
         NoOpCondenserSettings,
-        OpenHandsAgentSettings,
         SettingsChoice,
         SettingsFieldSchema,
         SettingsSchema,
@@ -67,7 +66,6 @@ _MODEL_EXPORTS = {
     "ConversationSettings",
     "LLMSummarizingCondenserSettings",
     "NoOpCondenserSettings",
-    "OpenHandsAgentSettings",
     "SettingsChoice",
     "SettingsFieldSchema",
     "SettingsSchema",
@@ -98,7 +96,6 @@ __all__ = [
     "ConversationSettings",
     "LLMSummarizingCondenserSettings",
     "NoOpCondenserSettings",
-    "OpenHandsAgentSettings",
     "SETTINGS_METADATA_KEY",
     "SETTINGS_SECTION_METADATA_KEY",
     # API models for settings endpoints

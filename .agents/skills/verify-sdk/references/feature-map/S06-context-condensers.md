@@ -14,8 +14,7 @@ Examples: `examples/01_standalone_sdk/14_context_condenser.py`, `examples/01_sta
 - `S06.context-skills`: repo skills (no triggers) go into the system prompt and triggered skills into the user message whose text matches a trigger (case-insensitive), with already-activated skills skipped; `disabled_skills` drops named skills and duplicate names are rejected. Skill loading and discovery are family S07. Unit: `tests/sdk/context/test_agent_context.py`. Example: `examples/01_standalone_sdk/03_activate_skill.py`. Real-LLM: none.
 - `S06.context-secrets`: secret names and descriptions (never values) from `AgentContext(secrets=...)` and the conversation's secret registry are listed in the system prompt; raw string secrets are redacted on serialization and round-trip through a cipher. Unit: `tests/sdk/context/test_agent_context.py::test_get_system_message_suffix_with_secrets_only`, `tests/sdk/context/test_agent_context_serialization.py`, `tests/sdk/context/prompts/test_prompt_snapshot.py::test_dynamic_context_with_secret_registry`. Example: none. Real-LLM: none.
 - `S06.context-datetime`: `current_datetime` (a `datetime` or a string; defaults to now) is rendered in the dynamic part of the system prompt. Unit: `tests/sdk/context/test_agent_context.py::test_get_system_message_suffix_with_datetime_only`, `::test_agent_context_default_datetime`. Example: none. Real-LLM: none.
-- `S06.system-prompt-registry`: the built-in prompt is assembled from registered sections (default, planning, and the `project_coordinator` and `project_worker` presets that `system_prompt_filename="system_prompt_project_coordinator.j2"` / `"system_prompt_project_worker.j2"` select; `AgentContext.project_context`, which the agent server sets for a project's members, renders as a `<PROJECT>` block in the dynamic context), its rendering for fixed inputs matches checked-in snapshots, and the static block has no dynamic content. Unit: `tests/sdk/context/prompts/test_prompt_snapshot.py`, `tests/sdk/context/prompts/test_registry.py`, `tests/sdk/context/prompts/test_default_registry.py`, `tests/sdk/context/prompts/test_planning_registry.py`, `tests/sdk/context/prompts/test_project_registry.py`, `tests/sdk/context/prompts/test_section.py`. Example: none. Real-LLM: none.
-- `S06.project-prompt-edits`: the project coordinator and worker presets edit the default prompt's wording, and every edit applies to the current default text, so importing the SDK and building any built-in prompt logs no `Default prompt text changed` warning. Unit: `tests/sdk/context/prompts/test_project_registry.py`. Example: none. Real-LLM: none.
+- `S06.system-prompt-registry`: the built-in prompt is assembled from registered sections (default and planning), its rendering for fixed inputs matches checked-in snapshots, and the static block has no dynamic content. Unit: `tests/sdk/context/prompts/test_prompt_snapshot.py`, `tests/sdk/context/prompts/test_registry.py`, `tests/sdk/context/prompts/test_default_registry.py`, `tests/sdk/context/prompts/test_planning_registry.py`, `tests/sdk/context/prompts/test_section.py`. Example: none. Real-LLM: none.
 - `S06.system-prompt-model-specific`: GPT-5 and GPT-5 Codex models get their own prompt section (detected from the canonical model name or a variant override); Claude and Gemini vendor files are included only for their models. Unit: `tests/sdk/context/test_prompt_model_spec.py`, `tests/sdk/context/test_agent_context_model_specific.py`. Example: none. Real-LLM: none.
 - `S06.system-prompt-custom`: `Agent(system_prompt=...)` replaces the built-in prompt; `system_prompt_filename` accepts a relative or absolute template path (missing files raise); `system_prompt_kwargs` feed the template. Unit: `tests/sdk/context/test_prompt_absolute_path.py`, `tests/sdk/context/prompts/test_persona.py::test_inline_system_prompt_wins_over_persona`. Example: none. Real-LLM: none.
 - `S06.persona-soul`: a persona replaces the persona sections and keeps capability and dynamic sections; the identity line comes from `~/.openhands/SOUL.md` when present, else a built-in default. Unit: `tests/sdk/context/prompts/test_persona.py`, `tests/sdk/context/prompts/test_prompt_snapshot.py::test_soul_default_snapshot`, `::test_soul_custom_snapshot`. Example: none. Real-LLM: none.
@@ -32,7 +31,6 @@ Examples: `examples/01_standalone_sdk/14_context_condenser.py`, `examples/01_sta
 - `S06.summary-llm-streaming`: the summarizing LLM is a separate `LLM` (own `usage_id` for cost tracking); streaming is switched off for summaries unless the provider requires it, and `extra_body` is not passed. Unit: `tests/sdk/context/condenser/test_llm_summarizing_condenser.py::test_summarization_disables_streaming_when_llm_streams`, `::test_get_condensation_does_not_pass_extra_body`. Example: `examples/01_standalone_sdk/14_context_condenser.py`. Real-LLM: none.
 - `S06.manual-condense`: `conversation.condense()` adds a `CondensationRequest` and calls the condenser directly, recording the `Condensation` it returns, without an agent step (no agent LLM call, no action runs); it raises `ValueError` with setup instructions when there is no condenser or the condenser does not handle requests. Unit: `tests/sdk/conversation/test_condense.py`. Example: none. Real-LLM: none.
 - `S06.condense-pending-action`: `conversation.condense()` while an action waits for confirmation (`AlwaysConfirm`) does not run it: the command has not run, no observation is recorded, the status stays `waiting_for_confirmation`, and condense either records a `Condensation` or raises; a later `run()` (approval) runs the action exactly once. Unit: `tests/sdk/conversation/test_condense.py::test_local_conversation_condense_does_not_run_pending_actions`, `::test_local_conversation_condense_keeps_tool_loop_with_pending_action`. Example: none. Real-LLM: none.
-- `S06.context-overflow-request`: a context-window or malformed-history error from the LLM becomes a `CondensationRequest` when the condenser handles requests, and is raised (with a warning) otherwise. Unit: `tests/sdk/agent/test_agent_context_window_condensation.py`. Example: none. Real-LLM: none. (Also listed as `S01.context-overflow`.)
 - `S06.condenser-resume`: the state's cached `View` applies condensations incrementally and matches a full rebuild, and the resume path rebuilds it from the reloaded `Condensation` events. Unit: `tests/sdk/conversation/test_state_view_cache.py`. Example: `examples/01_standalone_sdk/14_context_condenser.py`. Real-LLM: none.
 - `S06.noop-condenser`: `NoOpCondenser` returns the view unchanged, with or without an agent LLM. Unit: `tests/sdk/context/condenser/test_no_op_condenser.py`. Example: none. Real-LLM: none.
 - `S06.pipeline-condenser`: `PipelineCondenser(condensers=[...])` runs condensers in order, stops at the first `Condensation`, and handles requests if any member does. Unit: **none (untested)**. Example: none. Real-LLM: none.
@@ -102,13 +100,6 @@ The programs under `programs/S06/` record every scripted LLM call (`recorder.py`
   control-sdk exec -- sh -c 'printf "%s\n" "You are Bob, a terse build engineer." > "$OH_PERSISTENCE_DIR/SOUL.md"'
   control-sdk program S06/prompt_variants --check soul_custom eq true --check soul_default eq false
   ```
-- **The project presets' wording edits (`S06.project-prompt-edits`).** A fresh interpreter builds the default, planning, project coordinator and project worker prompts with `Agent(system_prompt_filename=...)` and counts the `Default prompt text changed` warnings it logged.
-  ```sh
-  export SDK_VERIFY_RUN=$(control-sdk new --field run)
-  control-sdk program S06/prompt_warnings --check prompts_built eq 4 \
-    --check worker_troubleshooting_mentions_report eq true --check wording_warning_count eq 0
-  ```
-  Expected: no warning; the worker's `<TROUBLESHOOTING>` block asks in its report, and no preset edit targets text the default prompt no longer has.
 - **Persistent memory (`S06.memory-load`, `S06.memory-write-path`).** User and project `MEMORY.md` indexes (and a daily log) are written to disk; conversations with `AgentContext(load_memory=True)` start over them, then over an oversized user index, then over an empty project index and an unreadable user index.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
@@ -212,15 +203,6 @@ The programs under `programs/S06/` record every scripted LLM call (`recorder.py`
     --check condensed_or_refused eq true --check approve_error missing --check runs_after_approve eq 1
   ```
   Expected: condense leaves the pending command alone and either condenses or raises; approving afterwards runs it once. The agent-server twin is `F10.condense-pending-action` (`POST /condense`).
-- **Context-window errors (`S06.context-overflow-request`).** The agent's scripted LLM raises `LLMContextWindowExceedError` mid-task.
-  ```sh
-  export SDK_VERIFY_RUN=$(control-sdk new --field run)
-  control-sdk program S06/condense --arg overflow \
-    --check with_error missing --check with_status eq finished --check with_requests eq 1 \
-    --check with_condensations eq 1 --check summary_reached_agent eq true \
-    --check without_status eq error --check without_requests eq 0 \
-    --check without_error_events eq '["LLMContextWindowExceedError"]'
-  ```
 - **Resume a condensed conversation (`S06.condenser-resume`).** The conversation is closed after two condensations, reopened from its persisted events by id, and sent another message.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 from unittest.mock import patch
 
@@ -28,11 +27,9 @@ from openhands.sdk import LLM
 from openhands.sdk.conversation.request import StartConversationRequest
 from openhands.sdk.launch import finalize, preview_launch, resolve
 from openhands.sdk.mcp.config import MCPServer
-from openhands.sdk.profiles import OpenHandsAgentProfile
-from openhands.sdk.profiles.agent_profile import ProfileVerificationSettings
+from openhands.sdk.profiles import ACPAgentProfile
 from openhands.sdk.settings.model import (
-    OpenHandsAgentSettings,
-    VerificationSettings,
+    ACPAgentSettings,
     validate_agent_settings,
 )
 from openhands.sdk.skills import Skill
@@ -60,7 +57,7 @@ def server(tmp_path, monkeypatch) -> Iterator[TestClient]:
     (tmp_path / "workspace").mkdir()
     ServerStores.from_config(config).settings.save(
         PersistedSettings(
-            agent_settings=OpenHandsAgentSettings(
+            agent_settings=ACPAgentSettings(
                 mcp_config={
                     "fetch": MCPServer(command="echo", args=["fetch"]),
                     "other": MCPServer(command="echo", args=["other"]),
@@ -81,20 +78,13 @@ def server(tmp_path, monkeypatch) -> Iterator[TestClient]:
         yield client
 
 
-def _save(profile: OpenHandsAgentProfile) -> OpenHandsAgentProfile:
+def _save(profile: ACPAgentProfile) -> ACPAgentProfile:
     ServerStores.from_config(Config()).agent_profiles.save(profile)
     return profile
 
 
-def _profile(name: str) -> OpenHandsAgentProfile:
-    return OpenHandsAgentProfile(
-        name=name,
-        llm_profile_ref="default",
-        mcp_server_refs=["fetch"],
-        disabled_skills=["beta"],
-        system_message_suffix="PROFILE SUFFIX",
-        tool_concurrency_limit=3,
-    )
+def _profile(name: str) -> ACPAgentProfile:
+    return ACPAgentProfile(name=name, acp_model="test-model", mcp_server_refs=["fetch"])
 
 
 def _launch(client: TestClient, workspace: str, **source: Any) -> dict[str, Any]:
@@ -117,20 +107,7 @@ def _preview_tool_view(preview_settings: dict[str, Any]) -> tuple[list[str], lis
 
 
 def _agent_view(agent: dict[str, Any]) -> dict[str, Any]:
-    context = agent["agent_context"]
-    return {
-        "kind": agent["kind"],
-        "llm": (agent["llm"]["model"], agent["llm"]["stream"]),
-        "tools": [tool["name"] for tool in agent["tools"]],
-        "include_default_tools": agent["include_default_tools"],
-        "mcp": sorted(agent["mcp_config"]),
-        "skills": [skill["name"] for skill in context["skills"]],
-        "suffix": context["system_message_suffix"],
-        "disabled_skills": context["disabled_skills"],
-        "load_project_skills": context["load_project_skills"],
-        "tool_concurrency_limit": agent["tool_concurrency_limit"],
-        "condenser": (agent["condenser"] or {}).get("kind"),
-    }
+    return {key: agent[key] for key in ("kind", "acp_model", "tools", "mcp_config")}
 
 
 @pytest.mark.parametrize("browser", [True, False])
@@ -146,180 +123,17 @@ def test_materialize_matches_a_stored_profile_launch(server, tmp_path, browser):
     assert preview["valid"] is True
     settings = preview["resolved_settings"]
     assert _preview_tool_view(settings) == _tool_view(agent)
-    assert ("browser_tool_set" in _tool_view(agent)[0]) is browser
+    assert "browser_tool_set" not in _tool_view(agent)[0]
     assert preview["resolved_skills"] == [
         skill["name"] for skill in agent["agent_context"]["skills"]
     ]
-    assert settings["llm"]["model"] == agent["llm"]["model"]
+    assert settings["acp_model"] == agent["acp_model"]
     assert sorted(settings["mcp_config"]) == sorted(agent["mcp_config"])
     assert (
         settings["agent_context"]["system_message_suffix"]
         == agent["agent_context"]["system_message_suffix"]
     )
     assert launched["launched_agent_profile"]["agent_profile_id"] == str(profile.id)
-
-
-def test_default_and_a_copy_of_it_launch_the_same_agent(server, tmp_path):
-    default = _save(_profile("default"))
-    copy = _save(_profile("default-copy"))
-    workspace = str(tmp_path / "workspace")
-
-    with patch("openhands.agent_server.launch.is_tool_usable", return_value=True):
-        from_default = _launch(server, workspace, agent_profile_id=str(default.id))
-        from_copy = _launch(server, workspace, agent_profile_id=str(copy.id))
-
-    assert _agent_view(from_default["agent"]) == _agent_view(from_copy["agent"])
-
-
-def test_public_skills_select_the_public_tier_and_a_launch_can_add_one(
-    server, tmp_path
-):
-    catalog = [*CATALOG, Skill(name="mine", content="m", description="user skill")]
-    profile = _save(
-        OpenHandsAgentProfile(
-            name="named", llm_profile_ref="default", public_skills=["alpha"]
-        )
-    )
-    workspace = str(tmp_path / "workspace")
-    invoked = CATALOG[1].model_dump(mode="json")
-
-    with (
-        patch("openhands.agent_server.launch.discover_profile_skills", lambda: catalog),
-        patch(
-            "openhands.agent_server.launch.discover_public_skill_names",
-            lambda: {"alpha", "beta"},
-        ),
-        patch("openhands.agent_server.launch.is_tool_usable", return_value=True),
-    ):
-        preview = server.post(f"/api/agent-profiles/{profile.name}/materialize").json()
-        plain = _launch(server, workspace, agent_profile_id=str(profile.id))
-        invoking = _launch(
-            server,
-            workspace,
-            agent_profile_id=str(profile.id),
-            agent_launch_additions={"skills": [invoked]},
-        )
-
-    assert preview["resolved_skills"] == ["alpha", "mine"]
-    assert _agent_view(plain["agent"])["skills"] == ["alpha", "mine"]
-    assert sorted(_agent_view(invoking["agent"])["skills"]) == ["alpha", "beta", "mine"]
-
-
-@contextmanager
-def _skill_sources(skills: list[Skill], public: set[str]) -> Iterator[None]:
-    with (
-        patch("openhands.agent_server.launch.discover_profile_skills", lambda: skills),
-        patch(
-            "openhands.agent_server.skills_router.discover_profile_skills",
-            lambda: skills,
-        ),
-        patch(
-            "openhands.agent_server.launch.discover_public_skill_names", lambda: public
-        ),
-        patch(
-            "openhands.agent_server.skills_router.discover_public_skill_names",
-            lambda: public,
-        ),
-    ):
-        yield
-
-
-def test_a_selection_from_the_skill_catalog_launches_exactly_that_selection(
-    server, tmp_path
-):
-    catalog = [*CATALOG, Skill(name="mine", content="m", description="user skill")]
-    workspace = str(tmp_path / "workspace")
-
-    def launched_skills(profile: OpenHandsAgentProfile) -> list[str]:
-        launched = _launch(server, workspace, agent_profile_id=str(profile.id))
-        return sorted(_agent_view(launched["agent"])["skills"])
-
-    with patch("openhands.agent_server.launch.is_tool_usable", return_value=True):
-        with _skill_sources(catalog, public={"alpha", "beta"}):
-            listed = server.get("/api/skills/catalog").json()["skills"]
-            names = [skill["name"] for skill in listed]
-            everything = _save(
-                OpenHandsAgentProfile(name="everything", llm_profile_ref="default")
-            )
-            assert launched_skills(everything) == sorted(names)
-
-            selected = ["beta", "mine"]
-            chosen = _save(
-                OpenHandsAgentProfile(
-                    name="chosen",
-                    llm_profile_ref="default",
-                    public_skills=selected,
-                    disabled_skills=[n for n in names if n not in selected],
-                )
-            )
-            assert launched_skills(chosen) == selected
-
-        grown = [
-            *catalog,
-            Skill(name="gamma", content="g", description="later catalog skill"),
-            Skill(name="theirs", content="t", description="later user skill"),
-        ]
-        with _skill_sources(grown, public={"alpha", "beta", "gamma"}):
-            assert launched_skills(chosen) == ["beta", "mine", "theirs"]
-
-
-def test_the_global_critic_key_reaches_profile_launches_but_no_response(
-    server, tmp_path
-):
-    context = client_context(server)
-    config = context.config
-    store = context.stores.settings
-    stored = store.load()
-    assert stored is not None
-    store.save(
-        stored.model_copy(
-            update={
-                "agent_settings": stored.agent_settings.model_copy(
-                    update={
-                        "verification": VerificationSettings(
-                            critic_enabled=True, critic_api_key="sk-critic"
-                        )
-                    }
-                )
-            }
-        )
-    )
-    profile = _save(
-        OpenHandsAgentProfile(
-            name="named",
-            llm_profile_ref="default",
-            verification=ProfileVerificationSettings(critic_enabled=True),
-        )
-    )
-    settings = store.load()
-    assert settings is not None
-    stores = server_launch_stores(
-        settings, context.stores, config.cipher, config.registered_marketplaces
-    )
-    request = StartConversationRequest(
-        agent_profile_id=profile.id, workspace=LocalWorkspace(working_dir="/workspace")
-    )
-    container_cipher = Cipher("container-key")
-
-    resolved = launch_source(request, lambda: stores, config.cipher)
-    payload = forward_to_runtime(
-        request, resolved, {}, container_cipher, load_memory=False
-    )
-    in_container = launch_source(
-        StartConversationRequest.model_validate(payload),
-        lambda: stores,
-        container_cipher,
-    )
-    preview = server.post(f"/api/agent-profiles/{profile.name}/materialize").json()
-
-    def critic_key(source) -> str | None:
-        key = source.settings.verification.critic_api_key
-        return key.get_secret_value() if key else None
-
-    assert critic_key(resolved) == "sk-critic"
-    assert critic_key(in_container) == "sk-critic"
-    assert "sk-critic" not in str(payload)
-    assert "sk-critic" not in str(preview)
 
 
 def test_inline_stored_and_agent_settings_sources_launch_the_same_agent(
@@ -395,6 +209,6 @@ def test_a_docker_host_preview_matches_what_the_container_launches(
     assert preview.resolved_settings is not None
     launched_tools = _tool_view(agent.model_dump(mode="json"))
     assert _preview_tool_view(preview.resolved_settings) == launched_tools
-    assert ("browser_tool_set" in launched_tools[0]) is image_has_browser
+    assert "browser_tool_set" not in launched_tools[0]
     assert agent.agent_context is not None
     assert preview.resolved_skills == [s.name for s in agent.agent_context.skills]

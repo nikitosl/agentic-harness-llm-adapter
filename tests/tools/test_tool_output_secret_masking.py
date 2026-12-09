@@ -13,7 +13,6 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.llm import LLM
 from openhands.sdk.tool import Tool, ToolDefinition, register_tool
@@ -28,6 +27,7 @@ from openhands.tools.glob import GlobTool
 from openhands.tools.glob.definition import GlobAction, GlobObservation
 from openhands.tools.grep import GrepTool
 from openhands.tools.grep.definition import GrepAction, GrepObservation
+from tests.fixtures.agents import FixtureAgent
 
 
 SECRET = "sk-supersecret-value"
@@ -46,7 +46,7 @@ def conversation(tmp_path: Path) -> LocalConversation:
     for name, cls in _TOOLS.items():
         register_tool(name, cls)
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[Tool(name=name) for name in _TOOLS])
+    agent = FixtureAgent(llm=llm, tools=[Tool(name=name) for name in _TOOLS])
     convo = LocalConversation(agent, workspace=str(tmp_path))
     convo._ensure_agent_ready()
     convo.update_secrets({"TOKEN": SECRET})
@@ -114,7 +114,7 @@ def test_no_conversation_means_no_masking(tmp_path: Path):
     for name, cls in _TOOLS.items():
         register_tool(name, cls)
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[Tool(name="FileEditorTool")])
+    agent = FixtureAgent(llm=llm, tools=[Tool(name="FileEditorTool")])
     convo = LocalConversation(agent, workspace=str(tmp_path))
     convo._ensure_agent_ready()
 

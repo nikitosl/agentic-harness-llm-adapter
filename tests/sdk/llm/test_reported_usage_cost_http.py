@@ -7,9 +7,10 @@ from threading import Thread
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, Conversation
+from openhands.sdk import LLM, Conversation
 from openhands.sdk.conversation.types import ConversationID
 from openhands.sdk.llm import Message, TextContent
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -144,7 +145,7 @@ def test_reported_cost_survives_conversation_restart(reported_cost_provider, tmp
     base_url, requests = reported_cost_provider
 
     def make_agent():
-        return Agent(
+        return FixtureAgent(
             llm=LLM(
                 model="openai/cost-auto",
                 api_key=SecretStr("synthetic-only"),

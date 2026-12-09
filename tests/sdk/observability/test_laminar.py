@@ -8,8 +8,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from openhands.sdk.agent.agent import Agent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture(autouse=True)
@@ -656,8 +656,8 @@ def test_async_agent_and_conversation_paths_are_observed():
     renames the underlying code object to ``async_wrapper``/``sync_wrapper``, so
     its presence is detectable via ``__code__.co_name``.
     """
-    assert Agent.step.__code__.co_name == "sync_wrapper"
-    assert Agent.astep.__code__.co_name == "async_wrapper"
+    assert FixtureAgent.step.__code__.co_name == "sync_wrapper"
+    assert FixtureAgent.astep.__code__.co_name == "async_wrapper"
     assert LocalConversation.run.__code__.co_name == "sync_wrapper"
     assert LocalConversation.arun.__code__.co_name == "async_wrapper"
 

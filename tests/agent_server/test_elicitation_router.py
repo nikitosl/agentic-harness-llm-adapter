@@ -22,12 +22,13 @@ from openhands.agent_server.dependencies import (
 from openhands.agent_server.event_router import event_router
 from openhands.agent_server.models import StartConversationRequest
 from openhands.agent_server.persistence import ServerStores
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.agent.acp_agent import _OpenHandsACPBridge
 from openhands.sdk.event import ACPElicitationRequestEvent
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 FORM = ElicitationFormSessionMode.model_validate(
@@ -158,7 +159,9 @@ async def test_an_openhands_agent_has_no_questions_to_answer(client, service, tm
     cid = await _start(
         service,
         tmp_path,
-        Agent(llm=LLM(model="gpt-4o", usage_id="test-llm", api_key="k"), tools=[]),
+        FixtureAgent(
+            llm=LLM(model="gpt-4o", usage_id="test-llm", api_key="k"), tools=[]
+        ),
     )
 
     response = await client.post(_url(cid, "q"), json={"action": "decline"})

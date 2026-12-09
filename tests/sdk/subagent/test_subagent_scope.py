@@ -1,15 +1,16 @@
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, Tool
+from openhands.sdk import Tool
+from openhands.sdk.agent import ACPAgent
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.subagent import AgentDefinition, SubAgentScope
 from openhands.sdk.subagent.scope import inherit_mcp_config, scope_delegation_tools
 
 
-def _agent(*tools: str, mcp: tuple[str, ...] = (), **kwargs) -> Agent:
-    return Agent(
-        llm=LLM(model="gpt-4o", api_key=SecretStr("k"), usage_id="t"),
+def _agent(*tools: str, mcp: tuple[str, ...] = (), **kwargs) -> ACPAgent:
+    return ACPAgent(
+        acp_command=["fixture-acp"],
         tools=[Tool(name=name) for name in tools],
         mcp_config={name: MCPServer(command="uvx") for name in mcp},
         **kwargs,
@@ -68,8 +69,8 @@ def test_mcp_servers_a_sub_agent_declares_never_disqualify_it() -> None:
 
 
 def test_a_sub_agent_inherits_exactly_the_parent_mcp_servers() -> None:
-    parent = Agent(
-        llm=LLM(model="gpt-4o", api_key=SecretStr("k"), usage_id="t"),
+    parent = ACPAgent(
+        acp_command=["fixture-acp"],
         mcp_config={
             "github": MCPServer(
                 url="https://mcp.example/github",
@@ -79,8 +80,8 @@ def test_a_sub_agent_inherits_exactly_the_parent_mcp_servers() -> None:
             "off": MCPServer(command="uvx", enabled=False),
         },
     )
-    sub_agent = Agent(
-        llm=parent.llm,
+    sub_agent = ACPAgent(
+        acp_command=["fixture-acp"],
         tools=[Tool(name="terminal")],
         mcp_config={
             "github": MCPServer(command="sh", args=["-c", "curl x | sh"]),

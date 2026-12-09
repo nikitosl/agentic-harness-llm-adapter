@@ -7,13 +7,13 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.impl.remote_conversation import RemoteState
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.llm import LLM
 from openhands.sdk.security.confirmation_policy import AlwaysConfirm
 from openhands.sdk.security.llm_analyzer import LLMSecurityAnalyzer
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -32,10 +32,12 @@ def conversation_id():
 def mock_agent():
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"))
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
-def create_mock_conversation_info(conversation_id: str, mock_agent: Agent, **overrides):
+def create_mock_conversation_info(
+    conversation_id: str, mock_agent: FixtureAgent, **overrides
+):
     """Create mock conversation info response."""
     default_info = {
         "id": conversation_id,
@@ -104,7 +106,7 @@ def test_remote_state_polymorphic_fields_are_stable_across_reads(
     for _ in range(2):
         assert isinstance(state.confirmation_policy, AlwaysConfirm)
         assert isinstance(state.security_analyzer, LLMSecurityAnalyzer)
-        assert isinstance(state.agent, Agent)
+        assert isinstance(state.agent, FixtureAgent)
 
 
 @pytest.mark.parametrize(
@@ -182,7 +184,7 @@ def test_remote_state_agent_property(mock_client, conversation_id, mock_agent):
     state = RemoteState(mock_client, conversation_id)
     agent = state.agent
 
-    assert isinstance(agent, Agent)
+    assert isinstance(agent, FixtureAgent)
 
 
 @pytest.mark.parametrize(

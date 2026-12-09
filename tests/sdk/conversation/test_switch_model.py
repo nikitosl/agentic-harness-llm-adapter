@@ -7,7 +7,6 @@ import pytest
 from pydantic import SecretStr
 
 from openhands.sdk import LLM, LocalConversation
-from openhands.sdk.agent import Agent
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.context.condenser import LLMSummarizingCondenser
 from openhands.sdk.context.view import View
@@ -23,6 +22,7 @@ from openhands.sdk.llm.router import MultimodalRouter, RouterLLM
 from openhands.sdk.testing import TestLLM
 from openhands.sdk.utils.cipher import Cipher
 from tests.conftest import create_mock_litellm_response
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_llm(model: str, usage_id: str) -> LLM:
@@ -55,7 +55,7 @@ def profile_store(tmp_path, monkeypatch):
 
 def _make_conversation(profile_store_dir: Path | None = None) -> LocalConversation:
     return LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=_make_llm("default-model", "test-llm"),
             tools=[],
         ),
@@ -510,7 +510,7 @@ def test_switch_llm_refreshes_llm_condenser_credentials(
         keep_first=2,
     )
     conv = LocalConversation(
-        agent=Agent(llm=initial_llm, condenser=condenser, tools=[]),
+        agent=FixtureAgent(llm=initial_llm, condenser=condenser, tools=[]),
         workspace=tmp_path,
     )
     conv._ensure_agent_ready()
@@ -568,7 +568,7 @@ def test_switch_llm_condenser_can_generate_condensation(
         keep_first=1,
     )
     conv = LocalConversation(
-        agent=Agent(llm=initial_llm, condenser=condenser, tools=[]),
+        agent=FixtureAgent(llm=initial_llm, condenser=condenser, tools=[]),
         workspace=tmp_path,
     )
     conv._ensure_agent_ready()
@@ -617,7 +617,7 @@ def test_switch_llm_preserves_independent_condenser_profile(
         keep_first=2,
     )
     conv = LocalConversation(
-        agent=Agent(llm=initial_llm, condenser=condenser, tools=[]),
+        agent=FixtureAgent(llm=initial_llm, condenser=condenser, tools=[]),
         workspace=tmp_path,
     )
     conv._ensure_agent_ready()
@@ -703,7 +703,7 @@ def test_switch_profile_decrypts_with_cipher(tmp_path, monkeypatch):
     )
 
     conv = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=_make_llm("default-model", "test-llm"),
             tools=[],
         ),
@@ -753,7 +753,7 @@ def test_duplicate_usage_ids_in_registration_loop_are_silently_deduped(tmp_path)
     )
     condenser_llm = agent_llm.model_copy()  # inherits usage_id="default"
     condenser = LLMSummarizingCondenser(llm=condenser_llm, max_size=100, keep_first=2)
-    agent = Agent(llm=agent_llm, condenser=condenser, tools=[])
+    agent = FixtureAgent(llm=agent_llm, condenser=condenser, tools=[])
 
     conv = LocalConversation(agent=agent, workspace=tmp_path)
 
@@ -803,7 +803,7 @@ def test_switch_llm_tool_during_arun_does_not_deadlock(profile_store, tmp_path):
     )
 
     # Resolve the tools from BUILT_IN_TOOL_CLASSES (no global registry writes).
-    agent = Agent(llm=llm, include_default_tools=["FinishTool", "SwitchLLMTool"])
+    agent = FixtureAgent(llm=llm, include_default_tools=["FinishTool", "SwitchLLMTool"])
     conv = LocalConversation(agent=agent, workspace=tmp_path, visualizer=None)
     conv.send_message("please switch")
 
@@ -827,7 +827,7 @@ def test_switch_llm_to_subscription_profile_keeps_condenser(
         keep_first=5,
     )
     conv = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=_make_llm("default-model", "test-llm"),
             tools=[],
             condenser=condenser,
@@ -878,7 +878,7 @@ def test_switch_llm_replaces_registered_usage_id_after_init(empty_profile_store)
     # Plain LLMs: agent init registers only base-class LLMs, not TestLLM.
     original = LLM(model="original-model", api_key=SecretStr("k"))
     conv = LocalConversation(
-        agent=Agent(llm=original, tools=[]),
+        agent=FixtureAgent(llm=original, tools=[]),
         workspace=Path.cwd(),
     )
     conv.send_message("hi")  # initializes the agent and registers "default"
@@ -923,7 +923,9 @@ def _make_router() -> MultimodalRouter:
 
 def test_switch_routed_llm_updates_agent_and_state(tmp_path):
     router = _make_router()
-    conv = LocalConversation(agent=Agent(llm=router, tools=[]), workspace=tmp_path)
+    conv = LocalConversation(
+        agent=FixtureAgent(llm=router, tools=[]), workspace=tmp_path
+    )
 
     conv.switch_routed_llm(MultimodalRouter.PRIMARY_MODEL_KEY)
 
@@ -937,7 +939,9 @@ def test_switch_routed_llm_updates_agent_and_state(tmp_path):
 
 def test_resume_auto_llm_routing_updates_agent_and_state(tmp_path):
     router = _make_router().with_manual_route(MultimodalRouter.PRIMARY_MODEL_KEY)
-    conv = LocalConversation(agent=Agent(llm=router, tools=[]), workspace=tmp_path)
+    conv = LocalConversation(
+        agent=FixtureAgent(llm=router, tools=[]), workspace=tmp_path
+    )
 
     conv.resume_auto_llm_routing()
 
@@ -949,7 +953,9 @@ def test_resume_auto_llm_routing_updates_agent_and_state(tmp_path):
 
 def test_switch_routed_llm_survives_state_roundtrip(tmp_path):
     router = _make_router()
-    conv = LocalConversation(agent=Agent(llm=router, tools=[]), workspace=tmp_path)
+    conv = LocalConversation(
+        agent=FixtureAgent(llm=router, tools=[]), workspace=tmp_path
+    )
     conv.switch_routed_llm(MultimodalRouter.SECONDARY_MODEL_KEY)
 
     reloaded = ConversationState.model_validate(
@@ -967,7 +973,7 @@ def test_switch_routed_llm_survives_state_roundtrip(tmp_path):
 
 def test_switch_routed_llm_rejects_non_router(tmp_path):
     conv = LocalConversation(
-        agent=Agent(llm=_make_llm("plain-model", "plain"), tools=[]),
+        agent=FixtureAgent(llm=_make_llm("plain-model", "plain"), tools=[]),
         workspace=tmp_path,
     )
 
@@ -979,7 +985,7 @@ def test_add_model_router_route_wraps_plain_llm(tmp_path):
     profile_store_dir = tmp_path / "profiles"
     LLMProfileStore(profile_store_dir).save("reviewer", LLM(model="reviewer-model"))
     conv = LocalConversation(
-        agent=Agent(llm=_make_llm("plain-model", "default"), tools=[]),
+        agent=FixtureAgent(llm=_make_llm("plain-model", "default"), tools=[]),
         workspace=tmp_path,
         profile_store_dir=profile_store_dir,
     )
@@ -1005,7 +1011,7 @@ def test_add_model_router_route_extends_existing_router(tmp_path):
         "reviewer-profile", LLM(model="reviewer-model")
     )
     conv = LocalConversation(
-        agent=Agent(llm=_make_router(), tools=[]),
+        agent=FixtureAgent(llm=_make_router(), tools=[]),
         workspace=tmp_path,
         profile_store_dir=profile_store_dir,
     )
@@ -1028,7 +1034,7 @@ def test_add_model_router_route_rejects_duplicate_name(tmp_path):
     profile_store_dir = tmp_path / "profiles"
     LLMProfileStore(profile_store_dir).save("other", LLM(model="other-model"))
     conv = LocalConversation(
-        agent=Agent(llm=_make_router(), tools=[]),
+        agent=FixtureAgent(llm=_make_router(), tools=[]),
         workspace=tmp_path,
         profile_store_dir=profile_store_dir,
     )
@@ -1039,7 +1045,7 @@ def test_add_model_router_route_rejects_duplicate_name(tmp_path):
 
 def test_add_model_router_route_rejects_missing_profile(tmp_path):
     conv = LocalConversation(
-        agent=Agent(llm=_make_router(), tools=[]),
+        agent=FixtureAgent(llm=_make_router(), tools=[]),
         workspace=tmp_path,
         profile_store_dir=tmp_path / "profiles",
     )
@@ -1053,7 +1059,7 @@ def test_added_model_router_route_survives_profile_change(tmp_path):
     profile_store = LLMProfileStore(profile_store_dir)
     profile_store.save("reviewer", LLM(model="reviewer-model-v1"))
     conv = LocalConversation(
-        agent=Agent(llm=_make_llm("plain-model", "default"), tools=[]),
+        agent=FixtureAgent(llm=_make_llm("plain-model", "default"), tools=[]),
         workspace=tmp_path,
         profile_store_dir=profile_store_dir,
     )

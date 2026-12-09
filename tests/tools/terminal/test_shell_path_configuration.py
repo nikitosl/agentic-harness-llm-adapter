@@ -181,11 +181,11 @@ def test_terminal_tool_shell_path_parameter():
 
     from pydantic import SecretStr
 
-    from openhands.sdk.agent import Agent
     from openhands.sdk.conversation.state import ConversationState
     from openhands.sdk.llm import LLM
     from openhands.sdk.workspace import LocalWorkspace
     from openhands.tools.terminal.definition import TerminalTool
+    from tests.fixtures.agents import FixtureAgent
 
     with tempfile.TemporaryDirectory() as temp_dir:
         bash_path = shutil.which("bash")
@@ -195,7 +195,7 @@ def test_terminal_tool_shell_path_parameter():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         conv_state = ConversationState.create(
             id=uuid.uuid4(),
             agent=agent,

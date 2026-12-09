@@ -4,18 +4,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 from openhands.sdk.subagent.load import discover_agents
-from openhands.sdk.subagent.registry import (
-    _agent_factories,
-    _reset_registry_for_tests,
-)
-
-
-def setup_function() -> None:
-    _reset_registry_for_tests()
-
-
-def teardown_function() -> None:
-    _reset_registry_for_tests()
 
 
 def _write_agent(directory: Path, name: str, description: str = "desc") -> None:
@@ -54,17 +42,6 @@ def test_discover_agents_project_wins_over_user(tmp_path: Path) -> None:
     assert len(shared) == 1
     assert shared[0].level == "project"
     assert shared[0].description == "from project"
-
-
-def test_discover_agents_does_not_mutate_registry(tmp_path: Path) -> None:
-    """Discovery is read-only: the global registry stays untouched."""
-    _write_agent(tmp_path / ".agents" / "agents", "project-agent")
-
-    with patch("openhands.sdk.subagent.load.Path.home", return_value=tmp_path / "h"):
-        agents = discover_agents(tmp_path, include_user=False)
-
-    assert [a.name for a in agents] == ["project-agent"]
-    assert _agent_factories == {}
 
 
 def test_discover_agents_respects_include_flags(tmp_path: Path) -> None:

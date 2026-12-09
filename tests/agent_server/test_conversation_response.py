@@ -16,10 +16,11 @@ from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import get_conversation_service
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.exceptions import ServiceInactive
-from openhands.sdk import LLM, Agent, Conversation, LocalConversation, Message
+from openhands.sdk import LLM, Conversation, LocalConversation, Message
 from openhands.sdk.event import ActionEvent, MessageEvent
 from openhands.sdk.llm import MessageToolCall, TextContent
 from openhands.sdk.tool.builtins.finish import FinishAction
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -192,7 +193,7 @@ def test_event_service_get_agent_final_response_ignores_abandoned_branch():
     """After navigating back before the answer, the abandoned answer is ignored."""
     with tempfile.TemporaryDirectory() as tmpdir:
         conversation = Conversation(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="t"),
                 tools=[],
             ),

@@ -11,7 +11,7 @@ class FixtureAgent(AgentBase):
     def prompt_dir(self) -> str:
         return _BUILTIN_PROMPT_DIR
 
-    def step(self, conversation, on_event, on_token=None):
+    def step(self, conversation, on_event, on_token=None) -> None:
         raise AssertionError("This fixture does not execute agent turns")
 
 

@@ -40,6 +40,7 @@ def _send_turn(client, conversation_id, turn):
     "tags", [{}, {"automationid": "scheduled-job"}], ids=["chat", "automation"]
 )
 def test_acp_profile_survives_server_restart_and_fork(tmp_path, monkeypatch, tags):
+    monkeypatch.setenv("FAKE_ACP_SESSIONS", str(tmp_path / "acp-sessions"))
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "settings"))
     config = Config(
         conversations_path=tmp_path / "conversations",

@@ -35,6 +35,7 @@ from websockets.sync.client import connect
 from openhands.agent_server.config import Config, load_config
 from openhands.agent_server.session_protocol import MAX_FRAME_BYTES
 from openhands.sdk import LLM, AgentContext, Conversation, Message, TextContent
+from openhands.sdk.agent import ACPAgent
 from openhands.sdk.conversation import RemoteConversation
 from openhands.sdk.conversation.conversation_stats import ConversationStats
 from openhands.sdk.conversation.event_store import EventLog
@@ -72,8 +73,15 @@ from openhands.tools.ask_user import AskUserTool
 from openhands.tools.file_editor import FileEditorTool
 from tests.command_utils import python_command
 from tests.cross.conftest import live_server_env
-from tests.fixtures.agents import FixtureAgent
 from tests.tools.ask_user.test_ask_user import QUESTION
+
+
+def _acp_agent(**kwargs) -> ACPAgent:
+    command = (
+        Path(__file__).resolve().parents[2]
+        / ".agents/skills/verify-sdk/programs/S21/fake_acp.py"
+    )
+    return ACPAgent(acp_command=[sys.executable, str(command)], **kwargs)
 
 
 def _assert_secret(value: "str | SecretStr", expected: str) -> None:
@@ -88,7 +96,7 @@ def _assert_secret(value: "str | SecretStr", expected: str) -> None:
 def test_attach_receives_large_initial_state(tmp_path: Path, monkeypatch, context_mib):
     monkeypatch.setenv("OPENHANDS_REMOTE_WS_READY_TIMEOUT", "5")
     # Skill bodies are left out of the snapshot, so grow a field that is sent.
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")),
         tools=[],
         agent_context=AgentContext(
@@ -390,7 +398,7 @@ def test_pending_question_blocks_goal_resume_over_http(
         host=server_env["host"], working_dir=str(server_env["workspace_path"])
     )
     conversation = Conversation(
-        agent=FixtureAgent(
+        agent=_acp_agent(
             llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")),
             tools=[Tool(name=AskUserTool.name)],
         ),
@@ -439,7 +447,7 @@ def test_recovery_provenance_served_over_http_and_websocket(server_env):
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir=str(server_env["workspace_path"])
     )
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[]
     )
     conversation: RemoteConversation = Conversation(
@@ -493,7 +501,7 @@ def _wait_for_no_trajectory_temp_zips(
 
 def test_trajectory_downloads_are_independent(tmp_path, monkeypatch):
     with live_server_env(tmp_path, monkeypatch) as server_env:
-        agent = FixtureAgent(
+        agent = _acp_agent(
             llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")),
             tools=[],
         )
@@ -546,7 +554,7 @@ def test_live_server_uses_configured_conversations_path(tmp_path, monkeypatch):
 
 
 def test_prepare_for_sandbox_pause_drains_conversations(server_env):
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")),
         tools=[],
     )
@@ -571,7 +579,7 @@ def test_prepare_for_sandbox_pause_drains_conversations(server_env):
 
 
 def _start_idle_conversation(client: httpx.Client) -> str:
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[]
     )
     payload = {
@@ -811,7 +819,7 @@ def test_remote_conversation_websocket_first_message_auth(
     monkeypatch: pytest.MonkeyPatch,
 ):
     monkeypatch.setenv("OPENHANDS_REMOTE_WS_READY_TIMEOUT", "2")
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")),
         tools=[],
     )
@@ -911,7 +919,7 @@ def test_preloaded_custom_tool_resolves_in_live_server(
             tmp_path, monkeypatch, import_modules=module_qualname
         ) as env:
             llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-            agent = FixtureAgent(
+            agent = _acp_agent(
                 llm=llm,
                 tools=[Tool(name="preloaded_live_server_tool")],
                 include_default_tools=[],
@@ -960,7 +968,7 @@ def test_websocket_attach_wait_does_not_block_ready_endpoint(server_env):
     state snapshot.
     """
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir="/tmp/workspace/project"
     )
@@ -1093,7 +1101,7 @@ def test_remote_conversation_over_real_server(server_env, patched_llm):
 
     # Create an Agent with a real LLM object (patched for determinism)
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
 
     # Create conversation via factory pointing at the live server
     workspace = RemoteWorkspace(
@@ -1229,7 +1237,7 @@ def test_remote_conversation_over_real_server(server_env, patched_llm):
     "tags", [None, {"purpose": "debugging"}, {"title": "user tag"}]
 )
 def test_remote_fork_title_stays_out_of_tags(server_env, tags: dict[str, str] | None):
-    agent = FixtureAgent(llm=LLM(model="gpt-4o-mini", usage_id="test"), tools=[])
+    agent = _acp_agent(llm=LLM(model="gpt-4o-mini", usage_id="test"), tools=[])
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir=str(server_env["workspace_path"])
     )
@@ -1275,16 +1283,17 @@ def test_remote_conversation_created_from_agent_settings(server_env):
         RemoteWorkspace(host=server_env["host"], working_dir=working_dir),
         StartConversationRequest(
             agent_settings={
-                "agent_kind": "openhands",
-                "llm": {"model": "settings-model", "api_key": "sk-settings"},
-                "tools": [],
+                "agent_kind": "acp",
+                "acp_server": "custom",
+                "acp_command": _acp_agent().acp_command,
             },
             workspace=LocalWorkspace(working_dir=working_dir),
         ),
         visualizer=None,
     )
 
-    assert conversation.agent.llm.model == "settings-model"
+    assert isinstance(conversation.agent, ACPAgent)
+    assert conversation.agent.acp_command == _acp_agent().acp_command
     conversation.close()
 
 
@@ -1961,7 +1970,7 @@ def test_openai_gateway_replays_frozen_llm_fixtures(
 
     async def start_conversation_with_test_llm(conversation_service, llm: TestLLM):
         request = StartConversationRequest(
-            agent=FixtureAgent(
+            agent=_acp_agent(
                 llm=LLM(model="gpt-4o-mini", api_key=SecretStr("unused")),
                 tools=[],
             ),
@@ -2212,7 +2221,7 @@ def test_conversation_stats_with_live_server(
 
     # Create an Agent with a real LLM object
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
 
     # Create conversation via factory pointing at the live server
     workspace = RemoteWorkspace(
@@ -2351,7 +2360,7 @@ def test_ask_agent_usage_is_in_conversation_info_at_once(server_env, patched_llm
     """GET /api/conversations/{id} counts a side question's usage as soon as
     ask_agent returns, with no run or other state change after it.
     """
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[]
     )
     workspace = RemoteWorkspace(
@@ -2454,7 +2463,7 @@ def test_events_not_lost_during_client_disconnection(
 
     # Create an Agent with empty tools list (finish is a built-in tool)
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
 
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir="/tmp/workspace/project"
@@ -2618,7 +2627,7 @@ def test_post_run_reconcile_needed_under_ws_callback_lag(
     monkeypatch.setattr(LLM, "acompletion", fake_acompletion, raising=True)
 
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir="/tmp/workspace/project"
     )
@@ -2802,7 +2811,7 @@ def test_security_risk_field_with_live_server(
     # Create an Agent (security analyzer functionality has been deprecated and removed)
     # Using empty tools list since tools need to be registered in the server
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=llm,
         tools=[],
     )
@@ -2966,7 +2975,7 @@ def test_hook_config_sent_to_server(
 
     # Create an Agent
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
 
     # Create conversation via factory with hook_config
     workspace = RemoteWorkspace(
@@ -3110,7 +3119,7 @@ def test_agent_final_response_endpoint(server_env, monkeypatch: pytest.MonkeyPat
     monkeypatch.setattr(LLM, "acompletion", fake_acompletion, raising=True)
 
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _acp_agent(llm=llm, tools=[])
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir="/tmp/workspace/project"
     )
@@ -3256,7 +3265,7 @@ def test_remote_state_exposes_invoked_skills(
         is_agentskills_format=True,
     )
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"))
-    agent = FixtureAgent(llm=llm, tools=[], agent_context=AgentContext(skills=[skill]))
+    agent = _acp_agent(llm=llm, tools=[], agent_context=AgentContext(skills=[skill]))
 
     workspace = RemoteWorkspace(
         host=server_env["host"], working_dir="/tmp/workspace/project"
@@ -3819,7 +3828,7 @@ def test_secret_masked_timestamp_cursor_with_live_server(
         workspace = RemoteWorkspace(
             host=env["host"], working_dir=str(env["workspace_path"])
         )
-        agent = FixtureAgent(
+        agent = _acp_agent(
             llm=LLM(model="gpt-4o-mini", api_key=SecretStr("unused")),
             tools=[Tool(name=FileEditorTool.name)],
         )
@@ -3927,7 +3936,7 @@ def test_max_budget_per_run_set_updated_and_cleared_over_live_server(
     )
     monkeypatch.setattr(LLM, "acompletion", fake_acompletion, raising=True)
 
-    agent = FixtureAgent(
+    agent = _acp_agent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[]
     )
     workspace = RemoteWorkspace(

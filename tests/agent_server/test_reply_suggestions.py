@@ -19,9 +19,10 @@ from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
 )
-from openhands.sdk.event import ConversationStateUpdateEvent, MessageEvent
-from openhands.sdk.llm import Message, TextContent
+from openhands.sdk.event import ActionEvent, ConversationStateUpdateEvent, MessageEvent
+from openhands.sdk.llm import Message, MessageToolCall, TextContent
 from openhands.sdk.security.confirmation_policy import NeverConfirm
+from openhands.sdk.tool.builtins.finish import FinishAction
 from openhands.sdk.workspace import LocalWorkspace
 
 
@@ -56,6 +57,21 @@ def _message(source: str, text: str) -> MessageEvent:
     return MessageEvent(
         source=source,  # type: ignore[arg-type]
         llm_message=Message(role=role, content=[TextContent(text=text)]),
+    )
+
+
+def _finish(text: str) -> ActionEvent:
+    """How an ACP turn ends: the text after its last tool call."""
+    return ActionEvent(
+        source="agent",
+        thought=[],
+        action=FinishAction(message=text),
+        tool_name="finish",
+        tool_call_id="finish",
+        tool_call=MessageToolCall(
+            id="finish", name="finish", arguments="{}", origin="completion"
+        ),
+        llm_response_id="finish",
     )
 
 
@@ -103,6 +119,27 @@ async def test_a_turn_ending_with_a_question_offers_replies():
     assert service.stored.reply_suggestions == REPLIES
     assert "напишите «согласовано»" in prompts[0]
     assert _published(service) == [[r.model_dump() for r in REPLIES]]
+
+
+@pytest.mark.asyncio
+async def test_a_question_after_tool_calls_offers_replies():
+    service = _service()
+    prompts: list[str] = []
+
+    def cli(command, prompt, timeout):
+        prompts.append(prompt)
+        return '[{"text": "Поставил, проверяй", "send": true}]'
+
+    subscriber = ReplySuggestionsSubscriber(service=service, acp_reply_cli=cli)
+    await subscriber(_message("agent", "Проверяю настройки."))
+    await subscriber(_finish("Поставьте расширение и напишите мне."))
+    await subscriber(_finished())
+    await _until(lambda: service.stored.reply_suggestions)
+
+    assert "Поставьте расширение" in prompts[0]
+    assert service.stored.reply_suggestions == [
+        ReplySuggestion(text="Поставил, проверяй")
+    ]
 
 
 @pytest.mark.asyncio

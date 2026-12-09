@@ -332,10 +332,14 @@ async def get_conversation_agent_handoff(
     if event_service is None:
         raise NotFound()
     state = await event_service.get_state()
+    agent_state = dict(state.agent_state or {})
+    acp_server = getattr(state.agent, "acp_server", None)
+    if acp_server == "custom":
+        acp_server = agent_state.get("acp_agent_name")
     markdown = await asyncio.to_thread(
         build_agent_handoff,
-        getattr(state.agent, "acp_server", None),
-        dict(state.agent_state or {}),
+        acp_server,
+        agent_state,
     )
     return AgentHandoffResult(markdown=markdown)
 

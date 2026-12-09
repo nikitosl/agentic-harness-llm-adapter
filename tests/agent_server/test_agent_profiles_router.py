@@ -1541,3 +1541,14 @@ def test_materialize_is_invalid_when_a_selected_tool_cannot_run(
 
     assert response.status_code == 200
     assert response.json()["valid"] is valid
+
+
+def test_new_acp_profile_cannot_replace_a_project_engine_profile(client, store):
+    store.save(OpenHandsAgentProfile(name="legacy", llm_profile_ref="project-model"))
+    path = store.base_dir / "legacy.json"
+    original = path.read_bytes()
+    result = client.post(
+        "/api/agent-profiles/legacy", json={"agent_kind": "acp", "acp_server": "codex"}
+    )
+    assert result.status_code == 409
+    assert path.read_bytes() == original

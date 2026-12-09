@@ -2440,3 +2440,39 @@ def test_delete_secret_corrupted_file_returns_500(
     response = client_with_settings.delete("/api/settings/secrets/MY_SECRET")
 
     assert response.status_code == 500
+
+
+def test_legacy_settings_backup_precedes_first_write(tmp_path):
+    source = tmp_path / "settings.json"
+    original = (
+        b'{ "agent_settings": {"agent_kind": "openhands", "llm": {"model":"old"}} }\n'
+    )
+    source.write_bytes(original)
+    store = FileSettingsStore(tmp_path)
+    store.load_existing()
+    backup = tmp_path / "settings.json.pre-acp.bak"
+    assert not backup.exists()
+
+    def switch_to_acp(settings):
+        settings.update({"agent_settings_diff": {"agent_kind": "acp"}})
+        return settings
+
+    store.update(switch_to_acp)
+    assert backup.read_bytes() == original
+    assert backup.stat().st_mode & 0o777 == 0o600
+    assert json.loads(source.read_text())["agent_settings"]["agent_kind"] == "acp"
+    store.update(lambda settings: settings)
+    assert backup.read_bytes() == original
+
+
+def test_legacy_settings_preserved_when_backup_cannot_be_created(tmp_path):
+    source = tmp_path / "settings.json"
+    original = b'{"agent_settings":{"agent_kind":"llm","llm":{"model":"old"}}}'
+    source.write_bytes(original)
+    (tmp_path / "settings.json.pre-acp.bak").mkdir()
+
+    with pytest.raises(OSError):
+        FileSettingsStore(tmp_path).save(
+            PersistedSettings(agent_settings=ACPAgentSettings())
+        )
+    assert source.read_bytes() == original

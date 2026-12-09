@@ -305,13 +305,14 @@ async def test_a_docker_coordinator_is_refused_before_the_project_is_saved(
 
 
 @pytest.mark.asyncio
-async def test_an_acp_coordinator_is_refused_before_the_project_is_saved(
+async def test_project_uses_builtin_coordinator_unless_acp_is_explicitly_requested(
     client, stores, persistence_dir, tmp_path
 ):
     acp = ACPAgentProfile(name="acp", acp_server="claude-code")
     stores.agent_profiles.save(acp)
     stores.settings.save(PersistedSettings(active_agent_profile_id=str(acp.id)))
 
+    stores.llm_profiles.save("default", LLM(model="openai/project-model"))
     named = await client.post(
         "/api/projects",
         json={
@@ -328,9 +329,10 @@ async def test_an_acp_coordinator_is_refused_before_the_project_is_saved(
     )
 
     assert named.status_code == 422
-    assert active.status_code == 422
-    assert "ACP agent" in active.json()["detail"]
-    assert (await client.get("/api/projects")).json()["projects"] == []
+    assert "ACP agent" in named.json()["detail"]
+    assert active.status_code == 201, active.text
+    projects = (await client.get("/api/projects")).json()["projects"]
+    assert [project["id"] for project in projects] == [active.json()["id"]]
 
 
 # Conversations

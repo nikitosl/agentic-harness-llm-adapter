@@ -13,6 +13,7 @@ import os
 import secrets as secrets_module
 import stat
 import sys
+import tempfile
 import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterator
@@ -473,6 +474,37 @@ class FileSettingsStore(SettingsStore):
         except Exception as e:
             raise _settings_unreadable(self._path, "validation") from e
 
+    def _backup_legacy_agent_settings(self) -> None:
+        """Keep the original bytes before replacing built-in agent settings."""
+        try:
+            original = self._path.read_bytes()
+        except FileNotFoundError:
+            return
+        agent = json.loads(original).get("agent_settings")
+        if not isinstance(agent, dict) or agent.get("agent_kind", "openhands") == "acp":
+            return
+
+        backup = self._path.with_name(f"{self.filename}.pre-acp.bak")
+        # Publish a complete owner-only file without replacing an earlier backup.
+        with tempfile.NamedTemporaryFile(dir=self.persistence_dir) as staged:
+            staged.write(original)
+            staged.flush()
+            os.fsync(staged.fileno())
+            try:
+                os.link(staged.name, backup)
+            except FileExistsError:
+                if not stat.S_ISREG(backup.lstat().st_mode):
+                    raise
+                if (
+                    backup.read_bytes() == original
+                    and stat.S_IMODE(backup.stat().st_mode) == _FILE_MODE
+                ):
+                    return
+                alternate = backup.with_name(
+                    f"{backup.name}.{secrets_module.token_hex(8)}"
+                )
+                os.link(staged.name, alternate)
+
     def save(self, settings: PersistedSettings) -> None:
         """Save settings to file atomically with secure permissions.
 
@@ -505,6 +537,8 @@ class FileSettingsStore(SettingsStore):
 
         data = settings.model_dump(mode="json", context=context)
 
+        if settings.agent_settings.agent_kind == "acp":
+            self._backup_legacy_agent_settings()
         _atomic_write_json(self._path, data)
         # A file system with coarse timestamps can keep the mtime and size
         # across a quick save; forget the switches so the next check reads.

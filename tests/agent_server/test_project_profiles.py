@@ -9,7 +9,7 @@ from openhands.agent_server.project_profiles import (
     ensure_project_profile,
 )
 from openhands.sdk.llm import LLM
-from openhands.sdk.profiles import OpenHandsAgentProfile
+from openhands.sdk.profiles import ACPAgentProfile, OpenHandsAgentProfile
 from openhands.sdk.tool import Tool
 
 
@@ -118,3 +118,37 @@ def test_a_user_on_the_standard_tool_set_keeps_it_for_workers(stores):
     worker = stores.agent_profiles.load(PROJECT_PROFILE_NAMES["worker"])
     assert isinstance(worker, OpenHandsAgentProfile)
     assert worker.tools is None
+
+
+@pytest.mark.parametrize("role", ["coordinator", "worker"])
+def test_active_acp_profile_keeps_old_profile_available_to_projects(stores, role):
+    base = _user_profile().model_copy(update={"name": "default"})
+    stores.agent_profiles.save(base)
+    path = stores.agent_profiles.base_dir / "default.json"
+    original = path.read_bytes()
+    ordinary = ACPAgentProfile(name="codex", acp_server="codex")
+    stores.agent_profiles.save(ordinary)
+    stores.settings.save(PersistedSettings(active_agent_profile_id=str(ordinary.id)))
+
+    chosen = ensure_project_profile(role, stores)
+    profile = stores.agent_profiles.load(f"project-{role}")
+    assert chosen == profile.id
+    assert isinstance(profile, OpenHandsAgentProfile)
+    assert profile.llm_profile_ref == base.llm_profile_ref
+    assert path.read_bytes() == original
+    assert stores.settings.load_existing().active_agent_profile_id == str(ordinary.id)
+
+
+def test_project_with_only_acp_profiles_uses_the_active_llm(stores):
+    profile = ACPAgentProfile(name="default", acp_server="codex")
+    stores.agent_profiles.save(profile)
+    stores.llm_profiles.save("project-model", LLM(model="openai/project-model"))
+    stores.settings.save(
+        PersistedSettings(
+            active_profile="project-model", active_agent_profile_id=str(profile.id)
+        )
+    )
+    assert ensure_project_profile("coordinator", stores)
+    coordinator = stores.agent_profiles.load("project-coordinator")
+    assert isinstance(coordinator, OpenHandsAgentProfile)
+    assert coordinator.llm_profile_ref == "project-model"

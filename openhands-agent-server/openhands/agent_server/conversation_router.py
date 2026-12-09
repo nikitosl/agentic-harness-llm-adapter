@@ -19,7 +19,10 @@ from pydantic import TypeAdapter, ValidationError
 from openhands.agent_server._secrets_exposure import (
     decrypt_incoming_llm_secrets,
 )
-from openhands.agent_server.agent_handoff import build_agent_handoff
+from openhands.agent_server.agent_handoff import (
+    build_agent_handoff,
+    resolve_acp_server,
+)
 from openhands.agent_server.conversation_registry import ConversationRegistry
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import (
@@ -333,9 +336,9 @@ async def get_conversation_agent_handoff(
         raise NotFound()
     state = await event_service.get_state()
     agent_state = dict(state.agent_state or {})
-    acp_server = getattr(state.agent, "acp_server", None)
-    if acp_server == "custom":
-        acp_server = agent_state.get("acp_agent_name")
+    acp_server = resolve_acp_server(
+        getattr(state.agent, "acp_server", None), agent_state
+    )
     markdown = await asyncio.to_thread(
         build_agent_handoff,
         acp_server,

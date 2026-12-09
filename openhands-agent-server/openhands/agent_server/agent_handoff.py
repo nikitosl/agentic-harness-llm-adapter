@@ -19,6 +19,23 @@ CLI_CONTINUES_PACKAGE = (
 # The first run downloads and builds the package before reading the session.
 CLI_CONTINUES_TIMEOUT_SECONDS = 120
 SUPPORTED_ACP_SERVERS = frozenset({"claude-code", "codex", "opencode"})
+CUSTOM_ACP_AGENT_NAMES = {
+    "claude-code": "claude-code",
+    "codex": "codex",
+    "opencode": "opencode",
+    "@agentclientprotocol/claude-agent-acp": "claude-code",
+    "@agentclientprotocol/codex-acp": "codex",
+}
+
+
+def resolve_acp_server(acp_server: str | None, agent_state: dict) -> str | None:
+    """Resolve the native CLI behind a configured custom ACP profile."""
+    if acp_server != "custom":
+        return acp_server
+    agent_name = agent_state.get("acp_agent_name")
+    if not isinstance(agent_name, str):
+        return None
+    return CUSTOM_ACP_AGENT_NAMES.get(agent_name.strip().casefold())
 
 
 def build_agent_handoff(acp_server: str | None, agent_state: dict) -> str:

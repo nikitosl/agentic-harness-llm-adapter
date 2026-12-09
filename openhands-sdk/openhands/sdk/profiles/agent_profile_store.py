@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from filelock import FileLock, Timeout
 
-from openhands.sdk.errors import Invalid, LockTimeout
+from openhands.sdk.errors import Conflict, Invalid, LockTimeout
 from openhands.sdk.logger import get_logger
 from openhands.sdk.profiles.agent_profile import validate_agent_profile
 from openhands.sdk.utils.path import get_user_persistence_dir
@@ -408,7 +408,7 @@ class AgentProfileStoreProtocol(Protocol):
 
 
 def _existing_identity(
-    store: AgentProfileStoreProtocol, name: str
+    store: AgentProfileStoreProtocol, name: str, agent_kind: str
 ) -> tuple[UUID | None, int | None]:
     """Return the stored ``(id, revision)`` of the profile under ``name``.
 
@@ -418,6 +418,8 @@ def _existing_identity(
     for summary in store.list_summaries():
         if summary.get("name") != name:
             continue
+        if agent_kind == "acp" and summary.get("agent_kind", "openhands") != "acp":
+            raise Conflict("This name belongs to a project engine profile.")
         sid = summary.get("id")
         rev = summary.get("revision")
         try:
@@ -450,7 +452,9 @@ def save_profile_preserving_identity(
     if name != profile.name:
         profile = profile.model_copy(update={"name": name})
     with store.lock():
-        existing_id, existing_rev = _existing_identity(store, profile.name)
+        existing_id, existing_rev = _existing_identity(
+            store, profile.name, profile.agent_kind
+        )
         if existing_id is not None:
             profile = profile.model_copy(
                 update={"id": existing_id, "revision": (existing_rev or 0) + 1}

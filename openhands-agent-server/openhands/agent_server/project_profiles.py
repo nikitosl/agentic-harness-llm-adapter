@@ -25,6 +25,7 @@ from openhands.agent_server.persistence import (
 from openhands.sdk.logger import get_logger
 from openhands.sdk.profiles import ACPAgentProfile, OpenHandsAgentProfile
 from openhands.sdk.profiles.agent_profile_store import ProfileLimitExceeded
+from openhands.sdk.profiles.seed import SEED_PROFILE_NAME, build_seed_profile
 from openhands.sdk.tool.spec import Tool
 
 
@@ -98,10 +99,7 @@ def _llm_profile_ref(
 def ensure_project_profile(role: ProjectRole, stores: ServerStores) -> UUID | None:
     """The id of the predefined profile for ``role``, creating it if missing.
 
-    ``None`` when it cannot be made: no active OpenHands agent profile to build
-    it from (an ACP agent builds its own prompt), or the profile store is full.
-    Callers then use the user's active profile, and the role still comes
-    from the launch.
+    Returns None if there is no active profile or the profile store is full.
     """
     from openhands.agent_server.agent_profiles_router import MAX_AGENT_PROFILES
 
@@ -116,8 +114,20 @@ def ensure_project_profile(role: ProjectRole, stores: ServerStores) -> UUID | No
         if active_name is None:
             return None
         base = store.load(active_name)
-        if not isinstance(base, OpenHandsAgentProfile):
-            return None
+        if isinstance(base, ACPAgentProfile):
+            # The ordinary chat profile can be ACP. Projects still need a
+            # server-side agent with the role prompt and project tools.
+            try:
+                base = store.load(SEED_PROFILE_NAME)
+            except FileNotFoundError:
+                base = build_seed_profile(
+                    settings.agent_settings, settings.active_profile
+                )
+            if isinstance(base, ACPAgentProfile):
+                base = OpenHandsAgentProfile(
+                    name=name,
+                    llm_profile_ref=settings.active_profile or SEED_PROFILE_NAME,
+                )
         profile = _profile(role, base, _llm_profile_ref(base, settings, stores))
         try:
             store.save(profile, max_profiles=MAX_AGENT_PROFILES)

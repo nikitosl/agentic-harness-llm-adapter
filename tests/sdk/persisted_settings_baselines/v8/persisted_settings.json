@@ -1,0 +1,12 @@
+{
+  "schema_version": 8,
+  "agent_settings": {
+    "agent_kind": "acp",
+    "schema_version": 11,
+    "acp_server": "codex"
+  },
+  "__expected__": {
+    "schema_version": 8,
+    "agent_settings.acp_server": "codex"
+  }
+}

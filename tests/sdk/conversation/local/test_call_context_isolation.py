@@ -16,13 +16,13 @@ from deprecation import DeprecatedWarning
 from pydantic import SecretStr
 
 import openhands.sdk.llm.llm as legacy_llm_module
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.llm import LLM, LLMCallContext, Message, TextContent
 from openhands.sdk.llm.call_context import llm_call_context_scope
 from openhands.sdk.llm.options.chat_options import select_chat_options
 from openhands.sdk.llm.options.responses_options import select_responses_options
+from tests.fixtures.agents import FixtureAgent
 
 
 def _llm(**kwargs) -> LLM:
@@ -34,8 +34,8 @@ def _llm(**kwargs) -> LLM:
     )
 
 
-def _agent(llm: LLM | None = None) -> Agent:
-    return Agent(llm=llm or _llm(), tools=[])
+def _agent(llm: LLM | None = None) -> FixtureAgent:
+    return FixtureAgent(llm=llm or _llm(), tools=[])
 
 
 # ── LLMCallContext unit tests ──────────────────────────────────────────
@@ -232,7 +232,7 @@ def test_run_scopes_unthreaded_llm_calls_on_shared_agent(monkeypatch):
     conv2 = Conversation(agent=agent)
     conv2.send_message("second")
 
-    monkeypatch.setattr(Agent, "step", step)
+    monkeypatch.setattr(FixtureAgent, "step", step)
     conv1.run()
     conv2.run()
 
@@ -329,7 +329,7 @@ def test_shared_agent_context_reaches_live_llm_transport():
 def test_extra_headers_not_polluted_by_session_id():
     """Applying conversation context must not mutate configured headers."""
     llm = _llm(extra_headers={"X-Custom": "keep-me"})
-    conv = Conversation(agent=Agent(llm=llm, tools=[]))
+    conv = Conversation(agent=FixtureAgent(llm=llm, tools=[]))
 
     # extra_headers should only contain user-supplied values
     headers = conv.agent.llm.extra_headers or {}

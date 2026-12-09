@@ -15,10 +15,10 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr, ValidationError
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.goal import GoalAsked, GoalController, run_goal
 from openhands.sdk.conversation.state import ConversationExecutionStatus
+from openhands.sdk.critic import CriticBase, CriticResult
 from openhands.sdk.critic.base import IterativeRefinementConfig
 from openhands.sdk.event import ActionEvent, MessageEvent, ObservationEvent
 from openhands.sdk.event.ask_user import (
@@ -38,7 +38,12 @@ from openhands.tools.ask_user import (
     AskUserTool,
 )
 from tests.command_utils import python_command
-from tests.sdk.agent.test_iterative_refinement import MockCritic
+from tests.fixtures.agents import FixtureAgent
+
+
+class MockCritic(CriticBase):
+    def evaluate(self, events, git_patch=None):
+        return CriticResult(score=0.5, message="Mock evaluation")
 
 
 QUESTION = {
@@ -121,7 +126,7 @@ def _run(conversation, model: Callable) -> None:
 
 
 def _conversation(tmp_path, *, critic=None, **kwargs):
-    agent = Agent(llm=_llm(), tools=[Tool(name=AskUserTool.name)], critic=critic)
+    agent = FixtureAgent(llm=_llm(), tools=[Tool(name=AskUserTool.name)], critic=critic)
     return Conversation(agent=agent, workspace=str(tmp_path), callbacks=[], **kwargs)
 
 

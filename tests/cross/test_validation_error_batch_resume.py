@@ -23,7 +23,7 @@ from litellm.litellm_core_utils.prompt_templates.factory import (
 )
 from pydantic import SecretStr, ValidationError
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.context.view import View
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -50,6 +50,7 @@ from openhands.tools.terminal import TerminalTool
 from openhands.tools.terminal.definition import TerminalAction, TerminalObservation
 from openhands.tools.terminal.impl import TerminalExecutor
 from tests.conftest import create_mock_litellm_response
+from tests.fixtures.agents import FixtureAgent
 
 
 pytestmark = pytest.mark.skipif(
@@ -248,7 +249,7 @@ def _assert_provider_formats_keep_batch(messages: list[dict[str, Any]]) -> None:
 
 
 def _conversation(
-    agent: Agent, workspace: Path, persistence: Path, conversation_id: uuid.UUID
+    agent: FixtureAgent, workspace: Path, persistence: Path, conversation_id: uuid.UUID
 ) -> LocalConversation:
     return LocalConversation(
         agent=agent,
@@ -276,7 +277,7 @@ def test_resumed_legacy_split_batch_is_sent_as_one_contiguous_batch(
     workspace.mkdir()
     persistence = tmp_path / "persist"
     conversation_id = uuid.uuid4()
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(
             model="gpt-4o",
             api_key=SecretStr("synthetic-placeholder"),

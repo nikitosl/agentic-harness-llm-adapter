@@ -19,14 +19,13 @@ from openhands.agent_server.models import (
     StoredConversation,
     UpdateConversationRequest,
 )
-from openhands.agent_server.persistence.models import ProjectItem
-from openhands.agent_server.project_service import ProjectService
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Agent, Tool
+from openhands.sdk import LLM, Tool
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -40,10 +39,7 @@ def client():
 
 @pytest.fixture
 def mock_conversation_service():
-    service = AsyncMock(spec=ConversationService)
-    service.projects = AsyncMock(spec=ProjectService)
-    service.projects.member_of.return_value = None
-    return service
+    return AsyncMock(spec=ConversationService)
 
 
 @pytest.fixture
@@ -56,7 +52,7 @@ def sample_conversation_info():
     now = utc_now()
     return ConversationInfo(
         id=uuid4(),
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(
                 model="gpt-4o",
                 api_key=SecretStr("test-key"),
@@ -87,14 +83,7 @@ def test_start_conversation_with_tags(
 
     try:
         request_data = {
-            "agent": {
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
-            },
+            "agent_settings": {"agent_kind": "acp", "acp_server": "codex"},
             "workspace": {"working_dir": "/tmp/test"},
             "tags": {"env": "prod", "team": "infra"},
         }
@@ -122,14 +111,7 @@ def test_start_conversation_without_tags(
 
     try:
         request_data = {
-            "agent": {
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
-            },
+            "agent_settings": {"agent_kind": "acp", "acp_server": "codex"},
             "workspace": {"working_dir": "/tmp/test"},
         }
         response = client.post("/api/conversations", json=request_data)
@@ -150,14 +132,7 @@ def test_start_conversation_invalid_tag_key(client, mock_conversation_service):
 
     try:
         request_data = {
-            "agent": {
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
-            },
+            "agent_settings": {"agent_kind": "acp", "acp_server": "codex"},
             "workspace": {"working_dir": "/tmp/test"},
             "tags": {"INVALID-KEY": "value"},
         }
@@ -169,9 +144,7 @@ def test_start_conversation_invalid_tag_key(client, mock_conversation_service):
 
 def test_update_conversation_tags(client, mock_conversation_service):
     """PATCH endpoint updates tags."""
-    mock_conversation_service.projects.update_conversation_from_client.return_value = (
-        True
-    )
+    mock_conversation_service.update_conversation.return_value = True
     client.app.dependency_overrides[get_conversation_service] = lambda: (
         mock_conversation_service
     )
@@ -185,9 +158,7 @@ def test_update_conversation_tags(client, mock_conversation_service):
 
         assert response.status_code == 200
         assert response.json() == {"success": True}
-        call_args = (
-            mock_conversation_service.projects.update_conversation_from_client.call_args
-        )
+        call_args = mock_conversation_service.update_conversation.call_args
         request_arg = call_args[0][1]
         assert isinstance(request_arg, UpdateConversationRequest)
         assert request_arg.tags == {"env": "staging"}
@@ -198,9 +169,7 @@ def test_update_conversation_tags(client, mock_conversation_service):
 
 def test_update_conversation_title_and_tags(client, mock_conversation_service):
     """PATCH endpoint can update both title and tags."""
-    mock_conversation_service.projects.update_conversation_from_client.return_value = (
-        True
-    )
+    mock_conversation_service.update_conversation.return_value = True
     client.app.dependency_overrides[get_conversation_service] = lambda: (
         mock_conversation_service
     )
@@ -213,9 +182,7 @@ def test_update_conversation_title_and_tags(client, mock_conversation_service):
         )
 
         assert response.status_code == 200
-        call_args = (
-            mock_conversation_service.projects.update_conversation_from_client.call_args
-        )
+        call_args = mock_conversation_service.update_conversation.call_args
         request_arg = call_args[0][1]
         assert request_arg.title == "New Title"
         assert request_arg.tags == {"env": "prod"}
@@ -262,7 +229,7 @@ async def test_event_service_start_forwards_tags_to_local_conversation(tmp_path)
 
     event_service = EventService(
         stored=stored,
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         conversations_dir=tmp_path / "conversations",
     )
 
@@ -303,7 +270,7 @@ async def test_event_service_start_forwards_observability_span_name(tmp_path):
 
     event_service = EventService(
         stored=stored,
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         conversations_dir=tmp_path / "conversations",
     )
 
@@ -327,81 +294,3 @@ async def test_event_service_start_forwards_observability_span_name(tmp_path):
         MockConversation.assert_called_once()
         call_kwargs = MockConversation.call_args.kwargs
         assert call_kwargs["observability_span_name"] == "pr_review_evaluation"
-
-
-_PROJECT_KEYS = {
-    "project": "0123456789abcdef0123456789abcdef",
-    "turn": "asking",
-    "ask": "Which one?",
-    "resolved": "user",
-    "resolvenote": "0.9 nothing",
-}
-
-
-def _start_with_tags(client, tags: dict[str, str]):
-    return client.post(
-        "/api/conversations",
-        json={
-            "agent": {
-                "llm": {"model": "gpt-4o", "usage_id": "test-llm"},
-                "tools": [],
-            },
-            "workspace": {"working_dir": "/tmp/test"},
-            "tags": tags,
-        },
-    )
-
-
-def test_a_client_cannot_start_or_fork_a_project_member(
-    client, mock_conversation_service
-):
-    """A project's conversations are started by its coordinator, never a client."""
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-    mock_conversation_service.projects.member_of.return_value = ProjectItem(name="P")
-
-    try:
-        started = _start_with_tags(client, _PROJECT_KEYS)
-        forked = client.post(
-            f"/api/conversations/{uuid4()}/fork", json={"tags": _PROJECT_KEYS}
-        )
-
-        assert started.status_code == 422
-        assert "coordinator" in started.json()["detail"]
-        assert forked.status_code == 422
-        mock_conversation_service.start_conversation.assert_not_awaited()
-        mock_conversation_service.fork_conversation.assert_not_awaited()
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_project_keys_are_ordinary_tags_outside_a_project(
-    client, mock_conversation_service, sample_conversation_info
-):
-    """With Projects off, or a project tag naming no project, the five keys
-    are a client's own tags, as on main."""
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-    mock_conversation_service.projects.member_of.return_value = None
-    mock_conversation_service.start_conversation.return_value = (
-        sample_conversation_info,
-        True,
-    )
-    mock_conversation_service.fork_conversation.return_value = sample_conversation_info
-
-    try:
-        started = _start_with_tags(client, _PROJECT_KEYS)
-        forked = client.post(
-            f"/api/conversations/{uuid4()}/fork", json={"tags": _PROJECT_KEYS}
-        )
-
-        assert started.status_code == 201, started.text
-        assert forked.status_code == 201, forked.text
-        request = mock_conversation_service.start_conversation.await_args.args[0]
-        assert request.tags == _PROJECT_KEYS
-        fork_kwargs = mock_conversation_service.fork_conversation.await_args.kwargs
-        assert fork_kwargs["tags"] == _PROJECT_KEYS
-    finally:
-        client.app.dependency_overrides.clear()

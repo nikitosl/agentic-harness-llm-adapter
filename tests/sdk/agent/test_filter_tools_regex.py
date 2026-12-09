@@ -13,7 +13,6 @@ from typing import Any, ClassVar, cast
 import pytest
 
 from openhands.sdk import LLM
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.llm.message import ImageContent, TextContent
@@ -26,6 +25,7 @@ from openhands.sdk.tool.registry import register_tool
 from openhands.sdk.tool.spec import Tool
 from openhands.sdk.tool.tool import Action, Observation, ToolExecutor
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 class _FilterAction(Action):
@@ -98,8 +98,8 @@ class _ExemptThinkTool(ThinkTool):
     name = "subclassed_think"
 
 
-def _make_agent(**agent_kwargs) -> Agent:
-    return Agent(
+def _make_agent(**agent_kwargs) -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="test-model", usage_id="test-llm"),
         tools=[],
         include_default_tools=[],
@@ -107,7 +107,7 @@ def _make_agent(**agent_kwargs) -> Agent:
     )
 
 
-def _initialize_agent(agent: Agent, tmp_path) -> None:
+def _initialize_agent(agent: FixtureAgent, tmp_path) -> None:
     state = ConversationState.create(
         id=uuid.uuid4(),
         agent=agent,
@@ -150,7 +150,7 @@ def test_add_runtime_tools_without_filter_keeps_all(tmp_path):
 def test_static_tools_apply_filter_tools_regex(tmp_path):
     register_tool("allowed", _AllowedTool)
     register_tool("blocked", _BlockedTool)
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="test-model", usage_id="test-llm"),
         tools=[Tool(name="allowed"), Tool(name="blocked")],
         include_default_tools=[],

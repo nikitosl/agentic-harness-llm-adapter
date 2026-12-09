@@ -7,17 +7,17 @@ from typing import ClassVar
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.context.prompts.presets import PromptPreset, create_registry
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_llm() -> LLM:
     return LLM(model="test-model", usage_id="test")
 
 
-class _CustomPromptDirAgent(Agent):
+class _CustomPromptDirAgent(FixtureAgent):
     """Agent subclass whose ``prompt_dir`` points at a per-test directory."""
 
     custom_prompt_dir: ClassVar[str] = ""
@@ -31,12 +31,12 @@ class _CustomPromptDirAgent(Agent):
 
 
 def test_system_prompt_is_accepted_and_stored() -> None:
-    agent = Agent(llm=_make_llm(), tools=[], system_prompt="CUSTOM")
+    agent = FixtureAgent(llm=_make_llm(), tools=[], system_prompt="CUSTOM")
     assert agent.system_prompt == "CUSTOM"
 
 
 def test_system_prompt_defaults_to_none() -> None:
-    agent = Agent(llm=_make_llm(), tools=[])
+    agent = FixtureAgent(llm=_make_llm(), tools=[])
     assert agent.system_prompt is None
 
 
@@ -44,12 +44,12 @@ def test_system_prompt_defaults_to_none() -> None:
 
 
 def test_static_system_message_returns_inline_prompt() -> None:
-    agent = Agent(llm=_make_llm(), tools=[], system_prompt="MY PROMPT")
+    agent = FixtureAgent(llm=_make_llm(), tools=[], system_prompt="MY PROMPT")
     assert agent.static_system_message == "MY PROMPT"
 
 
 def test_static_system_message_falls_back_to_template_when_none() -> None:
-    agent = Agent(llm=_make_llm(), tools=[])
+    agent = FixtureAgent(llm=_make_llm(), tools=[])
     # The default template renders a non-empty string
     assert len(agent.static_system_message) > 0
     assert agent.static_system_message != ""
@@ -60,7 +60,7 @@ def test_static_system_message_falls_back_to_template_when_none() -> None:
 
 def test_system_prompt_and_custom_filename_are_mutually_exclusive() -> None:
     with pytest.raises(ValueError, match="Cannot set both"):
-        Agent(
+        FixtureAgent(
             llm=_make_llm(),
             tools=[],
             system_prompt="inline",
@@ -70,7 +70,7 @@ def test_system_prompt_and_custom_filename_are_mutually_exclusive() -> None:
 
 def test_system_prompt_with_default_filename_is_ok() -> None:
     """system_prompt + the default filename should be accepted."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=_make_llm(),
         tools=[],
         system_prompt="inline",
@@ -101,7 +101,7 @@ def test_subclass_default_named_template_renders_through_jinja(
 
 def test_builtin_default_prompt_uses_registry() -> None:
     """The built-in prompt dir + default filename still routes through the registry."""
-    agent = Agent(llm=_make_llm(), tools=[])
+    agent = FixtureAgent(llm=_make_llm(), tools=[])
     expected = create_registry().build(agent._build_prompt_context()).static
     assert agent.static_system_message == expected
 
@@ -113,8 +113,10 @@ def test_prompt_preset_resolves_from_builtin_filename(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Built-in sentinel filenames map to a preset; anything else escapes to Jinja."""
-    assert Agent(llm=_make_llm(), tools=[])._prompt_preset is PromptPreset.DEFAULT
-    planning = Agent(
+    assert (
+        FixtureAgent(llm=_make_llm(), tools=[])._prompt_preset is PromptPreset.DEFAULT
+    )
+    planning = FixtureAgent(
         llm=_make_llm(),
         tools=[],
         system_prompt_filename="system_prompt_planning.j2",
@@ -123,7 +125,7 @@ def test_prompt_preset_resolves_from_builtin_filename(
     assert planning._prompt_preset is PromptPreset.PLANNING
     # A non-sentinel filename takes the Jinja escape hatch (preset None).
     assert (
-        Agent(
+        FixtureAgent(
             llm=_make_llm(), tools=[], system_prompt_filename="custom.j2"
         )._prompt_preset
         is None
@@ -140,7 +142,7 @@ def test_prompt_preset_resolves_from_builtin_filename(
 
 def test_planning_filename_routes_through_registry() -> None:
     """The planning sentinel renders the planning registry preset, not the default."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=_make_llm(),
         tools=[],
         system_prompt_filename="system_prompt_planning.j2",
@@ -164,7 +166,9 @@ def test_custom_security_policy_is_resolved_by_registry(tmp_path: Path) -> None:
     policy = tmp_path / "custom_policy.j2"
     policy.write_text("CUSTOM POLICY", encoding="utf-8")
 
-    agent = Agent(llm=_make_llm(), tools=[], security_policy_filename=str(policy))
+    agent = FixtureAgent(
+        llm=_make_llm(), tools=[], security_policy_filename=str(policy)
+    )
     static = agent.static_system_message
 
     assert "CUSTOM POLICY" in static
@@ -176,17 +180,17 @@ def test_custom_security_policy_is_resolved_by_registry(tmp_path: Path) -> None:
 
 
 def test_system_prompt_survives_json_round_trip() -> None:
-    agent = Agent(llm=_make_llm(), tools=[], system_prompt="ROUND TRIP")
+    agent = FixtureAgent(llm=_make_llm(), tools=[], system_prompt="ROUND TRIP")
     agent_json = agent.model_dump_json()
     restored = AgentBase.model_validate_json(agent_json)
-    assert isinstance(restored, Agent)
+    assert isinstance(restored, FixtureAgent)
     assert restored.system_prompt == "ROUND TRIP"
     assert restored.static_system_message == "ROUND TRIP"
 
 
 def test_system_prompt_none_survives_json_round_trip() -> None:
-    agent = Agent(llm=_make_llm(), tools=[])
+    agent = FixtureAgent(llm=_make_llm(), tools=[])
     agent_json = agent.model_dump_json()
     restored = AgentBase.model_validate_json(agent_json)
-    assert isinstance(restored, Agent)
+    assert isinstance(restored, FixtureAgent)
     assert restored.system_prompt is None

@@ -2,7 +2,6 @@
 
 from pydantic import SecretStr
 
-from openhands.sdk import Agent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.state import (
@@ -15,6 +14,7 @@ from openhands.sdk.conversation.types import (
 )
 from openhands.sdk.event.llm_convertible import MessageEvent, SystemPromptEvent
 from openhands.sdk.llm import LLM, Message, TextContent
+from tests.fixtures.agents import FixtureAgent
 
 
 def _llm() -> LLM:
@@ -73,7 +73,7 @@ def test_sync_run_finishes_after_a_turn_reported_error_without_raising():
 
 
 def test_direct_step_on_errored_conversation_finishes_blocked_message():
-    conversation = Conversation(agent=Agent(llm=_llm(), tools=[]))
+    conversation = Conversation(agent=FixtureAgent(llm=_llm(), tools=[]))
     assert isinstance(conversation, LocalConversation)
     conversation._ensure_agent_ready()
     conversation.send_message("blocked by a hook")

@@ -21,13 +21,13 @@ from uuid import uuid4
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.agent.base import _DEFAULT_SOUL
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.llm import LLM
 from openhands.sdk.skills import Skill
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 SNAPSHOT_DIR: Final[Path] = Path(__file__).parent / "snapshots"
@@ -99,9 +99,9 @@ def _build_matrix() -> list[Cell]:
 MATRIX: Final[list[Cell]] = _build_matrix()
 
 
-def _build_agent(cell: Cell) -> Agent:
+def _build_agent(cell: Cell) -> FixtureAgent:
     llm = LLM(model=FAMILY_MODELS[cell.family], usage_id="snapshot-llm")
-    return Agent(
+    return FixtureAgent(
         llm=llm,
         tools=[],
         agent_context=DYNAMIC_CONTEXT,
@@ -166,7 +166,7 @@ def test_dynamic_context_with_secret_registry(tmp_path: Path) -> None:
     # (working_dir is not rendered into the suffix, so tmp_path stays out of the
     # snapshot.)
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(llm=llm, tools=[], agent_context=DYNAMIC_CONTEXT)
+    agent = FixtureAgent(llm=llm, tools=[], agent_context=DYNAMIC_CONTEXT)
     state = ConversationState(
         id=uuid4(),
         agent=agent,
@@ -175,17 +175,24 @@ def test_dynamic_context_with_secret_registry(tmp_path: Path) -> None:
     state.secret_registry.update_secrets({"GITHUB_TOKEN": "unused-in-snapshot"})
     _check_snapshot(
         "dynamic_context__with_secret_registry",
-        agent.get_dynamic_context(state) or "",
+        (agent.agent_context or AgentContext()).get_system_message_suffix(
+            llm_model=agent.llm.model,
+            additional_secret_infos=state.secret_registry.get_secret_infos(),
+        )
+        or "",
     )
 
 
 def test_soul_default_snapshot(tmp_path: Path) -> None:
     """Full prompt with the built-in default soul matches the snapshot."""
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
-        system_prompt_kwargs={"soul_content": _DEFAULT_SOUL},
+        system_prompt_kwargs={
+            "soul_content": _DEFAULT_SOUL,
+            "llm_security_analyzer": True,
+        },
     )
     _check_snapshot("soul__default", agent.static_system_message)
 
@@ -193,11 +200,12 @@ def test_soul_default_snapshot(tmp_path: Path) -> None:
 def test_soul_custom_snapshot(tmp_path: Path) -> None:
     """Full prompt with a custom soul_content matches the snapshot."""
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
         system_prompt_kwargs={
-            "soul_content": "You are a tiny cat agent with toe beans."
+            "soul_content": "You are a tiny cat agent with toe beans.",
+            "llm_security_analyzer": True,
         },
     )
     _check_snapshot("soul__custom", agent.static_system_message)

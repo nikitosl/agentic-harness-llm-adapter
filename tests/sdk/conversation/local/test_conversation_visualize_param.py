@@ -5,13 +5,13 @@ from unittest.mock import Mock, patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.visualizer import (
     DefaultConversationVisualizer,
 )
 from openhands.sdk.event.llm_convertible import MessageEvent
 from openhands.sdk.llm import LLM, Message, TextContent
+from tests.fixtures.agents import FixtureAgent
 
 
 def create_test_event(content: str = "Test event content") -> MessageEvent:
@@ -26,13 +26,13 @@ def create_test_event(content: str = "Test event content") -> MessageEvent:
 def mock_agent():
     """Create a real agent for testing."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     return agent
 
 
 def test_conversation_with_default_visualizer(mock_agent):
     """Test Conversation with default visualizer (omitted parameter)."""
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent)
 
         # Should have a visualizer
@@ -54,7 +54,7 @@ def test_conversation_with_default_visualizer(mock_agent):
 
 def test_conversation_with_visualize_false(mock_agent):
     """Test Conversation with visualizer=None."""
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent, visualizer=None)
 
         # Should not have a visualizer
@@ -75,7 +75,7 @@ def test_conversation_with_visualize_false(mock_agent):
 
 def test_conversation_default_visualize_is_true(mock_agent):
     """Test that visualizer defaults to default visualizer."""
-    with patch.object(Agent, "init_state"):
+    with patch.object(FixtureAgent, "init_state"):
         conversation = Conversation(agent=mock_agent)
 
         # Should have a visualizer by default
@@ -88,7 +88,7 @@ def test_conversation_with_custom_callbacks_and_default_visualizer(mock_agent):
     custom_callback = Mock()
     callbacks = [custom_callback]
 
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent, callbacks=callbacks)
 
         # Should have a visualizer
@@ -118,7 +118,7 @@ def test_conversation_with_custom_callbacks_and_visualize_false(mock_agent):
     custom_callback = Mock()
     callbacks = [custom_callback]
 
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(
             agent=mock_agent, callbacks=callbacks, visualizer=None
         )
@@ -156,7 +156,7 @@ def test_conversation_callback_order(mock_agent):
         call_order.append("callback2")
 
     # Create a custom visualizer that tracks when it's called
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         # Create a mock visualizer instance
         mock_visualizer = Mock(spec=DefaultConversationVisualizer)
         mock_visualizer.on_event = Mock(
@@ -190,7 +190,7 @@ def test_conversation_callback_order(mock_agent):
 
 def test_conversation_no_callbacks_with_default_visualizer(mock_agent):
     """Test Conversation with no custom callbacks but default visualizer."""
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent, callbacks=None)
 
         # Should have a visualizer
@@ -214,7 +214,7 @@ def test_conversation_no_callbacks_with_default_visualizer(mock_agent):
 
 def test_conversation_no_callbacks_with_visualize_false(mock_agent):
     """Test Conversation with no custom callbacks and visualize=False."""
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent, callbacks=None, visualizer=None)
 
         # Should not have a visualizer
@@ -244,7 +244,7 @@ def test_conversation_with_custom_visualizer_instance(mock_agent):
         skip_user_messages=True,
     )
 
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent, visualizer=custom_visualizer)
 
         # Should use the custom visualizer
@@ -273,7 +273,7 @@ def test_conversation_with_custom_visualizer_and_callbacks(mock_agent):
     custom_visualizer = Mock(spec=DefaultConversationVisualizer)
     custom_visualizer.on_event = Mock()
 
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(
             agent=mock_agent, callbacks=callbacks, visualizer=custom_visualizer
         )
@@ -303,7 +303,7 @@ def test_conversation_with_custom_visualizer_and_callbacks(mock_agent):
 
 def test_conversation_with_visualize_none(mock_agent):
     """Test Conversation with visualize=None (no visualization)."""
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         conversation = Conversation(agent=mock_agent, visualizer=None)
 
         # Should not have a visualizer
@@ -324,7 +324,7 @@ def test_conversation_with_visualize_none(mock_agent):
 
 def test_conversation_with_visualizer_class(mock_agent):
     """Test Conversation with a visualizer class (not instance)."""
-    with patch.object(Agent, "init_state") as mock_init_state:
+    with patch.object(FixtureAgent, "init_state") as mock_init_state:
         # Pass the class itself, not an instance
         conversation = Conversation(
             agent=mock_agent,

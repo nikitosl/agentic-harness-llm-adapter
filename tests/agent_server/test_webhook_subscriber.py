@@ -25,7 +25,7 @@ from openhands.agent_server.event_service import EventService
 from openhands.agent_server.models import StoredConversation
 from openhands.agent_server.pub_sub import PubSub
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Agent, Event
+from openhands.sdk import LLM, Event
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import StreamingDeltaEvent
 from openhands.sdk.event.llm_convertible import MessageEvent
@@ -36,6 +36,7 @@ from tests.agent_server.scripted_llm import (
     start_conversation_with_test_llm,
     text_message,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 async def _await_post(subscriber: WebhookSubscriber) -> None:
@@ -57,7 +58,7 @@ def mock_event_service():
                     id=uuid4(),
                     workspace=LocalWorkspace(working_dir="workspace/project"),
                 ),
-                agent=Agent(
+                agent=FixtureAgent(
                     llm=LLM(
                         usage_id="test-llm",
                         model="test-model",
@@ -1407,7 +1408,7 @@ class TestConversationWebhookSubscriber:
         # Create sample conversation info
         conversation_info = ConversationInfo(
             id=uuid4(),
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
             workspace=mock_event_service.stored.workspace,
             created_at=utc_now(),
             updated_at=utc_now(),
@@ -1455,7 +1456,7 @@ class TestConversationWebhookSubscriber:
         # Create sample conversation info
         conversation_info = ConversationInfo(
             id=uuid4(),
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
             workspace=mock_event_service.stored.workspace,
             created_at=utc_now(),
             updated_at=utc_now(),
@@ -1496,7 +1497,7 @@ class TestConversationWebhookSubscriber:
         # Create sample conversation info
         conversation_info = ConversationInfo(
             id=uuid4(),
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
             workspace=mock_event_service.stored.workspace,
             created_at=utc_now(),
             updated_at=utc_now(),

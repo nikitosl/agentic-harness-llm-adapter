@@ -8,7 +8,6 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import Agent
 from openhands.sdk.context import AgentContext, Skill
 from openhands.sdk.context.condenser.llm_summarizing_condenser import (
     LLMSummarizingCondenser,
@@ -19,8 +18,8 @@ from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.tool import Tool, register_tool
 from openhands.tools.file_editor import FileEditorTool
-from openhands.tools.preset.default import get_default_agent
 from openhands.tools.terminal import TerminalTool
+from tests.fixtures.agents import FixtureAgent
 
 
 pytestmark = pytest.mark.skipif(
@@ -33,7 +32,7 @@ register_tool("TerminalTool", TerminalTool)
 register_tool("FileEditorTool", FileEditorTool)
 
 
-class ModuleScopeOtherAgent(Agent):
+class ModuleScopeOtherAgent(FixtureAgent):
     pass
 
 
@@ -49,7 +48,7 @@ def test_conversation_restart_with_nested_llms(tmp_path):
     )
 
     # Use the standard Agent class to avoid polymorphic deserialization issues
-    agent = get_default_agent(llm)
+    agent = FixtureAgent(llm=llm)
 
     conversation_id = uuid.uuid4()
 
@@ -101,7 +100,7 @@ def test_conversation_restarted_with_changed_working_directory(tmp_path_factory)
         model="gpt-4o-mini", api_key=SecretStr("llm-api-key"), usage_id="main-llm"
     )
 
-    agent1 = get_default_agent(llm)
+    agent1 = FixtureAgent(llm=llm)
     conversation_id = uuid.uuid4()
 
     # first conversation
@@ -110,7 +109,7 @@ def test_conversation_restarted_with_changed_working_directory(tmp_path_factory)
     )
 
     # agent built in a *different* temp dir
-    agent2 = get_default_agent(llm)
+    agent2 = FixtureAgent(llm=llm)
 
     # restart with new agent working dir but same conversation id
     _ = Conversation(
@@ -135,7 +134,7 @@ def test_conversation_fails_when_removing_tools():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        original_agent = Agent(llm=llm, tools=original_tools)
+        original_agent = FixtureAgent(llm=llm, tools=original_tools)
         conversation = LocalConversation(
             agent=original_agent,
             workspace=temp_dir,
@@ -156,7 +155,7 @@ def test_conversation_fails_when_removing_tools():
         llm2 = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        reduced_agent = Agent(llm=llm2, tools=reduced_tools)
+        reduced_agent = FixtureAgent(llm=llm2, tools=reduced_tools)
 
         with pytest.raises(ValueError) as exc_info:
             LocalConversation(
@@ -183,7 +182,7 @@ def test_conversation_succeeds_when_adding_tools():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        original_agent = Agent(llm=llm, tools=original_tools)
+        original_agent = FixtureAgent(llm=llm, tools=original_tools)
         conversation = LocalConversation(
             agent=original_agent,
             workspace=temp_dir,
@@ -207,7 +206,7 @@ def test_conversation_succeeds_when_adding_tools():
         llm2 = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        expanded_agent = Agent(llm=llm2, tools=expanded_tools)
+        expanded_agent = FixtureAgent(llm=llm2, tools=expanded_tools)
 
         conversation = LocalConversation(
             agent=expanded_agent,
@@ -237,7 +236,7 @@ def test_conversation_fails_when_used_tool_is_missing():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        original_agent = Agent(llm=llm, tools=original_tools)
+        original_agent = FixtureAgent(llm=llm, tools=original_tools)
         conversation = LocalConversation(
             agent=original_agent,
             workspace=temp_dir,
@@ -273,7 +272,7 @@ def test_conversation_fails_when_used_tool_is_missing():
         llm2 = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        reduced_agent = Agent(llm=llm2, tools=reduced_tools)
+        reduced_agent = FixtureAgent(llm=llm2, tools=reduced_tools)
 
         # This should raise - tools were removed mid-conversation
         with pytest.raises(ValueError, match="tools were removed mid-conversation"):
@@ -297,7 +296,7 @@ def test_conversation_with_same_agent_succeeds():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        original_agent = Agent(llm=llm, tools=tools)
+        original_agent = FixtureAgent(llm=llm, tools=tools)
         conversation = LocalConversation(
             agent=original_agent,
             workspace=temp_dir,
@@ -324,7 +323,7 @@ def test_conversation_with_same_agent_succeeds():
         llm2 = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        same_agent = Agent(llm=llm2, tools=same_tools)
+        same_agent = FixtureAgent(llm=llm2, tools=same_tools)
 
         # This should succeed
         new_conversation = LocalConversation(
@@ -347,7 +346,7 @@ def test_conversation_with_different_llm_succeeds():
         llm1 = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        original_agent = Agent(llm=llm1, tools=tools)
+        original_agent = FixtureAgent(llm=llm1, tools=tools)
         conversation = LocalConversation(
             agent=original_agent,
             workspace=temp_dir,
@@ -369,7 +368,7 @@ def test_conversation_with_different_llm_succeeds():
             api_key=SecretStr("different-key"),  # Different key
             usage_id="different-llm",
         )
-        different_agent = Agent(llm=llm2, tools=tools)
+        different_agent = FixtureAgent(llm=llm2, tools=tools)
 
         # This should succeed - LLM can be freely changed between sessions
         new_conversation = LocalConversation(
@@ -403,7 +402,7 @@ def test_conversation_fails_when_agent_type_changes():
 
     with tempfile.TemporaryDirectory() as temp_dir:
         conversation = LocalConversation(
-            agent=Agent(llm=llm1, tools=tools),
+            agent=FixtureAgent(llm=llm1, tools=tools),
             workspace=temp_dir,
             persistence_dir=temp_dir,
             visualizer=None,
@@ -440,7 +439,7 @@ def test_conversation_persistence_lifecycle(mock_completion):
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = Agent(llm=llm, tools=tools)
+        agent = FixtureAgent(llm=llm, tools=tools)
 
         # Create conversation and send messages
         conversation = LocalConversation(
@@ -523,7 +522,7 @@ def test_conversation_resume_overrides_agent_llm_but_preserves_state_settings():
             usage_id="llm-1",
             max_input_tokens=100_000,
         )
-        agent1 = Agent(llm=llm1, tools=tools)
+        agent1 = FixtureAgent(llm=llm1, tools=tools)
 
         conversation = LocalConversation(
             agent=agent1,
@@ -546,7 +545,7 @@ def test_conversation_resume_overrides_agent_llm_but_preserves_state_settings():
             usage_id="llm-2",
             max_input_tokens=50_000,
         )
-        agent2 = Agent(llm=llm2, tools=tools)
+        agent2 = FixtureAgent(llm=llm2, tools=tools)
 
         resumed = LocalConversation(
             agent=agent2,
@@ -596,7 +595,7 @@ def test_conversation_restart_with_different_agent_context():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        acp_agent = Agent(llm=llm, tools=tools, agent_context=acp_context)
+        acp_agent = FixtureAgent(llm=llm, tools=tools, agent_context=acp_context)
 
         # Create conversation with ACP agent
         conversation = LocalConversation(
@@ -626,7 +625,7 @@ def test_conversation_restart_with_different_agent_context():
             system_message_suffix="You current working directory is: /Users/jpshack",
         )
 
-        cli_agent = Agent(llm=llm, tools=tools, agent_context=cli_context)
+        cli_agent = FixtureAgent(llm=llm, tools=tools, agent_context=cli_context)
 
         # This should succeed - agent_context differences should be reconciled
         new_conversation = LocalConversation(

@@ -17,7 +17,6 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import PrivateAttr, SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.base import BaseConversation
 from openhands.sdk.conversation.exceptions import ConversationRunError
@@ -52,6 +51,7 @@ from openhands.sdk.tool import (
     ToolExecutor,
     register_tool,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 class PauseFunctionalityMockAction(Action):
@@ -193,7 +193,7 @@ class TestPauseFunctionality:
 
         register_tool("test_tool", PauseFunctionalityTestTool)
 
-        self.agent: Agent = Agent(
+        self.agent: FixtureAgent = FixtureAgent(
             llm=self.llm,
             tools=[Tool(name="test_tool")],
         )
@@ -203,7 +203,7 @@ class TestPauseFunctionality:
         """Rebuild the agent and conversation around a TestLLM."""
         # A known model keeps agent setup from looking up vision profiles over HTTP.
         self.llm = TestLLM.from_messages(responses, model="gpt-4o-mini")
-        self.agent = Agent(llm=self.llm, tools=[Tool(name="test_tool")])
+        self.agent = FixtureAgent(llm=self.llm, tools=[Tool(name="test_tool")])
         self.conversation = Conversation(agent=self.agent)
 
     def test_pause_basic_functionality(self):
@@ -403,7 +403,7 @@ class TestPauseFunctionality:
             ),
             model="gpt-4o-mini",
         )
-        agent = Agent(
+        agent = FixtureAgent(
             llm=llm,
             tools=[Tool(name="test_tool")],
         )

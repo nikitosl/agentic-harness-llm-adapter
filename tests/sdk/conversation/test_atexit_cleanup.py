@@ -7,14 +7,14 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_conversation(workspace: str) -> LocalConversation:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="test")
-    return LocalConversation(agent=Agent(llm=llm, tools=[]), workspace=workspace)
+    return LocalConversation(agent=FixtureAgent(llm=llm, tools=[]), workspace=workspace)
 
 
 def test_close_unregisters_atexit_handler():

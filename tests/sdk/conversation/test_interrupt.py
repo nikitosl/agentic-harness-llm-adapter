@@ -17,13 +17,13 @@ import pytest
 from litellm.types.utils import ModelResponse
 from pydantic import PrivateAttr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.cancellation import CancellationToken
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
-from openhands.sdk.event import AgentErrorEvent, InterruptEvent
-from openhands.sdk.llm import LLM, LLMResponse, Message, MessageToolCall, TextContent
+from openhands.sdk.event import InterruptEvent
+from openhands.sdk.llm import LLM, LLMResponse, Message, TextContent
 from openhands.sdk.llm.utils.metrics import MetricsSnapshot, TokenUsage
+from tests.fixtures.agents import ScriptedReplyAgent
 
 
 def _make_response(model_name: str = "test-slow") -> LLMResponse:
@@ -67,7 +67,7 @@ class SlowLLM(LLM):
 
 
 def _make_conversation(llm: LLM, tmp_path) -> LocalConversation:
-    agent = Agent(llm=llm, tools=[])
+    agent = ScriptedReplyAgent(llm=llm, tools=[])
     conv = LocalConversation(
         agent=agent,
         workspace=str(tmp_path),
@@ -338,93 +338,6 @@ async def test_cancel_token_stays_observable_after_interrupt(tmp_path):
 # ── ParallelToolExecutor cancellation tests ───────────────────────────
 
 
-def _make_action_event(tool_name: str, call_id: str):
-    """Build a minimal ActionEvent for executor tests."""
-    from openhands.sdk.event import ActionEvent
-
-    return ActionEvent(
-        thought=[TextContent(text="test")],
-        tool_call=MessageToolCall(
-            id=call_id,
-            name=tool_name,
-            arguments="{}",
-            origin="completion",
-        ),
-        tool_name=tool_name,
-        tool_call_id=call_id,
-        llm_response_id="resp-1",
-    )
-
-
-def test_run_safe_skips_cancelled_tool():
-    """_run_safe should skip execution when token is already cancelled."""
-    from openhands.sdk.agent.parallel_executor import ParallelToolExecutor
-
-    executor = ParallelToolExecutor(max_workers=1)
-    token = CancellationToken()
-    token.cancel()
-
-    action = _make_action_event("my_tool", "tc1")
-    runner_called = False
-
-    def tool_runner(ae):
-        nonlocal runner_called
-        runner_called = True
-        return []
-
-    result = executor._run_safe(action, tool_runner, cancel_token=token)
-
-    assert not runner_called, "Tool should not have been executed"
-    assert len(result) == 1
-    assert isinstance(result[0], AgentErrorEvent)
-    assert "cancelled" in result[0].error.lower()
-
-
-def test_run_safe_runs_without_token():
-    """_run_safe should execute normally when no token is provided."""
-    from openhands.sdk.agent.parallel_executor import ParallelToolExecutor
-
-    executor = ParallelToolExecutor(max_workers=1)
-    action = _make_action_event("my_tool", "tc2")
-    runner_called = False
-
-    def tool_runner(ae):
-        nonlocal runner_called
-        runner_called = True
-        return []
-
-    executor._run_safe(action, tool_runner, cancel_token=None)
-    assert runner_called
-
-
-@pytest.mark.asyncio
-async def test_execute_batch_skips_all_on_pre_cancelled_token():
-    """execute_batch with a pre-cancelled token skips all tool calls."""
-    from openhands.sdk.agent.parallel_executor import ParallelToolExecutor
-
-    executor = ParallelToolExecutor(max_workers=2)
-    token = CancellationToken()
-    token.cancel()
-
-    actions = [_make_action_event(f"tool_{i}", f"tc-{i}") for i in range(3)]
-
-    runner_calls: list[str] = []
-
-    def tool_runner(ae):
-        runner_calls.append(ae.tool_name)
-        return []
-
-    results = executor.execute_batch(actions, tool_runner, cancel_token=token)
-
-    assert len(runner_calls) == 0, "No tools should have been called"
-    assert len(results) == 3
-    for r in results:
-        assert len(r) == 1
-        assert isinstance(r[0], AgentErrorEvent)
-        assert "cancelled" in r[0].error.lower()
-
-
-@pytest.mark.asyncio
 async def test_arun_runs_init_off_the_event_loop(tmp_path):
     """arun() offloads _ensure_agent_ready() to a worker thread.
 

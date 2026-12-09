@@ -1,17 +1,6 @@
 {
   "__expected__": {
-    "agent_kind": "openhands",
-    "llm.model": "openhands/gpt-5.5",
-    "tools": [
-      {
-        "name": "TerminalTool",
-        "params": {}
-      },
-      {
-        "name": "switch_llm",
-        "params": {}
-      }
-    ]
+    "agent_kind": "acp"
   },
   "schema_version": 4,
   "agent_kind": "openhands",

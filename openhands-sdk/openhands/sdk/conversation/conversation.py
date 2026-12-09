@@ -44,12 +44,10 @@ class Conversation:
 
     Example:
         ```python
-        from openhands.sdk import LLM, Agent, Conversation
+        from openhands.sdk import ACPAgentSettings, Conversation
         from openhands.sdk.plugin import PluginSource
-        from pydantic import SecretStr
 
-        llm = LLM(model="gpt-5.5", api_key=SecretStr("key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = ACPAgentSettings(acp_server="codex").create_agent()
         conversation = Conversation(
             agent=agent,
             workspace="./workspace",

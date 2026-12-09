@@ -50,13 +50,13 @@ class TestBlockedActionsState:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         with tempfile.TemporaryDirectory() as tmpdir:
             llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-            agent = Agent(llm=llm, tools=[])
+            agent = FixtureAgent(llm=llm, tools=[])
             workspace = LocalWorkspace(working_dir=tmpdir)
 
             state = ConversationState(
@@ -75,12 +75,12 @@ class TestBlockedStatePersistence:
     def _create_persistent_state(self, tmp_path, conversation_id):
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
         persistence_dir = tmp_path / "conversations"
         return ConversationState.create(
@@ -130,12 +130,12 @@ class TestUserPromptSubmitBlocking:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState(
@@ -249,12 +249,12 @@ class TestHookEventProcessorBlocking:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState(
@@ -368,12 +368,12 @@ class TestPostToolUseActionLookup:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         # Use create() factory to properly initialize _events
@@ -495,9 +495,9 @@ class TestLocalConversationHookCallbackWiring:
         """Test that hook-modified events (with additional_context) get persisted."""
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.conversation import LocalConversation
         from openhands.sdk.llm import LLM
+        from tests.fixtures.agents import FixtureAgent
 
         # Create a hook that adds additional_context
         command = _json_command(
@@ -515,7 +515,7 @@ class TestLocalConversationHookCallbackWiring:
         )
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
 
         conversation = LocalConversation(
             agent=agent,
@@ -550,12 +550,12 @@ class TestAdditionalContextInjection:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState.create(
@@ -725,12 +725,12 @@ class TestStopHookIntegration:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState.create(
@@ -829,10 +829,10 @@ class TestStopHookConversationIntegration:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.conversation import LocalConversation
         from openhands.sdk.conversation.state import ConversationExecutionStatus
         from openhands.sdk.llm import LLM
+        from tests.fixtures.agents import FixtureAgent
 
         # Create a stop hook that denies stopping the first time, then allows
         stop_count_file = tmp_path / "stop_count"
@@ -857,7 +857,7 @@ class TestStopHookConversationIntegration:
         )
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
 
         # Track events
         events_captured = []
@@ -874,7 +874,7 @@ class TestStopHookConversationIntegration:
             # Always set to FINISHED - the stop hook integration should handle this
             conversation.state.execution_status = ConversationExecutionStatus.FINISHED
 
-        with patch.object(Agent, "step", mock_step):
+        with patch.object(FixtureAgent, "step", mock_step):
             conversation = LocalConversation(
                 agent=agent,
                 workspace=tmp_path,
@@ -923,12 +923,12 @@ class TestHookExecutionEventEmission:
 
         from pydantic import SecretStr
 
-        from openhands.sdk.agent import Agent
         from openhands.sdk.llm import LLM
         from openhands.sdk.workspace import LocalWorkspace
+        from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState.create(

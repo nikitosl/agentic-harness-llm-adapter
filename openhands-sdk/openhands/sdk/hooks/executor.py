@@ -21,7 +21,6 @@ from openhands.sdk.utils import sanitized_env
 
 
 if TYPE_CHECKING:
-    from openhands.sdk.conversation.base import BaseConversation
     from openhands.sdk.conversation.conversation_stats import ConversationStats
     from openhands.sdk.llm import LLM
     from openhands.sdk.llm.call_context import LLMCallContext
@@ -207,99 +206,6 @@ class HookExecutor:
         )
 
     @observe(
-        name="hook.execute.agent",
-        ignore_inputs=["self", "hook", "event"],
-        ignore_output=True,
-    )
-    def _execute_agent_hook(
-        self,
-        hook: HookDefinition,
-        event: HookEvent,
-    ) -> HookResult:
-        # Lazy imports to avoid circular dependency:
-        # executor <- manager <- conversation_hooks <- local_conversation -> executor
-        from openhands.sdk.agent import Agent  # type: ignore[attr-defined]
-        from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-        from openhands.sdk.conversation.response_utils import get_agent_final_response
-        from openhands.sdk.tool.spec import Tool
-
-        event_type = (
-            event.event_type
-            if isinstance(event.event_type, str)
-            else event.event_type.value
-        )
-
-        # Resolve the active conversation LLM once (a getter may rebuild it).
-        llm = self.llm
-        if llm is None:
-            logger.warning(
-                f"Agent hook has no LLM configured for event '{event_type}'"
-                " — defaulting to allow"
-            )
-            return self._fall_open("No LLM configured for agent hook")
-
-        hook_llm = llm.model_copy(
-            update={
-                "usage_id": f"agent-hook:{hook.name or 'default'}",
-                "timeout": hook.timeout,
-            }
-        )
-        # Its own usage_id gives the copy its own session, so hook spend
-        # doesn't accrue to the parent's bucket.
-
-        # Never hand the parent's already-initialized visualizer instance to the
-        # sub-conversation: LocalConversation.__init__ calls initialize() on it,
-        # which would rebind the parent visualizer to the hook's child state. Mirror
-        # the delegate pattern and ask the parent visualizer for a fresh sub-
-        # visualizer (returns None for visualizers that don't support sub-agents).
-        hook_visualizer = self.visualizer
-        if isinstance(self.visualizer, ConversationVisualizerBase):
-            hook_visualizer = self.visualizer.create_sub_visualizer(
-                f"agent-hook:{hook.name or 'default'}"
-            )
-
-        conversation = None
-        try:
-            agent = Agent(
-                llm=hook_llm,
-                tools=[Tool(name=t) for t in hook.tools],
-                include_default_tools=["FinishTool"],
-                system_prompt=hook.system_prompt,
-            )
-            # hook_config=None disables hooks in the sub-conversation (no recursion)
-            conversation = LocalConversation(
-                agent=agent,
-                workspace=self.working_dir,
-                plugins=None,
-                hook_config=None,
-                persistence_dir=self.persistence_dir,
-                visualizer=hook_visualizer,
-                max_iteration_per_run=hook.max_iterations,
-                _parent_llm_call_context=self.llm_call_context,
-            )
-            conversation.send_message(
-                f"Evaluate this {event_type} hook event and make your decision.\n\n"
-                f"## Hook Event\n```json\n{event.model_dump_json(indent=2)}\n```"
-            )
-            conversation.run()
-            raw = get_agent_final_response(conversation.state.events)
-        except Exception as e:
-            logger.warning(
-                f"Agent hook sub-conversation failed for event '{event_type}'"
-                f" — defaulting to allow: {e}"
-            )
-            return self._fall_open(
-                "Agent hook execution failed — defaulting to allow",
-                error=str(e),
-            )
-        finally:
-            if conversation is not None:
-                self._merge_hook_conversation_stats(conversation)
-                conversation.close()
-
-        return self._parse_decision(raw, event_type, HookType.AGENT)
-
-    @observe(
         name="hook.execute.prompt",
         ignore_inputs=["self", "hook", "event"],
         ignore_output=True,
@@ -447,9 +353,6 @@ class HookExecutor:
             f"{hook_label} returned an invalid decision — defaulting to allow"
         )
 
-    def _merge_hook_conversation_stats(self, conversation: "BaseConversation") -> None:
-        self._merge_usage_metrics(conversation.conversation_stats.usage_to_metrics)
-
     def _merge_usage_metrics(
         self,
         usage_to_metrics: dict[str, "Metrics"],
@@ -473,7 +376,9 @@ class HookExecutor:
     ) -> HookResult:
         """Execute a single hook."""
         if hook.type == HookType.AGENT:
-            return self._execute_agent_hook(hook, event)
+            reason = "Built-in agent hooks cannot run in an ACP conversation"
+            logger.warning(reason)
+            return self._fall_open(reason)
         if hook.type == HookType.PROMPT:
             return self._execute_prompt_hook(hook, event)
 

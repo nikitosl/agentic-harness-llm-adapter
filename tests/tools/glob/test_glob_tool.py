@@ -8,19 +8,19 @@ from uuid import uuid4
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.llm import LLM
 from openhands.sdk.tool.tool import DeclaredResources
 from openhands.sdk.workspace import LocalWorkspace
 from openhands.tools.glob import GlobAction, GlobObservation, GlobTool
 from openhands.tools.glob.impl import GlobExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 def _create_test_conv_state(temp_dir: str) -> ConversationState:
     """Helper to create a test conversation state."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     return ConversationState.create(
         id=uuid4(),
         agent=agent,
@@ -45,7 +45,7 @@ def test_glob_tool_initialization():
 def test_glob_tool_invalid_working_dir():
     """Test that GlobTool raises error for invalid working directory."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     conv_state = ConversationState.create(
         id=uuid4(),
         agent=agent,

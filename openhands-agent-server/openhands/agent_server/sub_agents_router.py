@@ -8,12 +8,9 @@ delegate agents from the top-level agent and ``agent_profiles``.
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from openhands.agent_server.config import Config
-from openhands.agent_server.dependencies import get_config
-from openhands.agent_server.launch import configured_browser_available
 from openhands.sdk.context.condenser import CondenserBase
 from openhands.sdk.hooks.config import HookConfig
 from openhands.sdk.mcp.config import MCPServer
@@ -22,7 +19,6 @@ from openhands.sdk.subagent import (
     AgentDefinitionLevel,
     discover_agents,
 )
-from openhands.tools.preset.default import discover_builtin_agents
 
 
 sub_agents_router = APIRouter(prefix="/sub-agents", tags=["Sub Agents"])
@@ -124,9 +120,7 @@ class SubAgentsResponse(BaseModel):
 
 
 @sub_agents_router.post("", response_model=SubAgentsResponse)
-def get_sub_agents(
-    request: SubAgentsRequest, config: Config = Depends(get_config)
-) -> SubAgentsResponse:
+def get_sub_agents(request: SubAgentsRequest) -> SubAgentsResponse:
     """List file-based and built-in sub-agents for the workspace.
 
     Merged first-wins by name with precedence project > user > builtin. Read-only:
@@ -138,18 +132,11 @@ def get_sub_agents(
         include_project=request.load_project,
         include_user=request.load_user,
     )
-    builtins = (
-        discover_builtin_agents(
-            enable_browser=configured_browser_available(config) is not False
-        )
-        if request.load_builtin
-        else []
-    )
 
     # project > user (from discover_agents) > builtin: first wins on name clash.
     seen_names: set[str] = set()
     agents: list[SubAgentInfo] = []
-    for agent_def in (*discovered, *builtins):
+    for agent_def in discovered:
         if agent_def.name in seen_names:
             continue
         seen_names.add(agent_def.name)

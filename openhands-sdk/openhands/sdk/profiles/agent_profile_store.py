@@ -22,10 +22,7 @@ from openhands.sdk.utils.path import get_user_persistence_dir
 if TYPE_CHECKING:
     from contextlib import AbstractContextManager
 
-    from openhands.sdk.profiles.agent_profile import (
-        ACPAgentProfile,
-        OpenHandsAgentProfile,
-    )
+    from openhands.sdk.profiles.agent_profile import ACPAgentProfile
 
 _DEFAULT_PROFILE_DIR: Final[Path] = get_user_persistence_dir() / "agent-profiles"
 _LOCK_TIMEOUT_SECONDS: Final[float] = 30.0
@@ -148,7 +145,7 @@ class AgentProfileStore:
 
     def save(
         self,
-        profile: OpenHandsAgentProfile | ACPAgentProfile,
+        profile: ACPAgentProfile,
         *,
         max_profiles: int | None = None,
     ) -> None:
@@ -195,7 +192,7 @@ class AgentProfileStore:
     def load(
         self,
         name: str,
-    ) -> OpenHandsAgentProfile | ACPAgentProfile:
+    ) -> ACPAgentProfile:
         """Load and validate the profile stored under ``name``.
 
         All fields are references or plain values, so no cipher is needed to
@@ -218,6 +215,8 @@ class AgentProfileStore:
 
             try:
                 data = json.loads(profile_path.read_text())
+                if isinstance(data, dict) and "agent_kind" not in data:
+                    raise ValueError("Legacy profile without an agent kind")
                 profile = validate_agent_profile(data)
             except Exception as e:
                 raise Invalid(f"Failed to load profile `{name}`: {e}") from e
@@ -286,31 +285,6 @@ class AgentProfileStore:
                 f"[AgentProfile Store] Renamed profile `{old_name}` to `{new_name}`"
             )
 
-    def set_llm_profile_ref(self, name: str, new_ref: str) -> None:
-        """Surgically repoint one OpenHands profile's ``llm_profile_ref``.
-
-        The single-profile write primitive behind ``profile_refs.cascade_rename``.
-        Self-locks (re-entrant), so the read-modify-write is atomic whether called
-        standalone or nested under the FK helpers' :meth:`lock`. A raw-JSON edit
-        (only the ref field changes), so the stable ``id`` is untouched. No-op
-        when the profile is missing, non-dict, or an ACP profile (which carries
-        no ref).
-        """
-        path = self._get_profile_path(name)
-        with self._acquire_lock():
-            if not path.exists():
-                return
-            try:
-                data = json.loads(path.read_text())
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-                return
-            if not isinstance(data, dict):
-                return
-            if data.get("agent_kind", "openhands") != "openhands":
-                return
-            data["llm_profile_ref"] = new_ref
-            self._atomic_write(path, json.dumps(data, indent=2))
-
     def list_summaries(self) -> list[dict[str, Any]]:
         """Project profile metadata without instantiating secrets.
 
@@ -367,7 +341,7 @@ class AgentProfileStore:
         """
         target = str(profile_id)
         for summary in self.list_summaries():
-            if str(summary.get("id")) == target:
+            if summary["agent_kind"] == "acp" and str(summary.get("id")) == target:
                 return str(summary["name"])
         return None
 
@@ -391,24 +365,22 @@ class AgentProfileStoreProtocol(Protocol):
 
     def save(
         self,
-        profile: OpenHandsAgentProfile | ACPAgentProfile,
+        profile: ACPAgentProfile,
         *,
         max_profiles: int | None = ...,
     ) -> None: ...
 
-    def load(self, name: str) -> OpenHandsAgentProfile | ACPAgentProfile: ...
+    def load(self, name: str) -> ACPAgentProfile: ...
 
     def delete(self, name: str) -> None: ...
 
     def rename(self, old_name: str, new_name: str) -> None: ...
 
-    def set_llm_profile_ref(self, name: str, new_ref: str) -> None: ...
-
     def name_for_id(self, profile_id: str | UUID) -> str | None: ...
 
 
 def _existing_identity(
-    store: AgentProfileStoreProtocol, name: str, agent_kind: str
+    store: AgentProfileStoreProtocol, name: str
 ) -> tuple[UUID | None, int | None]:
     """Return the stored ``(id, revision)`` of the profile under ``name``.
 
@@ -418,8 +390,8 @@ def _existing_identity(
     for summary in store.list_summaries():
         if summary.get("name") != name:
             continue
-        if agent_kind == "acp" and summary.get("agent_kind", "openhands") != "acp":
-            raise Conflict("This name belongs to a project engine profile.")
+        if summary["agent_kind"] != "acp":
+            raise Conflict(f"Name {name!r} belongs to a legacy agent profile.")
         sid = summary.get("id")
         rev = summary.get("revision")
         try:
@@ -432,10 +404,10 @@ def _existing_identity(
 
 def save_profile_preserving_identity(
     store: AgentProfileStoreProtocol,
-    profile: OpenHandsAgentProfile | ACPAgentProfile,
+    profile: ACPAgentProfile,
     *,
     max_profiles: int | None = None,
-) -> OpenHandsAgentProfile | ACPAgentProfile:
+) -> ACPAgentProfile:
     """Save ``profile`` with the server-managed id/revision policy.
 
     * **overwrite** a namesake → keep its stable ``id``, ``revision = prev + 1``;
@@ -452,9 +424,7 @@ def save_profile_preserving_identity(
     if name != profile.name:
         profile = profile.model_copy(update={"name": name})
     with store.lock():
-        existing_id, existing_rev = _existing_identity(
-            store, profile.name, profile.agent_kind
-        )
+        existing_id, existing_rev = _existing_identity(store, profile.name)
         if existing_id is not None:
             profile = profile.model_copy(
                 update={"id": existing_id, "revision": (existing_rev or 0) + 1}

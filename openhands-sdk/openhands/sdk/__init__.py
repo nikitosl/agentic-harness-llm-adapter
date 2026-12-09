@@ -2,10 +2,7 @@ from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
 
-from openhands.sdk.agent import (
-    Agent,
-    AgentBase,
-)
+from openhands.sdk.agent import AgentBase
 from openhands.sdk.banner import _print_banner
 from openhands.sdk.context import AgentContext, load_memory
 from openhands.sdk.context.condenser import (
@@ -49,6 +46,7 @@ from openhands.sdk.mcp import (
     create_mcp_tools,
 )
 from openhands.sdk.plugin import Plugin
+from openhands.sdk.security import register_builtin_analyzers
 from openhands.sdk.settings import (
     ACP_PROVIDERS,
     ACPAgentSettings,
@@ -58,7 +56,6 @@ from openhands.sdk.settings import (
     AgentSettingsConfig,
     CondenserSettings,
     ConversationSettings,
-    OpenHandsAgentSettings,
     SettingsChoice,
     SettingsFieldSchema,
     SettingsSchema,
@@ -85,12 +82,10 @@ from openhands.sdk.skills import (
     load_user_skills,
 )
 from openhands.sdk.subagent import (
-    agent_definition_to_factory,
     discover_agents,
     load_agents_from_dir,
     load_project_agents,
     load_user_agents,
-    register_agent,
 )
 from openhands.sdk.tool import (
     Action,
@@ -116,6 +111,7 @@ except PackageNotFoundError:
     __version__ = "0.0.0"  # fallback for editable/unbuilt environments
 
 # Print startup banner
+register_builtin_analyzers()
 _print_banner(__version__)
 
 
@@ -140,7 +136,6 @@ __all__ = [
     "Tool",
     "ToolDefinition",
     "AgentBase",
-    "Agent",
     "Action",
     "Observation",
     "MCPClient",
@@ -169,7 +164,6 @@ __all__ = [
     "ACPProviderInfo",
     "AgentSettingsBase",
     "AgentSettingsConfig",
-    "OpenHandsAgentSettings",
     "apply_agent_settings_diff",
     "build_session_model_meta",
     "default_agent_settings",
@@ -196,12 +190,10 @@ __all__ = [
     "LocalWorkspace",
     "RemoteWorkspace",
     "AsyncRemoteWorkspace",
-    "register_agent",
     "load_project_agents",
     "load_user_agents",
     "load_agents_from_dir",
     "discover_agents",
-    "agent_definition_to_factory",
     "load_memory",
     "load_project_skills",
     "load_skills_from_dir",

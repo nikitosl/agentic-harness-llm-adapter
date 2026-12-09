@@ -20,7 +20,7 @@ from openhands.sdk.llm.provider_connection_store import (
     ProviderConnection,
     ProviderConnectionStore,
 )
-from openhands.sdk.profiles import AgentProfileStore, OpenHandsAgentProfile
+from openhands.sdk.profiles import AgentProfileStore
 from openhands.sdk.utils.pydantic_secrets import REDACTED_SECRET_VALUE
 
 
@@ -77,57 +77,6 @@ def agent_store(temp_agent_profiles_dir):
 # ── FK Guard: deleting/renaming a referenced LLM profile ────────────────────
 
 
-def test_delete_referenced_llm_profile_returns_409(client, store, agent_store):
-    """Deleting an LLM profile cited by an AgentProfile returns 409 w/ referrers."""
-    store.save("base-llm", LLM(model="gpt-4o"))
-    agent_store.save(OpenHandsAgentProfile(name="agent-a", llm_profile_ref="base-llm"))
-
-    response = client.delete("/api/profiles/base-llm")
-
-    assert response.status_code == 409
-    assert "agent-a" in response.json()["detail"]
-    # The LLM profile is left intact.
-    assert store.load("base-llm").model == "gpt-4o"
-
-
-def test_delete_unreferenced_llm_profile_succeeds(client, store, agent_store):
-    """An LLM profile no AgentProfile cites deletes normally."""
-    store.save("lonely", LLM(model="gpt-4o"))
-    agent_store.save(OpenHandsAgentProfile(name="agent-a", llm_profile_ref="other-llm"))
-
-    response = client.delete("/api/profiles/lonely")
-
-    assert response.status_code == 200
-    with pytest.raises(FileNotFoundError):
-        store.load("lonely")
-
-
-def test_rename_llm_profile_cascades_to_agent_refs(client, store, agent_store):
-    """Renaming an LLM profile repoints citing AgentProfile.llm_profile_ref."""
-    store.save("old-llm", LLM(model="gpt-4o"))
-    agent_store.save(OpenHandsAgentProfile(name="agent-a", llm_profile_ref="old-llm"))
-
-    response = client.post("/api/profiles/old-llm/rename", json={"new_name": "new-llm"})
-
-    assert response.status_code == 200
-    # The agent profile's FK was cascaded to the new name.
-    assert agent_store.load("agent-a").llm_profile_ref == "new-llm"
-
-
-def test_delete_referenced_llm_profile_via_json_alias_returns_409(
-    client, store, agent_store
-):
-    """The ``.json`` alias addresses the same profile, so the FK guard applies."""
-    store.save("base-llm", LLM(model="gpt-4o"))
-    agent_store.save(OpenHandsAgentProfile(name="agent-a", llm_profile_ref="base-llm"))
-
-    response = client.delete("/api/profiles/base-llm.json")
-
-    assert response.status_code == 409
-    assert "agent-a" in response.json()["detail"]
-    assert store.load("base-llm").model == "gpt-4o"
-
-
 def test_delete_active_profile_via_json_alias_clears_active_profile(client, store):
     store.save("active-profile", LLM(model="gpt-4o"))
     assert client.post("/api/profiles/active-profile.json/activate").status_code == 200
@@ -137,25 +86,6 @@ def test_delete_active_profile_via_json_alias_clears_active_profile(client, stor
 
     assert response.status_code == 200
     assert client.get("/api/settings").json()["active_profile"] is None
-
-
-def test_rename_llm_profile_via_json_alias_moves_refs_and_active(
-    client, store, agent_store
-):
-    store.save("old-llm", LLM(model="gpt-4o"))
-    agent_store.save(OpenHandsAgentProfile(name="agent-a", llm_profile_ref="old-llm"))
-    assert client.post("/api/profiles/old-llm/activate").status_code == 200
-
-    response = client.post(
-        "/api/profiles/old-llm.json/rename", json={"new_name": "new-llm.json"}
-    )
-
-    assert response.status_code == 200
-    assert agent_store.load("agent-a").llm_profile_ref == "new-llm"
-    assert client.get("/api/settings").json()["active_profile"] == "new-llm"
-
-
-# ── List Profiles ──────────────────────────────────────────────────────────
 
 
 def test_list_profiles_empty(client):
@@ -254,17 +184,14 @@ def test_provider_connection_key_shared_by_linked_profiles(client):
     settings = client.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
     ).json()
-    llm = settings["agent_settings"]["llm"]
-    assert llm["model"] == "anthropic/claude-sonnet-4"
-    assert llm["api_key"] == "sk-ant-old"
-    assert llm["base_url"] == "https://api.anthropic.com"
+    assert settings["active_profile"] == "sonnet-4"
+    assert "llm" not in settings["agent_settings"]
 
     delete = client.delete(f"/api/llm/provider-connections/{connection_id}")
     assert delete.status_code == 409
     assert "referenced by LLM profile" in delete.json()["detail"]
 
-    # Rotate the shared key. Read-at-use: active settings keep the previously
-    # resolved key until the profile is activated again (nothing is auto-copied).
+    # Named profiles resolve the rotated credential when read.
     rotated = client.patch(
         f"/api/llm/provider-connections/{connection_id}",
         json={"api_key": "sk-ant-new"},
@@ -273,29 +200,28 @@ def test_provider_connection_key_shared_by_linked_profiles(client):
     settings = client.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
     ).json()
-    assert settings["agent_settings"]["llm"]["api_key"] == "sk-ant-old"
+    assert "llm" not in settings["agent_settings"]
 
     runtime = client.get(
         "/api/profiles/sonnet-4", headers={"X-Expose-Secrets": "plaintext"}
     ).json()["config"]
     assert runtime["api_key"] == "sk-ant-new"
 
-    # Re-activating re-resolves the connection and applies the rotated key.
+    # Activating a named profile preserves ACP settings.
     activated = client.post("/api/profiles/sonnet-4/activate")
     assert activated.status_code == 200
     settings = client.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
     ).json()
-    assert settings["agent_settings"]["llm"]["api_key"] == "sk-ant-new"
+    assert "llm" not in settings["agent_settings"]
 
     activated = client.post("/api/profiles/sonnet-5/activate")
     assert activated.status_code == 200
     settings = client.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
     ).json()
-    llm = settings["agent_settings"]["llm"]
-    assert llm["model"] == "anthropic/claude-sonnet-5"
-    assert llm["api_key"] == "sk-ant-new"
+    assert settings["active_profile"] == "sonnet-5"
+    assert "llm" not in settings["agent_settings"]
 
 
 def test_settings_active_profile_resolves_provider_connection(client):
@@ -324,12 +250,16 @@ def test_settings_active_profile_resolves_provider_connection(client):
     settings = client.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
     ).json()
-    llm = settings["agent_settings"]["llm"]
+    assert settings["active_profile"] == "gpt-provider"
+    assert "llm" not in settings["agent_settings"]
+    llm = client.get(
+        "/api/profiles/gpt-provider", headers={"X-Expose-Secrets": "plaintext"}
+    ).json()["config"]
     assert llm["model"] == "openai/gpt-5.5"
     assert llm["api_key"] == "sk-openai-provider"
 
 
-def test_provider_connection_delete_rejects_active_settings_reference(client):
+def test_provider_connection_delete_after_last_linked_profile_removed(client):
     connection_id = client.post(
         "/api/llm/provider-connections",
         json={
@@ -356,12 +286,7 @@ def test_provider_connection_delete_rejects_active_settings_reference(client):
 
     delete = client.delete(f"/api/llm/provider-connections/{connection_id}")
 
-    assert delete.status_code == 409
-    assert "referenced by the active agent settings" in delete.json()["detail"]
-    settings = client.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()
-    assert settings["agent_settings"]["llm"]["api_key"] == "sk-ant-old"
+    assert delete.status_code == 200
 
 
 def test_provider_connection_delete_ignores_acp_settings(client):
@@ -382,53 +307,7 @@ def test_provider_connection_delete_ignores_acp_settings(client):
     assert delete.status_code == 200
 
 
-def test_provider_connection_rotation_not_copied_into_active_settings(client):
-    """Read-at-use: rotating a key does not rewrite the resolved active settings.
-
-    The active ``agent_settings.llm`` keeps the key resolved at activation time
-    until the profile is activated again — nothing is auto-copied on rotation.
-    """
-    connection_id = client.post(
-        "/api/llm/provider-connections",
-        json={
-            "display_name": "Anthropic Work",
-            "provider": "anthropic",
-            "api_key": "sk-ant-old",
-        },
-    ).json()["id"]
-    client.post(
-        "/api/profiles/provider-profile",
-        json={
-            "llm": {
-                "model": "anthropic/claude-sonnet-4",
-                "provider_connection_id": connection_id,
-            },
-            "include_secrets": False,
-        },
-    )
-    assert client.post("/api/profiles/provider-profile/activate").status_code == 200
-
-    rotated = client.patch(
-        f"/api/llm/provider-connections/{connection_id}",
-        json={"api_key": "sk-ant-new"},
-    )
-    assert rotated.status_code == 200
-
-    # Active settings still hold the key resolved at activation.
-    settings = client.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()
-    assert settings["agent_settings"]["llm"]["api_key"] == "sk-ant-old"
-
-    # Re-activating re-resolves and picks up the rotated key.
-    assert client.post("/api/profiles/provider-profile/activate").status_code == 200
-    settings = client.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()
-    assert settings["agent_settings"]["llm"]["api_key"] == "sk-ant-new"
-
-
-def test_provider_connection_base_url_authoritative_on_activation(client):
+def test_provider_connection_base_url_authoritative_on_read(client):
     """A connection's ``base_url`` wins on activation, including when cleared."""
     connection_id = client.post(
         "/api/llm/provider-connections",
@@ -451,11 +330,11 @@ def test_provider_connection_base_url_authoritative_on_activation(client):
         },
     )
     assert client.post("/api/profiles/provider-profile/activate").status_code == 200
-    settings = client.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()
+    config = client.get(
+        "/api/profiles/provider-profile", headers={"X-Expose-Secrets": "plaintext"}
+    ).json()["config"]
     # Connection base_url wins over the profile's own.
-    assert settings["agent_settings"]["llm"]["base_url"] == "https://old.example"
+    assert config["base_url"] == "https://old.example"
 
     updated = client.patch(
         f"/api/llm/provider-connections/{connection_id}",
@@ -466,10 +345,10 @@ def test_provider_connection_base_url_authoritative_on_activation(client):
 
     # base_url is authoritative including None: re-activation clears it.
     assert client.post("/api/profiles/provider-profile/activate").status_code == 200
-    settings = client.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()
-    assert settings["agent_settings"]["llm"]["base_url"] is None
+    config = client.get(
+        "/api/profiles/provider-profile", headers={"X-Expose-Secrets": "plaintext"}
+    ).json()["config"]
+    assert config["base_url"] is None
 
 
 def test_activate_profile_with_dangling_provider_connection_fails(client):
@@ -1362,7 +1241,7 @@ def test_activate_profile_success(client, store):
     body = response.json()
     assert body["name"] == "my-profile"
     assert "activated" in body["message"].lower()
-    assert body["llm_applied"] is True
+    assert body["llm_applied"] is False
 
 
 def test_activate_profile_updates_active_profile(client, store):
@@ -1382,72 +1261,12 @@ def test_activate_profile_updates_active_profile(client, store):
     assert list_response.json()["active_profile"] == "second-profile"
 
 
-def test_activate_profile_applies_llm_config(client, store):
-    """POST /api/profiles/{name}/activate applies the profile's LLM config."""
-    llm = LLM(model="claude-3-opus", temperature=0.8)
-    store.save("claude-profile", llm)
-
-    client.post("/api/profiles/claude-profile/activate")
-
-    # Verify the settings were updated
-    settings_response = client.get("/api/settings")
-    assert settings_response.status_code == 200
-    agent_settings = settings_response.json()["agent_settings"]
-    assert agent_settings["llm"]["model"] == "claude-3-opus"
-    assert agent_settings["llm"]["temperature"] == 0.8
-
-
-def test_activate_profile_replaces_stale_llm_extra_body(client, store):
-    """Activating a profile should not retain extra_body from the old LLM."""
-    response = client.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "llm": {
-                    "model": "openai/qwen3",
-                    "litellm_extra_body": {"enable_thinking": True, "store": False},
-                }
-            }
-        },
-    )
-    assert response.status_code == 200
-
-    llm = LLM(
-        model="openai/target-model",
-        base_url="https://api.example.test/v1",
-        litellm_extra_body={},
-    )
-    store.save("target-profile", llm)
-
-    response = client.post("/api/profiles/target-profile/activate")
-
-    assert response.status_code == 200
-    settings_response = client.get("/api/settings")
-    assert settings_response.status_code == 200
-    llm_settings = settings_response.json()["agent_settings"]["llm"]
-    assert llm_settings["model"] == "openai/target-model"
-    assert llm_settings["litellm_extra_body"] == {}
-
-
 def test_activate_profile_not_found(client):
     """POST /api/profiles/{name}/activate returns 404 for non-existent profile."""
     response = client.post("/api/profiles/nonexistent/activate")
 
     assert response.status_code == 404
     assert "not found" in response.json()["detail"].lower()
-
-
-def test_activate_profile_with_api_key(client, store):
-    """POST /api/profiles/{name}/activate applies profile with api_key."""
-    llm = LLM(model="gpt-4o", api_key="sk-profile-secret")
-    store.save("with-key", llm, include_secrets=True)
-
-    client.post("/api/profiles/with-key/activate")
-
-    # Verify the API key was applied (check llm_api_key_is_set)
-    settings_response = client.get("/api/settings")
-    assert settings_response.status_code == 200
-    assert settings_response.json()["llm_api_key_is_set"] is True
 
 
 def test_activate_profile_leaves_acp_settings_without_llm(client, store):
@@ -1735,10 +1554,10 @@ def test_patch_provider_connection_rejects_unusable_api_key(client, unusable_key
     assert stored == created
 
     assert client.post("/api/profiles/linked/activate").status_code == 200
-    settings = client.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()
-    assert settings["agent_settings"]["llm"]["api_key"] == "sk-ant-old"
+    config = client.get(
+        "/api/profiles/linked", headers={"X-Expose-Secrets": "plaintext"}
+    ).json()["config"]
+    assert config["api_key"] == "sk-ant-old"
 
     rotated = client.patch(
         f"/api/llm/provider-connections/{connection_id}",

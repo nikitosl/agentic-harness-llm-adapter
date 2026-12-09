@@ -135,11 +135,6 @@ from openhands.sdk.skills.utils import (
     expand_mcp_servers,
     expand_variable_references,
 )
-from openhands.sdk.subagent import (
-    AgentDefinition,
-    register_file_agents,
-    register_plugin_agents,
-)
 from openhands.sdk.tool import ToolDefinition
 from openhands.sdk.tool.builtins import InvokeSkillTool
 from openhands.sdk.tool.client_tool import ClientToolSpec
@@ -1221,7 +1216,6 @@ class LocalConversation(BaseConversation):
             return
 
         all_plugin_hooks: list[HookConfig] = []
-        all_plugin_agents: list[AgentDefinition] = []
         # Names of explicitly-attached plugins (populated in the loop below). Used
         # to keep explicit attach authoritative over ambient installed/local
         # plugins (and to avoid double-registering their hooks/agents).
@@ -1416,10 +1410,6 @@ class LocalConversation(BaseConversation):
                 if plugin.hooks and not plugin.hooks.is_empty():
                     all_plugin_hooks.append(plugin.hooks)
 
-                # Collect agent definitions
-                if plugin.agents:
-                    all_plugin_agents.extend(plugin.agents)
-
             logger.info(
                 f"Loaded {len(self._resolved_plugins)} plugin(s) via Conversation"
             )
@@ -1454,9 +1444,6 @@ class LocalConversation(BaseConversation):
 
             if plugin.hooks and not plugin.hooks.is_empty():
                 all_plugin_hooks.append(plugin.hooks)
-            if plugin.agents:
-                all_plugin_agents.extend(plugin.agents)
-
             ambient_plugins_loaded = True
             logger.debug(f"Loaded ambient plugin '{plugin.name}'")
 
@@ -1567,14 +1554,6 @@ class LocalConversation(BaseConversation):
             with self._state:
                 self._state.ambient_plugin_skills = recorded_skills
                 self._state.ambient_plugin_mcp_servers = recorded_servers
-
-        # Register file-based agents defined in plugins
-        if all_plugin_agents:
-            register_plugin_agents(
-                agents=all_plugin_agents,
-                work_dir=self.workspace.working_dir,
-                cipher=self._cipher,
-            )
 
         # Combine explicit hook_config with plugin hooks
         # Explicit hooks run first (before plugin hooks)
@@ -2029,12 +2008,6 @@ class LocalConversation(BaseConversation):
                 }
             )
 
-            if plugin.agents:
-                register_plugin_agents(
-                    agents=plugin.agents,
-                    work_dir=self.workspace.working_dir,
-                    cipher=self._cipher,
-                )
             if plugin.hooks and not plugin.hooks.is_empty():
                 self._merge_runtime_plugin_hooks(plugin.hooks)
 
@@ -2054,25 +2027,6 @@ class LocalConversation(BaseConversation):
                 except Exception:
                     self._close_runtime_tools(runtime_mcp_tools)
                     raise
-
-    def _register_file_based_agents(self) -> None:
-        """Discover and register file-based agents into the agent registry.
-
-        Agents are loaded from Markdown definition files and registered via
-        `register_agent_if_absent`, so they never overwrite agents that were
-        already registered programmatically or by plugins.
-
-        Registration order (highest to lowest priority):
-          1. Programmatic `register_agent()` calls (already in the registry)
-          2. Plugin agents (registered during plugin loading, i.e.,
-                in _ensure_plugins_loaded())
-          3. Project-level file agents (`{project}/.agents/agents/*.md`,
-                then `{project}/.openhands/agents/*.md`)
-          4. User-level file agents (`~/.agents/agents/*.md`,
-                then `~/.openhands/agents/*.md`)
-        """
-        # register project-level and then user-level file-based agents
-        register_file_agents(self.workspace.working_dir, cipher=self._cipher)
 
     def _ensure_agent_ready(self) -> None:
         """Ensure the agent is fully initialized with plugins and agents loaded.
@@ -2106,9 +2060,6 @@ class LocalConversation(BaseConversation):
 
             # Load plugins first (merges skills, MCP config, hooks)
             self._ensure_plugins_loaded()
-
-            # register file-based agents
-            self._register_file_based_agents()
 
             runtime_mcp_tools: list[ToolDefinition] = []
             try:

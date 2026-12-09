@@ -9,7 +9,6 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse, Usage
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.condenser import LLMSummarizingCondenser
 from openhands.sdk.context.view import View
 from openhands.sdk.conversation import Conversation
@@ -42,6 +41,7 @@ from openhands.sdk.tool import (
     register_tool,
 )
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 from tests.sdk.conversation.conftest import create_mock_http_client
 
 
@@ -90,12 +90,12 @@ class CondenseTestTool(
         ]
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
-def create_test_agent_with_condenser() -> Agent:
+def create_test_agent_with_condenser() -> FixtureAgent:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
     condenser_llm = LLM(
         model="gpt-4o-mini",
@@ -103,7 +103,7 @@ def create_test_agent_with_condenser() -> Agent:
         usage_id="test-condenser-llm",
     )
     condenser = LLMSummarizingCondenser(llm=condenser_llm, max_size=100, keep_first=5)
-    return Agent(llm=llm, condenser=condenser, tools=[])
+    return FixtureAgent(llm=llm, condenser=condenser, tools=[])
 
 
 def create_mock_llm_response(content: str) -> LLMResponse:
@@ -138,12 +138,12 @@ def create_mock_llm_response(content: str) -> LLMResponse:
 
 
 @pytest.fixture
-def agent() -> Agent:
+def agent() -> FixtureAgent:
     return create_test_agent()
 
 
 @pytest.fixture
-def agent_with_condenser() -> Agent:
+def agent_with_condenser() -> FixtureAgent:
     return create_test_agent_with_condenser()
 
 
@@ -235,7 +235,7 @@ def test_local_conversation_condense_copies_llm_config(tmp_path):
         native_tool_calling=False,  # Non-default value
         caching_prompt=False,  # Non-default value
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
 
     conv = Conversation(
         agent=agent,
@@ -379,7 +379,7 @@ def test_local_conversation_condense_does_not_run_pending_actions(tmp_path):
         keep_first=1,
     )
     conv = Conversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=llm, condenser=condenser, tools=[Tool(name=CondenseTestTool.name)]
         ),
         persistence_dir=str(tmp_path),
@@ -449,7 +449,7 @@ def test_local_conversation_condense_keeps_tool_loop_with_pending_action(tmp_pat
         keep_first=1,
     )
     conv = Conversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=llm, condenser=condenser, tools=[Tool(name=CondenseTestTool.name)]
         ),
         persistence_dir=str(tmp_path),

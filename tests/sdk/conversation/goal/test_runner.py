@@ -2,12 +2,12 @@
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.base import BaseConversation
 from openhands.sdk.conversation.goal import GoalOutcome, run_goal
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.testing import TestLLM
+from tests.fixtures.agents import FixtureAgent
 
 
 def _text_llm(*texts: str) -> TestLLM:
@@ -19,7 +19,7 @@ def _text_llm(*texts: str) -> TestLLM:
 
 def _conversation(*agent_turns: str) -> BaseConversation:
     """A conversation whose agent finishes (content-only) on each run()."""
-    agent = Agent(llm=_text_llm(*agent_turns), tools=[])
+    agent = FixtureAgent(llm=_text_llm(*agent_turns), tools=[])
     return Conversation(agent=agent)
 
 

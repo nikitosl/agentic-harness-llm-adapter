@@ -15,7 +15,6 @@ if platform.system() == "Windows":
         allow_module_level=True,
     )
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import LocalWorkspace
@@ -26,12 +25,13 @@ from openhands.tools.terminal.terminal import (
     SubprocessTerminal,
     TerminalSession,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 def _create_conv_state(working_dir: str) -> ConversationState:
     """Helper to create a ConversationState for testing."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     return ConversationState.create(
         id=uuid.uuid4(),
         agent=agent,

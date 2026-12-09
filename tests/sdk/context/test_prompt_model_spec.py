@@ -1,10 +1,10 @@
-from openhands.sdk.agent import Agent
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
-def _make_agent(model: str, **llm_kwargs) -> Agent:
+def _make_agent(model: str, **llm_kwargs) -> FixtureAgent:
     llm = LLM(model=model, usage_id="test-llm", **llm_kwargs)
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def test_system_prompt_includes_openai_gpt_5_model_specific_section() -> None:
@@ -37,7 +37,9 @@ def test_system_prompt_uses_canonical_name_for_detection() -> None:
 
 def test_system_prompt_respects_model_variant_override() -> None:
     llm = LLM(model="gpt-5-codex", usage_id="test-llm")
-    agent = Agent(llm=llm, tools=[], system_prompt_kwargs={"model_variant": "gpt-5"})
+    agent = FixtureAgent(
+        llm=llm, tools=[], system_prompt_kwargs={"model_variant": "gpt-5"}
+    )
     message = agent.static_system_message
     assert (
         "ALWAYS send a brief preamble to the user explaining what you're about to do before each tool call, using 8 - 12 words, with a friendly and curious tone."  # noqa: E501

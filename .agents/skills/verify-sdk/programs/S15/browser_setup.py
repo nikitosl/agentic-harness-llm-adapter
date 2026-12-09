@@ -1,8 +1,8 @@
 """How a program's browser setup behaves: detection, a missing Chromium,
 sharing one browser between conversations, executor options, recovery
-from hung actions, the prompt guidance and the presets.
+from hung actions, the prompt guidance.
 
-Usage: browser_setup.py nochrome|shared|config|hang|record|preset
+Usage: browser_setup.py nochrome|shared|config|hang|record
 
 - nochrome: HOME has no Playwright Chromium (and none is on PATH or in the
   system paths); an agent with terminal + browser_tool_set still works.
@@ -14,7 +14,6 @@ Usage: browser_setup.py nochrome|shared|config|hang|record|preset
 - record: record a short session (start, type, click, change page, wait
   past one flush, stop) and list the recording files on disk. Needs
   rrweb from unpkg.com.
-- preset: the default presets with and without the browser.
 """
 
 import json
@@ -248,25 +247,6 @@ elif mode == "record":
                 len(data) if isinstance(data, list) else len(data.get("events", []))
             )
     result["events_on_disk"] = events
-
-elif mode == "preset":
-    from openhands.sdk import LLM
-    from openhands.tools.preset.default import (
-        get_default_agent,
-        get_default_tools,
-        register_builtins_agents,
-    )
-
-    llm = LLM(model="test-model", usage_id="preset")
-    result["with_browser_and_subagents"] = [
-        t.name for t in get_default_tools(enable_browser=True, enable_sub_agents=True)
-    ]
-    result["default_agent_tools"] = [t.name for t in get_default_agent(llm).tools]
-    result["cli_agent_tools"] = [
-        t.name for t in get_default_agent(llm, cli_mode=True).tools
-    ]
-    result["builtins_without_browser"] = register_builtins_agents(enable_browser=False)
-    result["added_with_browser"] = register_builtins_agents(enable_browser=True)
 
 else:
     raise SystemExit(f"unknown mode {mode}")

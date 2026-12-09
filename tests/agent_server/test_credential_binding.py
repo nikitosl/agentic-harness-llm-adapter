@@ -32,7 +32,7 @@ from openhands.agent_server.persistence import (
     Secrets,
     ServerStores,
 )
-from openhands.sdk import LLM, Agent, AgentContext
+from openhands.sdk import LLM, AgentContext
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.credential import (
     CredentialConflict,
@@ -44,6 +44,7 @@ from openhands.sdk.secret import StaticSecret
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 @dataclass
@@ -422,7 +423,7 @@ async def test_pending_binding_is_ignored_for_regular_agent(tmp_path) -> None:
     conversation_id = uuid4()
     request = StartConversationRequest(
         conversation_id=conversation_id,
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=tmp_path / "workspace"),
         secrets={"CODEX_AUTH_JSON": StaticSecret(value=SecretStr("own-copy"))},
     )

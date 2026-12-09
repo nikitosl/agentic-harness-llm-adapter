@@ -4,8 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from openhands.sdk import LLM, LocalConversation, OpenHandsAgentSettings
-from openhands.sdk.agent import Agent
+from openhands.sdk import LLM, LocalConversation
 from openhands.sdk.llm import Message, RouterLLM, TextContent, llm_profile_store
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.llm.meta_profile_store import MetaProfile, MetaProfileStore
@@ -26,6 +25,7 @@ from openhands.sdk.tool.builtins.classify_and_switch_llm import (
     parse_router_route,
     render_direct_prompt,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 META = {
@@ -76,7 +76,7 @@ def profile_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> LLMProfile
 
 def _make_conversation() -> LocalConversation:
     return LocalConversation(
-        agent=Agent(llm=_make_llm("default-model", "default"), tools=[]),
+        agent=FixtureAgent(llm=_make_llm("default-model", "default"), tools=[]),
         workspace=Path.cwd(),
     )
 
@@ -89,7 +89,7 @@ def _make_router_conversation() -> LocalConversation:
         }
     )
     return LocalConversation(
-        agent=Agent(llm=router, tools=[]),
+        agent=FixtureAgent(llm=router, tools=[]),
         workspace=Path.cwd(),
     )
 
@@ -800,84 +800,4 @@ def test_executor_errors_when_active_meta_profile_missing(
     assert "resolve" in obs.text.lower()
 
 
-def test_missing_active_meta_profile_does_not_break_startup(
-    meta_store, monkeypatch
-) -> None:
-    # The whole point of deferring the load: a missing active meta-profile must
-    # not break _ensure_agent_ready() / conversation startup.
-    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(meta_store.base_dir.parent))
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-        tools=[],
-        enable_classify_and_switch_llm_tool=True,
-        active_meta_profile="does-not-exist",
-    ).create_agent()
-    conversation = LocalConversation(agent=agent, workspace=Path.cwd())
-
-    # Must not raise even though the active meta-profile file does not exist.
-    conversation._ensure_agent_ready()
-
-    assert any(t.name == "ClassifyAndSwitchLLMTool" for t in agent.tools)
-
-
 # ── create_agent wiring ─────────────────────────────────────────────────────
-
-
-def test_create_agent_adds_tool_when_enabled(meta_store, monkeypatch) -> None:
-    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(meta_store.base_dir.parent))
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-        enable_classify_and_switch_llm_tool=True,
-        active_meta_profile="balanced",
-    ).create_agent()
-
-    assert any(t.name == "ClassifyAndSwitchLLMTool" for t in agent.tools)
-
-
-def test_create_agent_passes_inline_meta_profile_without_filesystem(tmp_path) -> None:
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-        enable_classify_and_switch_llm_tool=True,
-        active_meta_profile="cloud-router",
-        meta_profile=MetaProfile.model_validate(DIRECT_META),
-    ).create_agent()
-
-    tool = next(t for t in agent.tools if t.name == "ClassifyAndSwitchLLMTool")
-    assert MetaProfile.model_validate(tool.params["meta_profile"]) == (
-        MetaProfile.model_validate(DIRECT_META)
-    )
-
-
-def test_create_agent_passes_inline_cloud_llms() -> None:
-    inline_llm = _make_llm("cloud-model", "cloud")
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-        enable_classify_and_switch_llm_tool=True,
-        active_meta_profile="cloud-router",
-        meta_profile=MetaProfile.model_validate(DIRECT_META),
-        meta_profile_llms={"classifier": inline_llm},
-    ).create_agent()
-
-    tool = next(t for t in agent.tools if t.name == "ClassifyAndSwitchLLMTool")
-    assert tool.params["meta_profile_llms"]["classifier"] == inline_llm
-
-
-def test_create_agent_adds_tool_when_enabled_without_active_profile(
-    meta_store, monkeypatch
-) -> None:
-    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(meta_store.base_dir.parent))
-    # No active_meta_profile: the tool is still wired and resolves the first one.
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-        enable_classify_and_switch_llm_tool=True,
-    ).create_agent()
-
-    assert any(t.name == "ClassifyAndSwitchLLMTool" for t in agent.tools)
-
-
-def test_create_agent_omits_tool_when_disabled() -> None:
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-    ).create_agent()
-
-    assert not any(t.name == "ClassifyAndSwitchLLMTool" for t in agent.tools)

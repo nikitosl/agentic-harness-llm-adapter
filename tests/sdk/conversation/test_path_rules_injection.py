@@ -7,7 +7,6 @@ the rule content is appended to the resulting ObservationEvent's
 
 from pathlib import Path
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.event import ActionEvent, ObservationEvent
@@ -20,6 +19,7 @@ from openhands.sdk.tool.builtins.invoke_skill import (
     InvokeSkillExecutor,
 )
 from openhands.sdk.tool.schema import Action
+from tests.fixtures.agents import FixtureAgent
 
 
 class _FileAction(Action):
@@ -36,7 +36,7 @@ class _NoPathAction(Action):
 
 
 def _conversation(tmp_path: Path, rule: Skill) -> LocalConversation:
-    agent = Agent(
+    agent = FixtureAgent(
         llm=TestLLM.from_messages(
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",
@@ -308,7 +308,7 @@ def test_path_rule_not_invocable_via_invoke_skill(tmp_path: Path) -> None:
 
 def test_no_injection_when_agent_has_no_context(tmp_path: Path) -> None:
     """The seam is a safe no-op when the agent has no agent_context."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=TestLLM.from_messages(
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",

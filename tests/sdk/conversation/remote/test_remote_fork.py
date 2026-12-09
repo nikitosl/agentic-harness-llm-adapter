@@ -6,14 +6,14 @@ from unittest.mock import Mock, patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.impl.remote_conversation import RemoteConversation
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent() -> Agent:
-    return Agent(
+def _agent() -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test"),
         tools=[],
     )

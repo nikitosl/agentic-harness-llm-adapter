@@ -22,7 +22,7 @@ from pydantic import PrivateAttr, SecretStr
 
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.models import ConversationInfo, StartConversationRequest
-from openhands.sdk import LLM, Agent, Tool
+from openhands.sdk import LLM, Tool
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.llm.llm_response import LLMResponse
@@ -30,6 +30,7 @@ from openhands.sdk.llm.streaming import AnyTokenCallbackType, TokenCallbackType
 from openhands.sdk.testing import TestLLM
 from openhands.sdk.tool.tool import ToolDefinition
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import ScriptedReplyAgent
 
 
 if TYPE_CHECKING:
@@ -157,7 +158,7 @@ async def start_conversation_with_test_llm(
         the run path single-shot and deterministic.
     """
     request = StartConversationRequest(
-        agent=Agent(
+        agent=ScriptedReplyAgent(
             llm=placeholder_llm(usage_id),
             tools=tools or [],
             tool_concurrency_limit=tool_concurrency_limit,

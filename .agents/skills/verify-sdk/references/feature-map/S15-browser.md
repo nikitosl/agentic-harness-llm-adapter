@@ -2,7 +2,7 @@
 
 A Python program adds `Tool(name="browser_tool_set")` (or `Tool(name=BrowserToolSet.name)`, or `get_default_tools(enable_browser=True)`) to its agent. When the conversation resolves it, `BrowserToolSet.create()` starts one `BrowserToolExecutor` (a `browser-use` server driving a local Chromium over CDP) and returns 14 tools that share it: `browser_navigate`, `browser_click`, `browser_type`, `browser_get_state`, `browser_get_content`, `browser_scroll`, `browser_go_back`, `browser_list_tabs`, `browser_switch_tab`, `browser_close_tab`, `browser_get_storage`, `browser_set_storage`, `browser_start_recording` and `browser_stop_recording`. The executor is a class-level singleton, so sub-agents reuse the parent's browser. Chromium is found on `PATH`, in standard install locations or in the Playwright cache; if it cannot start, the conversation goes on without browser tools and without the browser prompt guidance. Each action has a timeout, repeated infrastructure failures restart the browser session, and observations carry page text plus an optional screenshot that is sent to the LLM as an image and saved to disk. Recording injects rrweb into every page, flushes captured events every 5 seconds to numbered JSON files under `.agent_tmp/browser_observations/recording-<timestamp>/`, and returns event and file counts on stop. `conversation.close()` closes the browser.
 
-Source: `openhands-tools/openhands/tools/browser_use/`, `openhands-tools/openhands/tools/preset/default.py`, `openhands-sdk/openhands/sdk/tool/defaults.py`
+Source: `openhands-tools/openhands/tools/browser_use/`, `openhands-sdk/openhands/sdk/tool/defaults.py`
 
 Needs: `chromium` (every real browser action), `llm` (examples, t05, t06), `network` (example 15, example 38, t06; recording loads rrweb from unpkg.com)
 
@@ -26,12 +26,10 @@ Examples: `examples/01_standalone_sdk/15_browser_use.py`, `examples/01_standalon
 - `S15.recording-storage`: events flush periodically (`flush_interval_seconds`, default 5) into numbered, timestamped JSON chunks; each recording gets its own `recording-<timestamp>` subfolder; concurrent flushes do not corrupt the buffer; the reported file count matches the files on disk. Unit: `tests/tools/browser_use/test_recording_flush.py`. Example: `examples/01_standalone_sdk/38_browser_session_recording.py`. Real-LLM: none.
 - `S15.cleanup`: `executor.close()` (and `__del__`) closes all browser sessions, falls back to `close_browser`, kills a local browser process tree its cleanup left running (a process it cannot kill is logged as a warning), always stops the async executor, releases the shared executor, and serializes concurrent closes; `conversation.close()` triggers it. Unit: `tests/tools/browser_use/test_browser_cleanup.py`, `tests/tools/browser_use/test_browser_executor.py::test_kill_processes_reports_a_process_it_cannot_kill`, `tests/tools/browser_use/test_browser_executor_e2e.py::TestBrowserExecutorE2E::test_executor_initialization_and_cleanup` (skipped without Chromium). Example: `examples/01_standalone_sdk/38_browser_session_recording.py`. Real-LLM: none.
 - `S15.prompt-guidance`: the browser guidance renders once in the system prompt, before external-service guidance, and survives a custom system prompt and a persona. Unit: `tests/tools/browser_use/test_browser_toolset.py` (`test_browser_guidance_renders_once_before_external_services`, `test_custom_system_prompt_keeps_browser_guidance`, `test_persona_keeps_browser_guidance`). Example: none. Real-LLM: none.
-- `S15.preset-browser`: `get_default_tools(enable_browser=True)` appends `browser_tool_set` before the sub-agent tool, `get_default_agent(llm, cli_mode=True)` leaves it out, and `register_builtins_agents(enable_browser=False)` skips the browser-only `web-researcher` sub-agent. Unit: `tests/sdk/tool/test_defaults.py::test_explicit_browser_appends_before_sub_agents`, `tests/cross/test_default_tool_names.py::test_browser_name_matches_browser_tool_set`, `tests/tools/test_builtin_agents.py::test_register_builtins_agents_skips_web_researcher_without_browser`. Example: `examples/01_standalone_sdk/15_browser_use.py`. Real-LLM: none.
 
 ## How to get to it (agent POV)
 
 - `from openhands.tools.browser_use import BrowserToolSet`; `Agent(llm=..., tools=[Tool(name=BrowserToolSet.name)])`. Executor options go in `params`: `Tool(name=BrowserToolSet.name, params={"headless": False, "allowed_domains": ["example.com"], "action_timeout_seconds": 60})`. Covers every sub-feature.
-- Presets: `get_default_tools(enable_browser=True)` and `get_default_agent(llm)` (browser on unless `cli_mode=True`). `S15.preset-browser`.
 - Without the LLM: `conversation.execute_tool("browser_navigate", BrowserNavigateAction(url="about:blank"))` warms the browser before `run()` (example 38). Action classes import from `openhands.tools.browser_use.definition` (`BrowserNavigateAction`, `BrowserClickAction`, `BrowserGetStateAction`, `BrowserStartRecordingAction`, ...).
 - Directly: `BrowserToolExecutor(headless=True, ...)` from `openhands.tools.browser_use.impl`, called with an action; `BrowserToolExecutor.check_chromium_available()` to probe.
 - Files: screenshots under the conversation's observation persistence directory; recordings under `BROWSER_RECORDING_OUTPUT_DIR` (`.agent_tmp/browser_observations`, relative to the process working directory).
@@ -127,14 +125,6 @@ Preconditions:
     --check recording_folders len-eq 1 --check recording_files len-ge 1 --check events_on_disk ge 1
   ```
   Here `start` answers "Error: Unable to start recording. The rrweb library failed to load from CDN." and `stop` answers "Error: Not recording.", both with `is_error` false, and an empty `recording-<timestamp>` folder is still created.
-- **Presets (`S15.preset-browser`).**
-  ```sh
-  export SDK_VERIFY_RUN=$(control-sdk new --field run)
-  control-sdk program S15/browser_setup --arg preset \
-    --check with_browser_and_subagents eq '["terminal", "file_editor", "task_tracker", "browser_tool_set", "task_tool_set"]' \
-    --check default_agent_tools contains browser_tool_set --check cli_agent_tools not-contains browser_tool_set \
-    --check builtins_without_browser not-contains web-researcher --check added_with_browser eq '["web-researcher"]'
-  ```
 - **The browsing examples (`S15.navigate-and-read`, `S15.recording-start-stop`, `S15.recording-storage`), blocked: need `network` (openhands.dev, unpkg.com) and a real model.**
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --llm deepseek-flash --field run)

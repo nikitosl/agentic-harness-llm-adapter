@@ -1,6 +1,5 @@
 import uuid
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.conversation.stuck_detector import (
     MAX_EVENTS_TO_SCAN_FOR_STUCK_DETECTION,
@@ -23,13 +22,14 @@ from openhands.tools.terminal.definition import (
     TerminalAction,
     TerminalObservation,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 def test_history_too_short():
     """Test that stuck detector returns False when there are too few events."""
     # Create a minimal agent for testing
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )
@@ -104,7 +104,7 @@ class _SpyState:
 
 def test_is_stuck_uses_only_recent_event_window():
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    Agent(llm=llm)
+    FixtureAgent(llm=llm)
 
     # Create 50 old events (should not be scanned).
     old_events = [
@@ -177,7 +177,7 @@ def test_is_stuck_uses_only_recent_event_window():
 
 def test_is_stuck_without_recent_user_message_still_detects_loop():
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    Agent(llm=llm)
+    FixtureAgent(llm=llm)
 
     # No user messages at all in the last-20 window.
     filler = [
@@ -228,7 +228,7 @@ def test_is_stuck_without_recent_user_message_still_detects_loop():
 
 def test_is_stuck_with_fewer_than_20_events_still_detects_loop():
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    Agent(llm=llm)
+    FixtureAgent(llm=llm)
 
     # Total events < 20 (8 events == 4 action-observation pairs)
     loop_events = []
@@ -276,7 +276,7 @@ def test_is_stuck_with_fewer_than_20_events_still_detects_loop():
 def test_repeating_action_observation_not_stuck_less_than_4_repeats():
     """Test detection of repeating action-observation cycles."""
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )
@@ -327,7 +327,7 @@ def test_repeating_action_observation_not_stuck_less_than_4_repeats():
 def test_repeating_action_observation_stuck():
     """Test detection of repeating action-observation cycles."""
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )
@@ -378,7 +378,7 @@ def test_repeating_action_observation_stuck():
 def test_repeating_action_error_nudges_before_stuck():
     """Reaching the threshold nudges once; a further repeat is a hard stuck."""
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )
@@ -449,7 +449,7 @@ def test_repeating_action_error_nudges_before_stuck():
 def test_agent_monologue_stuck():
     """Test detection of agent monologue (repeated messages without user input)."""
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )
@@ -479,7 +479,7 @@ def test_agent_monologue_stuck():
 def test_not_stuck_with_different_actions():
     """Test that different actions don't trigger stuck detection."""
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )
@@ -533,7 +533,7 @@ def test_not_stuck_with_different_actions():
 def test_reset_after_user_message():
     """Test that stuck detection resets after a new user message."""
     llm = LLM(model="gpt-4o-mini", usage_id="test-llm")
-    agent = Agent(llm=llm)
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         id=uuid.uuid4(), agent=agent, workspace=LocalWorkspace(working_dir="/tmp")
     )

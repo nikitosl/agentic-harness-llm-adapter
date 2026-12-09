@@ -1,18 +1,7 @@
 {
   "__expected__": {
     "active_profile": "fixture-v2-profile",
-    "agent_settings.agent_kind": "openhands",
-    "agent_settings.llm.model": "fixture-v2-persisted-llm",
-    "agent_settings.tools": [
-      {
-        "name": "TerminalTool",
-        "params": {}
-      },
-      {
-        "name": "switch_llm",
-        "params": {}
-      }
-    ],
+    "agent_settings.agent_kind": "acp",
     "conversation_settings.max_iterations": 240,
     "conversation_settings.confirmation_mode": true,
     "misc_settings.theme": "dark",

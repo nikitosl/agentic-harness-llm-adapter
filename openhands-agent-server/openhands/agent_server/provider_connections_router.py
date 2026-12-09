@@ -40,7 +40,6 @@ from openhands.sdk.llm.provider_connection_store import (
     ProviderConnectionNotFound,
 )
 from openhands.sdk.logger import get_logger
-from openhands.sdk.settings import OpenHandsAgentSettings
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import SecretField
 
@@ -119,17 +118,6 @@ def _linked_profile_names(stores: ServerStores, connection_id: str) -> list[str]
     )
 
 
-def _active_settings_references_connection(
-    stores: ServerStores, connection_id: str
-) -> bool:
-    settings = stores.settings.load()
-    if settings is None or not isinstance(
-        settings.agent_settings, OpenHandsAgentSettings
-    ):
-        return False
-    return settings.agent_settings.llm.provider_connection_id == connection_id
-
-
 def _raise_if_connection_is_referenced(
     stores: ServerStores, connection_id: str
 ) -> None:
@@ -140,15 +128,12 @@ def _raise_if_connection_is_referenced(
     rejected until the references are removed first.
     """
     profile_names = _linked_profile_names(stores, connection_id)
-    active_reference = _active_settings_references_connection(stores, connection_id)
-    if not profile_names and not active_reference:
+    if not profile_names:
         return
 
     reasons = []
     if profile_names:
         reasons.append(f"referenced by LLM profile(s): {', '.join(profile_names)}")
-    if active_reference:
-        reasons.append("referenced by the active agent settings")
     raise Conflict(
         "Provider connection cannot be deleted while it is "
         + " and ".join(reasons)

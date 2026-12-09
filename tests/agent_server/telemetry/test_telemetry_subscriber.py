@@ -500,14 +500,16 @@ async def test_a_live_transition_after_the_baseline_still_emits(factory):
 def _real_state(status=None):
     import uuid as _uuid
 
-    from openhands.sdk.agent import Agent
     from openhands.sdk.conversation.state import ConversationState
     from openhands.sdk.llm import LLM
     from openhands.sdk.workspace import LocalWorkspace
+    from tests.fixtures.agents import FixtureAgent
 
     state = ConversationState(
         id=_uuid.uuid4(),
-        agent=Agent(llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]),
+        agent=FixtureAgent(
+            llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]
+        ),
         workspace=LocalWorkspace(working_dir="workspace/project"),
     )
     if status is not None:
@@ -647,15 +649,17 @@ def test_confirmation_policy_is_read_from_the_field_that_exists():
         DiagnosticEventFactory,
         build_runtime_properties,
     )
-    from openhands.sdk.agent import Agent
     from openhands.sdk.llm import LLM
     from openhands.sdk.security.confirmation_policy import AlwaysConfirm
     from openhands.sdk.workspace import LocalWorkspace
+    from tests.fixtures.agents import FixtureAgent
 
     assert "confirmation_mode" not in StoredConversation.model_fields
     assert "confirmation_policy" in StoredConversation.model_fields
 
-    agent = Agent(llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[])
+    agent = FixtureAgent(
+        llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]
+    )
     stored = StoredConversation(
         id=_uuid.uuid4(),
         workspace=LocalWorkspace(working_dir="/Users/alice/secret-project"),
@@ -701,11 +705,13 @@ def test_is_automation_is_derived_from_allowlisted_tags(tags, is_automation):
         DiagnosticEventFactory,
         build_runtime_properties,
     )
-    from openhands.sdk.agent import Agent
     from openhands.sdk.llm import LLM
     from openhands.sdk.workspace import LocalWorkspace
+    from tests.fixtures.agents import FixtureAgent
 
-    agent = Agent(llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[])
+    agent = FixtureAgent(
+        llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]
+    )
     stored = StoredConversation(
         id=uuid.uuid4(),
         workspace=LocalWorkspace(working_dir="/tmp"),

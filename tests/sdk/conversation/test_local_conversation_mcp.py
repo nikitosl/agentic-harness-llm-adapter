@@ -13,7 +13,7 @@ import mcp.types as mcp_types
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.conversation import ConversationExecutionStatus
 from openhands.sdk.conversation.impl import local_conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
@@ -26,6 +26,7 @@ from openhands.sdk.mcp.exceptions import MCPError, MCPServerStartError
 from openhands.sdk.mcp.tool import MCPToolDefinition
 from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.testing import TestLLM
+from tests.fixtures.agents import FixtureAgent
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -75,7 +76,7 @@ class RecordingMCPToolProvider:
 def test_disabling_every_server_skips_the_mcp_connection(tmp_path: Path) -> None:
     """The agent still starts; it just has no MCP servers to reach."""
     provider = RecordingMCPToolProvider()
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="test-model", api_key=SecretStr("test-key")),
         tools=[],
         mcp_config=coerce_mcp_config({"fetch": {"command": "uvx", "enabled": False}}),
@@ -109,7 +110,7 @@ def test_add_mcp_servers_registers_modern_runtime_tools(tmp_path: Path) -> None:
     client.tools = [_mcp_tool(client, "fetch")]
     provider = RecordingMCPToolProvider(client)
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -131,7 +132,7 @@ def test_add_mcp_servers_registers_modern_runtime_tools(tmp_path: Path) -> None:
 def test_add_mcp_servers_rejects_sse_transport(tmp_path: Path) -> None:
     provider = RecordingMCPToolProvider()
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -165,7 +166,7 @@ def test_add_mcp_servers_names_a_server_that_fails_to_start(
     tmp_path: Path, command: str, reason: str
 ) -> None:
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -231,7 +232,7 @@ def test_add_mcp_servers_start_failure_closes_started_servers_and_masks_secrets(
         "refused https://mcp.example/?token=qa-secret-value"
     )
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -265,7 +266,7 @@ def test_add_mcp_servers_accepts_running_conversation(tmp_path: Path) -> None:
     client.tools = [_mcp_tool(client, "fetch")]
     provider = RecordingMCPToolProvider(client)
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -298,7 +299,7 @@ def test_reconciliation_targets_replaced_agent(tmp_path: Path) -> None:
     )[0]
     client.tools = [initial]
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -356,7 +357,7 @@ def test_legacy_provider_without_on_tools_reconciled_still_works(
     """A custom MCPToolProvider that predates on_tools_reconciled must not
     break; it just won't receive full-snapshot reconciliation."""
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -424,7 +425,7 @@ def test_mcp_startup_failure_does_not_abort_conversation(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
 ) -> None:
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -468,7 +469,7 @@ def _mcp_conversation(
     mcp_tool_provider: MCPToolProvider | None = None,
 ) -> LocalConversation:
     return LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=llm or LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],
@@ -571,8 +572,8 @@ def test_first_step_waits_for_mcp_servers_that_missed_the_budget(
     async def astep(self, conversation, *args, **kwargs) -> None:
         step(self, conversation)
 
-    monkeypatch.setattr(Agent, "step", step)
-    monkeypatch.setattr(Agent, "astep", astep)
+    monkeypatch.setattr(FixtureAgent, "step", step)
+    monkeypatch.setattr(FixtureAgent, "astep", astep)
     conversation.send_message("hello")
     threading.Timer(0.5, provider.release.set).start()
     try:
@@ -746,7 +747,7 @@ def _persisted_mcp_conversation(
     tmp_path: Path, servers: dict[str, Any], llm: LLM | None = None
 ) -> LocalConversation:
     return LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=llm or LLM(model="test-model", api_key=SecretStr("test-key")),
             tools=[],
             include_default_tools=[],

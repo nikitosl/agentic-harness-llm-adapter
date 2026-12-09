@@ -6,9 +6,10 @@ from typing import Any
 
 import pytest
 
-from openhands.sdk.agent import ACPAgent, Agent
+from openhands.sdk.agent import ACPAgent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
 PERSONA = "You are a ramen chef. Answer only cooking questions."
@@ -35,8 +36,8 @@ KEPT_TAGS = {
 }
 
 
-def _agent(**kwargs: Any) -> Agent:
-    return Agent(
+def _agent(**kwargs: Any) -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="claude-sonnet-5-5", api_key="k", usage_id="agent"),
         agent_context=AgentContext(
             load_memory=True, system_message_suffix="Cite file paths."
@@ -101,5 +102,5 @@ def test_whitespace_only_persona_keeps_the_builtin_persona(blank: str) -> None:
 
 
 def test_persona_is_an_openhands_agent_field_only() -> None:
-    assert "persona" in Agent.model_fields
+    assert "persona" in FixtureAgent.model_fields
     assert "persona" not in ACPAgent.model_fields

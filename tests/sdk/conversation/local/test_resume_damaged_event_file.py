@@ -5,16 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.event_store import UNREADABLE_EVENT_FILE_CODE
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.testing import TestLLM
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent(replies: list[str]) -> Agent:
-    return Agent(
+def _agent(replies: list[str]) -> FixtureAgent:
+    return FixtureAgent(
         llm=TestLLM.from_messages(
             [Message(role="assistant", content=[TextContent(text=r)]) for r in replies]
         ),

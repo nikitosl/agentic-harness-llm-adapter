@@ -79,11 +79,21 @@ def test_returns_cli_continues_summary(client, conversation, acp_server, tmp_pat
     assert not written.exists()
 
 
-def test_custom_acp_uses_reported_agent_name(client, conversation, tmp_path):
+@pytest.mark.parametrize(
+    "agent_name",
+    [
+        "OpenCode",
+        "@agentclientprotocol/codex-acp",
+        "@agentclientprotocol/claude-agent-acp",
+    ],
+)
+def test_custom_acp_uses_reported_agent_name(
+    client, conversation, tmp_path, agent_name
+):
     conversation.get_state.return_value = _state(
         "custom",
         {
-            "acp_agent_name": "opencode",
+            "acp_agent_name": agent_name,
             "acp_session_id": SESSION_ID,
             "acp_session_cwd": str(tmp_path),
         },

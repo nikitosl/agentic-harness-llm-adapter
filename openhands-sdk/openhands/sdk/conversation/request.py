@@ -116,6 +116,11 @@ class AgentLaunchAdditions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    acp_session_mode: Literal["plan"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Require the provider's plan mode for a planning conversation.",
+    )
     system_message_suffix_append: str | None = Field(
         default=None,
         max_length=32768,

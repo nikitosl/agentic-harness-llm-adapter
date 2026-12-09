@@ -11,6 +11,12 @@ from openhands.agent_server.api import create_app
 from openhands.agent_server.config import Config
 
 
+FAKE_ACP = (
+    Path(__file__).resolve().parents[2]
+    / ".agents/skills/verify-sdk/programs/S21/fake_acp.py"
+)
+
+
 def _send_turn(client, conversation_id, turn):
     url = f"/api/conversations/{conversation_id}/events"
     response = client.post(
@@ -49,15 +55,11 @@ def test_acp_profile_survives_server_restart_and_fork(tmp_path, monkeypatch, tag
         session_api_keys=[],
     )
     with TestClient(create_app(config)) as client:
-        fixture = (
-            Path(__file__).resolve().parents[2]
-            / ".agents/skills/verify-sdk/programs/S21/fake_acp.py"
-        )
         response = client.post(
             "/api/agent-profiles/test",
             json={
                 "acp_server": "custom",
-                "acp_command": shlex.join([sys.executable, str(fixture)]),
+                "acp_command": shlex.join([sys.executable, str(FAKE_ACP)]),
             },
         )
         assert response.status_code == 201, response.text
@@ -98,9 +100,15 @@ def test_planner_uses_acp_plan_mode_without_changing_saved_profile(
         static_files_path=None,
         session_api_keys=[],
     )
+    journal = tmp_path / "requests.jsonl"
+    monkeypatch.setenv("FAKE_ACP_JOURNAL", str(journal))
     with TestClient(create_app(config)) as client:
         profile = client.post(
-            "/api/agent-profiles/planner", json={"acp_server": "codex"}
+            "/api/agent-profiles/planner",
+            json={
+                "acp_server": "custom",
+                "acp_command": shlex.join([sys.executable, str(FAKE_ACP)]),
+            },
         )
         assert profile.status_code == 201
         profile_id = client.get("/api/agent-profiles").json()["active_agent_profile_id"]
@@ -114,6 +122,12 @@ def test_planner_uses_acp_plan_mode_without_changing_saved_profile(
         )
         assert response.status_code == 201, response.text
         assert response.json()["agent"]["acp_session_mode"] == "plan"
+        _send_turn(client, response.json()["id"], 1)
+        requests = [json.loads(line) for line in journal.read_text().splitlines()]
+        assert any(
+            entry["kind"] == "set_mode" and entry["mode"] == "plan"
+            for entry in requests
+        )
         assert (
             client.get("/api/agent-profiles/planner")
             .json()["profile"]

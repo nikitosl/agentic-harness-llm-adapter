@@ -117,7 +117,7 @@ from openhands.sdk.credential import (
     VersionedCredentialBinding,
 )
 from openhands.sdk.errors import Conflict
-from openhands.sdk.event import MessageEvent
+from openhands.sdk.event import ActionEvent, MessageEvent
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.git.exceptions import GitCommandError, GitRepositoryError
 from openhands.sdk.git.utils import run_git_command, validate_git_repository
@@ -127,6 +127,7 @@ from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.marketplace import MarketplaceRegistration
 from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.observability import OPERATION_METADATA_KEY, observe
+from openhands.sdk.tool.builtins.finish import FinishAction
 from openhands.sdk.tool.client_tool import register_client_tools
 from openhands.sdk.tool.registry import get_tool_module_qualnames, is_tool_available
 from openhands.sdk.utils.cipher import Cipher
@@ -3076,6 +3077,13 @@ class ReplySuggestionsSubscriber(Subscriber):
                 await self._save([])
         elif isinstance(event, MessageEvent) and event.source == "agent":
             self._last_agent_text = extract_message_text(event)
+        elif (
+            isinstance(event, ActionEvent)
+            and isinstance(event.action, FinishAction)
+            and event.action.message
+        ):
+            # An ACP turn's text after its last tool call comes as a finish.
+            self._last_agent_text = event.action.message
         elif (
             isinstance(event, ConversationStateUpdateEvent)
             and event.key == "execution_status"

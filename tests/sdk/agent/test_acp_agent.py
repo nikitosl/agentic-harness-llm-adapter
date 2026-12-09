@@ -7711,6 +7711,14 @@ class TestACPSecretsEnvInjection:
 
         return captured
 
+    def test_conversation_id_injected_into_subprocess_env(self, tmp_path):
+        """The CLI and its MCP servers can look up their own conversation."""
+        state = _make_state(tmp_path)
+
+        env = self._run_start_capturing_env(_make_agent(), tmp_path, state=state)
+
+        assert env["OH_CONVERSATION_ID"] == state.id.hex
+
     def test_static_secret_injected_into_subprocess_env(self, tmp_path):
         """A StaticSecret in agent_context.secrets reaches the subprocess env.
 

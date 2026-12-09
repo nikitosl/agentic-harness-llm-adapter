@@ -755,6 +755,15 @@ class StartGoalRequest(BaseModel):
     )
 
 
+class AgentHandoffResult(BaseModel):
+    """Summary of a conversation's agent session for handing its task to
+    another agent."""
+
+    markdown: str = Field(
+        description="cli-continues handoff markdown for the ACP session."
+    )
+
+
 class AgentResponseResult(BaseModel):
     """The agent's final response for a conversation.
 

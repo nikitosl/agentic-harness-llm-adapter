@@ -1,5 +1,6 @@
 """Conversation router for OpenHands SDK."""
 
+import asyncio
 import json
 from typing import Annotated
 from uuid import UUID
@@ -18,6 +19,7 @@ from pydantic import TypeAdapter, ValidationError
 from openhands.agent_server._secrets_exposure import (
     decrypt_incoming_llm_secrets,
 )
+from openhands.agent_server.agent_handoff import build_agent_handoff
 from openhands.agent_server.conversation_registry import ConversationRegistry
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import (
@@ -40,6 +42,7 @@ from openhands.agent_server.models import (
     INCLUDE_SKILLS_PARAM_TITLE,
     AddMCPServersRequest,
     AddModelRouterRouteRequest,
+    AgentHandoffResult,
     AgentResponseResult,
     AskAgentRequest,
     AskAgentResponse,
@@ -73,8 +76,10 @@ from openhands.sdk.errors import (
     Conflict,
     Invalid,
     NotFound,
+    NotSupported,
     RateLimited,
     Unprocessable,
+    UpstreamFailed,
     UpstreamTimeout,
 )
 from openhands.sdk.launch import AgentLaunchError, LaunchStoreError
@@ -306,6 +311,37 @@ async def get_conversation_agent_final_response(
         raise NotFound()
     response = await event_service.get_agent_final_response()
     return AgentResponseResult(response=response)
+
+
+@conversation_router.get(
+    "/{conversation_id}/agent_handoff",
+    responses=error_responses(
+        {
+            NotFound: "Conversation or agent session not found",
+            NotSupported: "No session summary for this agent",
+            UpstreamFailed: "The session summary tool failed",
+            UpstreamTimeout: "The session summary took too long",
+        }
+    ),
+)
+async def get_conversation_agent_handoff(
+    conversation_id: UUID,
+    conversation_service: ConversationService = Depends(get_conversation_service),
+) -> AgentHandoffResult:
+    """Summarize the conversation's ACP session for another agent to continue.
+
+    Covers Claude Code, Codex and OpenCode sessions via cli-continues.
+    """
+    event_service = await conversation_service.get_event_service(conversation_id)
+    if event_service is None:
+        raise NotFound()
+    state = await event_service.get_state()
+    markdown = await asyncio.to_thread(
+        build_agent_handoff,
+        getattr(state.agent, "acp_server", None),
+        dict(state.agent_state or {}),
+    )
+    return AgentHandoffResult(markdown=markdown)
 
 
 @conversation_router.get("")

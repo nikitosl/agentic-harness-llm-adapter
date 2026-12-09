@@ -10,9 +10,10 @@ from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, ClassVar, Literal
 from unittest.mock import Mock
 
-from openhands.sdk import Agent, Conversation
+from openhands.sdk import Conversation
 from openhands.sdk.tool import Tool, ToolExecutor, register_tool
 from openhands.tools.terminal import TerminalExecutor, TerminalTool
+from tests.fixtures.agents import FixtureAgent
 
 
 if TYPE_CHECKING:
@@ -72,7 +73,7 @@ def test_conversation_close_calls_executor_close(mock_llm):
         register_tool("test_terminal", _InjectedExecutorTerminalTool)
 
         # Create agent and conversation
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[Tool(name="test_terminal")],
         )
@@ -101,7 +102,7 @@ def test_conversation_close_calls_executor_close_without_delete(mock_llm):
         _InjectedExecutorTerminalTool.injected_executor = terminal_executor
         register_tool("test_terminal", _InjectedExecutorTerminalTool)
 
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[Tool(name="test_terminal")],
         )
@@ -127,7 +128,7 @@ def test_conversation_del_calls_close(mock_llm):
         register_tool("test_terminal", _InjectedExecutorTerminalTool)
 
         # Create agent and conversation
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[Tool(name="test_terminal")],
         )
@@ -161,7 +162,7 @@ def test_conversation_close_handles_executor_exceptions(mock_llm):
         register_tool("test_terminal", _InjectedExecutorTerminalTool)
 
         # Create agent and conversation
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[Tool(name="test_terminal")],
         )
@@ -182,7 +183,7 @@ def test_conversation_close_skips_none_executors(mock_llm):
         register_tool("test_terminal", _InjectedExecutorTerminalTool)
 
         # Create agent and conversation
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[Tool(name="test_terminal")],
         )

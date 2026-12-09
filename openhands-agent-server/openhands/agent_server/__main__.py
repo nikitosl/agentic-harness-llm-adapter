@@ -178,11 +178,6 @@ def check_browser():
     """Check if browser functionality can render about:blank."""
     executor = None
     try:
-        # Register tools to ensure browser tools are available
-        from openhands.tools.preset.default import register_default_tools
-
-        register_default_tools(enable_browser=True)
-
         # Import browser components
         from openhands.tools.browser_use.definition import BrowserNavigateAction
         from openhands.tools.browser_use.impl import BrowserToolExecutor

@@ -913,16 +913,10 @@ class RemoteConversation(BaseConversation):
                 attached_tool_module_qualnames = info.get("tool_module_qualnames") or {}
 
         if should_create:
-            # Import here to avoid circular imports
-            from openhands.sdk.subagent.registry import get_registered_agent_definitions
             from openhands.sdk.tool.registry import get_tool_module_qualnames
 
             tool_qualnames = get_tool_module_qualnames()
             logger.debug(f"Sending tool_module_qualnames to server: {tool_qualnames}")
-
-            agent_defs = get_registered_agent_definitions()
-            serialized_defs = [d.model_dump(mode="json") for d in agent_defs]
-            logger.debug(f"Sending {len(serialized_defs)} agent_definitions to server")
 
             payload = {
                 "agent": agent.model_dump(
@@ -938,8 +932,7 @@ class RemoteConversation(BaseConversation):
                 ).model_dump(),
                 # Include tool module qualnames for dynamic registration on server
                 "tool_module_qualnames": tool_qualnames,
-                # Include agent definitions for subagent registration on server
-                "agent_definitions": serialized_defs,
+                "agent_definitions": [],
                 # Include plugins to load on server
                 "plugins": [p.model_dump() for p in plugins] if plugins else None,
                 # Include hook_config for server-side hooks

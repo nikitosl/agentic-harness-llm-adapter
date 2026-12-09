@@ -22,10 +22,11 @@ from openhands.agent_server.experimental_features_router import (
 )
 from openhands.agent_server.models import StartConversationRequest
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.launch.finalize import LaunchRuntime, finalize
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 QA_FEATURE = ExperimentalFeatureDefinition(
@@ -165,7 +166,7 @@ def test_settings_saved_before_experimental_features_load_with_none_on():
 
 
 @pytest.mark.asyncio
-async def test_every_feature_is_listed_and_off(client):
+async def test_features_are_listed_and_off(client):
     response = await client.get("/api/settings/experimental")
 
     assert [(f["key"], f["enabled"]) for f in response.json()] == [
@@ -174,21 +175,20 @@ async def test_every_feature_is_listed_and_off(client):
         ("conversation_mentions", False),
         ("message_edits", False),
         ("factories", False),
-        ("projects", False),
         ("acp_questions", False),
     ]
 
 
 def test_feature_tools_follow_the_flags():
     assert experimental_feature_tools({}) == []
-    assert [t.name for t in experimental_feature_tools({"ask_user": True})] == [
-        "ask_user"
-    ]
     assert [
         t.name for t in experimental_feature_tools({"conversation_reactions": True})
     ] == [
         "react",
         "unreact",
+    ]
+    assert [t.name for t in experimental_feature_tools({"ask_user": True})] == [
+        "ask_user"
     ]
     assert [
         t.name for t in experimental_feature_tools({"conversation_mentions": True})
@@ -216,7 +216,7 @@ def test_acp_questions_give_no_tools():
 
 
 def test_finalize_lets_only_acp_agents_ask_through_forms():
-    agent = Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
     acp = ACPAgent(acp_command=["echo"])
 
     assert not finalize(acp, _runtime()).agent.acp_elicitation  # type: ignore[union-attr]
@@ -266,7 +266,7 @@ async def test_new_acp_conversations_ask_through_forms_only_while_on(
 
 def test_finalize_adds_feature_tools_to_openhands_agents_only():
     tools = experimental_feature_tools({"conversation_reactions": True})
-    agent = Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
     acp = ACPAgent(acp_command=["echo"])
 
     launched = finalize(agent, _runtime(), experimental_feature_tools=tools)
@@ -285,7 +285,7 @@ async def test_new_conversations_get_feature_tools_only_while_on(
 
     def request() -> StartConversationRequest:
         return StartConversationRequest(
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
             workspace=LocalWorkspace(working_dir=str(workspace)),
         )
 
@@ -349,7 +349,9 @@ async def test_a_runtime_takes_its_tools_from_the_host_switches(tmp_path, monkey
     ) as service:
         info, _ = await service.start_conversation(
             StartConversationRequest(
-                agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+                agent=FixtureAgent(
+                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
+                ),
                 workspace=LocalWorkspace(working_dir=str(workspace)),
             )
         )

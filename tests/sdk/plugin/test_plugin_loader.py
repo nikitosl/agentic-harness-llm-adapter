@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.context import AgentContext
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.hooks.config import HookDefinition, HookMatcher
@@ -17,6 +17,7 @@ from openhands.sdk.plugin import (
     load_plugins,
 )
 from openhands.sdk.skills import Skill
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -31,7 +32,7 @@ def mock_llm():
 @pytest.fixture
 def basic_agent(mock_llm):
     """Create a basic agent for testing."""
-    return Agent(
+    return FixtureAgent(
         llm=mock_llm,
         tools=[],
     )
@@ -43,7 +44,7 @@ def agent_with_context(mock_llm):
     context = AgentContext(
         skills=[Skill(name="existing-skill", content="Existing skill content")]
     )
-    return Agent(
+    return FixtureAgent(
         llm=mock_llm,
         tools=[],
         agent_context=context,
@@ -53,7 +54,7 @@ def agent_with_context(mock_llm):
 @pytest.fixture
 def agent_with_mcp(mock_llm):
     """Create an agent with existing MCP config."""
-    return Agent(
+    return FixtureAgent(
         llm=mock_llm,
         tools=[],
         mcp_config=coerce_mcp_config({"existing-server": {"command": "test"}}),

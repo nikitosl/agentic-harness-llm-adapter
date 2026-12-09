@@ -28,7 +28,6 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr
 
-from openhands.sdk import Agent
 from openhands.sdk.context import AgentContext, KeywordTrigger, Skill
 from openhands.sdk.context.condenser.llm_summarizing_condenser import (
     LLMSummarizingCondenser,
@@ -49,6 +48,7 @@ from openhands.sdk.tool import Tool, register_tool
 from openhands.tools.file_editor import FileEditorTool
 from openhands.tools.terminal import TerminalTool
 from tests.conftest import create_mock_litellm_response
+from tests.fixtures.agents import FixtureAgent
 
 
 pytestmark = pytest.mark.skipif(
@@ -61,7 +61,7 @@ register_tool("TerminalTool", TerminalTool)
 register_tool("FileEditorTool", FileEditorTool)
 
 
-class DifferentAgent(Agent):
+class DifferentAgent(FixtureAgent):
     pass
 
 
@@ -73,7 +73,7 @@ class RestoreLifecycle:
     persistence_base_dir: Path
     conversation_id: uuid.UUID | None = None
 
-    def create_conversation(self, agent: Agent) -> LocalConversation:
+    def create_conversation(self, agent: FixtureAgent) -> LocalConversation:
         return LocalConversation(
             agent=agent,
             workspace=self.workspace_dir,
@@ -86,7 +86,7 @@ class RestoreLifecycle:
         conversation.send_message(message)
         conversation.run()
 
-    def run_initial_session(self, agent: Agent) -> dict[str, Any]:
+    def run_initial_session(self, agent: FixtureAgent) -> dict[str, Any]:
         conversation = self.create_conversation(agent)
         try:
             self.conversation_id = conversation.id
@@ -110,7 +110,7 @@ class RestoreLifecycle:
     def write_base_state(self, payload: dict[str, Any]) -> None:
         self.base_state_path().write_text(json.dumps(payload))
 
-    def restore(self, agent: Agent) -> LocalConversation:
+    def restore(self, agent: FixtureAgent) -> LocalConversation:
         assert self.conversation_id is not None, "Call run_initial_session() first"
         return self.create_conversation(agent)
 
@@ -125,8 +125,8 @@ def _agent(
     include_default_tools: list[str] | None = None,
     temperature: float | None = None,
     reasoning_effort: str | None = None,
-    agent_type: type[Agent] = Agent,
-) -> Agent:
+    agent_type: type[FixtureAgent] = FixtureAgent,
+) -> FixtureAgent:
     llm_kwargs: dict[str, Any] = {
         "model": llm_model,
         "api_key": SecretStr("test-key"),

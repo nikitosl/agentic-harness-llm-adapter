@@ -3,21 +3,17 @@
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from openhands.sdk.subagent.load import (
     load_project_agents,
     load_user_agents,
 )
-from openhands.sdk.subagent.registry import (
-    _reset_registry_for_tests,
-)
 
 
-def setup_function() -> None:
-    _reset_registry_for_tests()
-
-
-def teardown_function() -> None:
-    _reset_registry_for_tests()
+@pytest.fixture(autouse=True)
+def isolated_user_agents_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / ".openhands"))
 
 
 def test_load_project_agents(tmp_path: Path) -> None:

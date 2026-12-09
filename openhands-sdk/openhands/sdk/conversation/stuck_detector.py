@@ -13,6 +13,7 @@ from openhands.sdk.event import (
     ObservationEvent,
 )
 from openhands.sdk.logger import get_logger
+from openhands.sdk.mcp.tool import MCPToolDefinition
 
 
 logger = get_logger(__name__)
@@ -346,13 +347,18 @@ class StuckDetector:
         return arguments
 
     def _tool_has_summary_param(self, tool_name: str) -> bool:
-        from openhands.sdk.agent.agent import _tool_has_summary_param
-
         try:
             tool = self.state.agent.tools_map.get(tool_name)
         except RuntimeError:
             return False
-        return tool is not None and _tool_has_summary_param(tool)
+        if tool is None:
+            return False
+        if "summary" in tool.action_type.model_fields:
+            return True
+        if isinstance(tool, MCPToolDefinition):
+            properties = tool.mcp_tool.input_schema.get("properties", {})
+            return "summary" in properties
+        return False
 
     def _is_stuck_repeating_action_error(
         self, last_actions: list[Event], last_observations: list[Event]

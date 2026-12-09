@@ -3,7 +3,7 @@
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import Agent, Conversation
+from openhands.sdk import Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import (
     _ALLOWED_TRANSITIONS,
@@ -14,6 +14,7 @@ from openhands.sdk.conversation.state import (
 from openhands.sdk.event import Event
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
 Status = ConversationExecutionStatus
@@ -23,7 +24,7 @@ Status = ConversationExecutionStatus
 def state(tmp_path) -> ConversationState:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
     conversation = Conversation(
-        agent=Agent(llm=llm, tools=[]), persistence_dir=str(tmp_path)
+        agent=FixtureAgent(llm=llm, tools=[]), persistence_dir=str(tmp_path)
     )
     assert isinstance(conversation, LocalConversation)
     return conversation._state

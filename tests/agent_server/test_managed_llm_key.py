@@ -27,7 +27,7 @@ from openhands.agent_server.managed_llm_key import (
     register_managed_llm_key_refresh,
 )
 from openhands.agent_server.models import StoredConversation
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.secret import (
     register_local_secret_resolver,
@@ -35,6 +35,7 @@ from openhands.sdk.secret import (
 )
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 MANAGED_BASE_URL = "https://llm-proxy.example/v1"
@@ -67,8 +68,8 @@ def _llm(
     )
 
 
-def _agent(llm: LLM) -> Agent:
-    return Agent(llm=llm, tools=[])
+def _agent(llm: LLM) -> FixtureAgent:
+    return FixtureAgent(llm=llm, tools=[])
 
 
 @contextmanager

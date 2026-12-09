@@ -32,7 +32,7 @@ from openhands.agent_server.models import (
     StoredConversation,
 )
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
-from openhands.sdk import LLM, Agent, AgentBase, AgentContext
+from openhands.sdk import LLM, AgentBase, AgentContext
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.conversation.request import AgentLaunchAdditions
 from openhands.sdk.conversation.state import (
@@ -48,15 +48,14 @@ from openhands.sdk.launch import (
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.profiles.agent_profile import (
     ACPAgentProfile,
-    OpenHandsAgentProfile,
 )
 from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.secret import StaticSecret
-from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
+from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills import Skill
-from openhands.sdk.tool import Tool
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 from tests.sdk.launch import fakes
 
 
@@ -82,20 +81,14 @@ def mock_conversation_service():
     return AsyncMock(spec=ConversationService)
 
 
-def _make_openhands_profile(**kwargs) -> OpenHandsAgentProfile:
-    return OpenHandsAgentProfile(
-        name="my-profile", revision=3, llm_profile_ref="default", **kwargs
-    )
-
-
 def _make_acp_profile(**kwargs) -> ACPAgentProfile:
     return ACPAgentProfile(
         name="acp-profile", revision=1, acp_server="claude-code", **kwargs
     )
 
 
-def _make_agent() -> Agent:
-    return Agent(llm=LLM(model="gpt-4o", usage_id="llm"), tools=[])
+def _make_agent() -> FixtureAgent:
+    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"), tools=[])
 
 
 _STORES_PATH = "openhands.agent_server.conversation_service.server_launch_stores"
@@ -175,16 +168,14 @@ def _profile_request(tmp_path, profile, **kwargs) -> StartConversationRequest:
 
 def _memory_on() -> PersistedSettings:
     return PersistedSettings(
-        agent_settings=OpenHandsAgentSettings(
-            agent_context=AgentContext(load_memory=True)
-        )
+        agent_settings=ACPAgentSettings(agent_context=AgentContext(load_memory=True))
     )
 
 
 _MEMORY_OFF = [
     pytest.param(
         PersistedSettings(
-            agent_settings=OpenHandsAgentSettings(agent_context=AgentContext())
+            agent_settings=ACPAgentSettings(agent_context=AgentContext())
         ),
         id="preference-off",
     ),
@@ -221,7 +212,7 @@ class TestStartConversationRequestValidation:
 
     def test_agent_settings_are_carried_to_the_server_unbuilt(self):
         req = StartConversationRequest(
-            agent_settings={"agent_kind": "openhands", "llm": {"model": "gpt-4o"}},
+            agent_settings={"agent_kind": "acp", "acp_model": "sample"},
             workspace=LocalWorkspace(working_dir="/tmp"),
         )
         assert req.agent is None
@@ -302,7 +293,7 @@ class TestStartConversationRequestValidation:
 class TestProfileLaunch:
     @pytest.mark.asyncio
     async def test_a_profile_launch_records_its_provenance(self, tmp_path):
-        profile = _make_openhands_profile(secret_refs=["GITHUB_TOKEN"])
+        profile = _make_acp_profile(secret_refs=["GITHUB_TOKEN"])
 
         stored, launched = await _start(
             tmp_path, _profile_request(tmp_path, profile), stores=fakes.stores(profile)
@@ -310,22 +301,20 @@ class TestProfileLaunch:
 
         assert stored.launched_agent_profile is not None
         assert stored.launched_agent_profile.agent_profile_id == profile.id
-        assert stored.launched_agent_profile.revision == 3
+        assert stored.launched_agent_profile.revision == profile.revision
         assert stored.launched_agent_profile.secret_refs == ["GITHUB_TOKEN"]
         assert launched.profile == stored.launched_agent_profile
 
     @pytest.mark.asyncio
     async def test_an_unknown_profile_is_not_found(self, tmp_path):
-        request = _profile_request(tmp_path, _make_openhands_profile())
+        request = _profile_request(tmp_path, _make_acp_profile())
 
         with pytest.raises(ProfileNotFound):
             await _start(tmp_path, request, stores=fakes.stores())
 
     @pytest.mark.asyncio
     async def test_dangling_references_fail_the_launch_together(self, tmp_path):
-        profile = OpenHandsAgentProfile(
-            name="p", llm_profile_ref="missing", mcp_server_refs=["mcp-server-x"]
-        )
+        profile = ACPAgentProfile(name="p", mcp_server_refs=["mcp-server-x"])
 
         with pytest.raises(UnresolvedProfileReferences) as exc_info:
             await _start(
@@ -334,73 +323,7 @@ class TestProfileLaunch:
                 stores=fakes.stores(profile),
             )
 
-        assert exc_info.value.llm_profile_ref == "missing"
         assert exc_info.value.mcp_server_refs == ["mcp-server-x"]
-
-    @pytest.mark.asyncio
-    async def test_the_profile_llm_streams(self, tmp_path):
-        """A client cannot set llm.stream on a profile's referenced LLM (#4014)."""
-        profile = _make_openhands_profile()
-        stored_llm = fakes.llm(stream=False)
-
-        _, launched = await _start(
-            tmp_path,
-            _profile_request(tmp_path, profile),
-            stores=fakes.stores(profile, llms={"default": stored_llm}),
-        )
-
-        assert isinstance(launched.agent, Agent)
-        assert launched.agent.llm.stream is True
-        assert stored_llm.stream is False
-
-    @pytest.mark.asyncio
-    async def test_the_profile_persona_reaches_the_launched_agent(self, tmp_path):
-        persona = "You only answer questions about this repository."
-        profile = _make_openhands_profile(persona=persona)
-
-        _, launched = await _start(
-            tmp_path, _profile_request(tmp_path, profile), stores=fakes.stores(profile)
-        )
-
-        assert isinstance(launched.agent, Agent)
-        assert launched.agent.persona == persona
-        assert launched.agent.static_system_message.startswith(persona)
-        assert "<SECURITY>" in launched.agent.static_system_message
-
-    @pytest.mark.parametrize(
-        ("browser", "expected"),
-        [
-            (True, {"terminal", "file_editor", "task_tracker", "browser_tool_set"}),
-            (False, {"terminal", "file_editor", "task_tracker"}),
-        ],
-    )
-    @pytest.mark.asyncio
-    async def test_default_tools_get_browser_when_this_runtime_can_run_it(
-        self, tmp_path, browser, expected
-    ):
-        profile = _make_openhands_profile()
-
-        _, launched = await _start(
-            tmp_path,
-            _profile_request(tmp_path, profile),
-            stores=fakes.stores(profile),
-            browser=browser,
-        )
-
-        assert {tool.name for tool in launched.agent.tools} == expected
-
-    @pytest.mark.asyncio
-    async def test_an_explicit_tool_list_is_never_amended(self, tmp_path):
-        profile = _make_openhands_profile(tools=[Tool(name="terminal")])
-
-        _, launched = await _start(
-            tmp_path,
-            _profile_request(tmp_path, profile),
-            stores=fakes.stores(profile),
-            browser=True,
-        )
-
-        assert [tool.name for tool in launched.agent.tools] == ["terminal"]
 
     @pytest.mark.asyncio
     async def test_an_acp_profile_launches_an_acp_agent_without_browser(self, tmp_path):
@@ -451,47 +374,9 @@ class TestProfileLaunch:
         assert [skill.name for skill in context.skills] == expected
 
     @pytest.mark.asyncio
-    async def test_a_per_launch_llm_override_is_used_and_recorded(self, tmp_path):
-        profile = _make_openhands_profile()
-        stores = fakes.stores(
-            profile, llms={"default": fakes.llm("slow"), "fast": fakes.llm("fast")}
-        )
-        request = _profile_request(
-            tmp_path,
-            profile,
-            agent_launch_additions=AgentLaunchAdditions(llm_profile_ref="fast"),
-        )
-
-        stored, launched = await _start(tmp_path, request, stores=stores)
-
-        assert isinstance(launched.agent, Agent)
-        assert launched.agent.llm.model == "fast"
-        assert stored.launched_agent_profile is not None
-        assert stored.launched_agent_profile.llm_profile_ref == "fast"
-
-    @pytest.mark.asyncio
-    async def test_a_profile_launch_has_a_fresh_timestamp(self, tmp_path):
-        profile = _make_openhands_profile()
-        before = datetime.now(UTC)
-
-        _, launched = await _start(
-            tmp_path, _profile_request(tmp_path, profile), stores=fakes.stores(profile)
-        )
-
-        context = launched.agent.agent_context
-        assert context is not None
-        assert isinstance(context.current_datetime, datetime)
-        assert context.current_datetime >= before
-
-    @pytest.mark.parametrize("agent_kind", ["openhands", "acp"])
-    @pytest.mark.asyncio
-    async def test_a_profile_launch_inherits_the_memory_preference(
-        self, tmp_path, agent_kind
-    ):
+    async def test_a_profile_launch_inherits_the_memory_preference(self, tmp_path):
         """Persistent memory is a global preference the profile cannot carry."""
-        profile = (
-            _make_acp_profile() if agent_kind == "acp" else _make_openhands_profile()
-        )
+        profile = _make_acp_profile()
 
         _, launched = await _start(
             tmp_path,
@@ -508,7 +393,7 @@ class TestProfileLaunch:
     async def test_a_profile_launch_leaves_memory_off_without_the_preference(
         self, tmp_path, persisted
     ):
-        profile = _make_openhands_profile()
+        profile = _make_acp_profile()
 
         _, launched = await _start(
             tmp_path,
@@ -534,7 +419,7 @@ async def _start_with_agent(
     tmp_path,
     persisted: PersistedSettings,
     *,
-    agent: Agent | None = None,
+    agent: FixtureAgent | None = None,
     agent_settings: dict[str, Any] | None = None,
     browser: bool = False,
 ) -> AgentBase:
@@ -551,8 +436,7 @@ async def _start_with_agent(
 
 
 _SETTINGS_PAYLOAD = {
-    "agent_kind": "openhands",
-    "llm": {"model": "gpt-4o", "usage_id": "llm"},
+    "agent_kind": "acp",
 }
 
 
@@ -594,12 +478,11 @@ class TestDirectAgentLaunch:
             tmp_path, persisted, agent_settings=_SETTINGS_PAYLOAD
         )
 
-        assert agent.agent_context is not None
-        assert agent.agent_context.load_memory is False
+        assert agent.agent_context is None or not agent.agent_context.load_memory
 
     @pytest.mark.asyncio
     async def test_the_memory_stamp_keeps_the_rest_of_the_context(self, tmp_path):
-        agent_with_context = Agent(
+        agent_with_context = FixtureAgent(
             llm=LLM(model="gpt-4o", usage_id="llm"),
             tools=[],
             agent_context=AgentContext(
@@ -642,7 +525,7 @@ class TestDirectAgentLaunch:
         assert context.current_datetime >= before
 
     @pytest.mark.asyncio
-    async def test_agent_settings_without_tools_get_the_runtime_default_set(
+    async def test_acp_agent_settings_keep_browser_with_the_external_agent(
         self, tmp_path
     ):
         agent = await _start_with_agent(
@@ -652,7 +535,7 @@ class TestDirectAgentLaunch:
             browser=True,
         )
 
-        assert "browser_tool_set" in {tool.name for tool in agent.tools}
+        assert "browser_tool_set" not in {tool.name for tool in agent.tools}
 
 
 # ---------------------------------------------------------------------------
@@ -841,7 +724,7 @@ class TestProfileSecretScope:
         self, tmp_path, secret_refs, expected
     ):
         """The filter runs on the request, so a client cannot widen the scope."""
-        profile = _make_openhands_profile(secret_refs=secret_refs)
+        profile = _make_acp_profile(secret_refs=secret_refs)
         request = _profile_request(
             tmp_path,
             profile,
@@ -875,7 +758,7 @@ class TestProfileSecretScope:
     async def test_mcp_servers_outside_the_profile_scope_are_not_attached(
         self, tmp_path
     ):
-        profile = _make_openhands_profile(mcp_server_refs=["kept"])
+        profile = _make_acp_profile(mcp_server_refs=["kept"])
         stores = fakes.stores(
             profile,
             mcp={
@@ -888,7 +771,7 @@ class TestProfileSecretScope:
             tmp_path, _profile_request(tmp_path, profile), stores=stores
         )
 
-        assert isinstance(launched.agent, Agent)
+        assert isinstance(launched.agent, ACPAgent)
         assert list(launched.agent.mcp_config) == ["kept"]
 
 

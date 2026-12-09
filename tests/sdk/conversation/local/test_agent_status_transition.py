@@ -21,10 +21,9 @@ import threading
 from collections.abc import Sequence
 from typing import ClassVar
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
-from openhands.sdk.event import MessageEvent
+from openhands.sdk.event import ActionEvent, MessageEvent, ObservationEvent
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.llm import ImageContent, Message, MessageToolCall, TextContent
 from openhands.sdk.testing import TestLLM
@@ -36,6 +35,7 @@ from openhands.sdk.tool import (
     ToolExecutor,
     register_tool,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 class StatusTransitionMockAction(Action):
@@ -94,6 +94,49 @@ class StatusTransitionTestTool(
         ]
 
 
+class StatusAgent(FixtureAgent):
+    """Drive the run loop with the scripted replies and single test tool below."""
+
+    def step(self, conversation, on_event, on_token=None):
+        assert isinstance(self.llm, TestLLM)
+        message = self.llm.completion(messages=[]).message
+        if not message.tool_calls:
+            on_event(MessageEvent(source="agent", llm_message=message))
+            conversation.state.transition(
+                ConversationExecutionStatus.FINISHED, "test reply"
+            )
+            return
+
+        call = message.tool_calls[0]
+        action = StatusTransitionMockAction.model_validate_json(call.arguments)
+        event = ActionEvent(
+            thought=[],
+            action=action,
+            tool_name=call.name,
+            tool_call=call,
+            tool_call_id=call.id,
+            llm_response_id=call.id,
+        )
+        on_event(event)
+        if conversation.confirmation_policy_active:
+            conversation.state.transition(
+                ConversationExecutionStatus.WAITING_FOR_CONFIRMATION,
+                "test confirmation",
+            )
+            return
+        tool = self.tools_map[call.name]
+        assert tool.executor is not None
+        observation = tool.executor(action, conversation)
+        on_event(
+            ObservationEvent(
+                observation=observation,
+                action_id=event.id,
+                tool_name=call.name,
+                tool_call_id=call.id,
+            )
+        )
+
+
 def test_execution_status_transitions_to_running_from_idle():
     """Test that agent status transitions to RUNNING when run() is called from IDLE."""
     status_during_execution: list[ConversationExecutionStatus] = []
@@ -109,7 +152,7 @@ def test_execution_status_transitions_to_running_from_idle():
             Message(role="assistant", content=[TextContent(text="Task completed")]),
         ]
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = Conversation(agent=agent)
 
     # Verify initial state is IDLE
@@ -177,7 +220,7 @@ def test_execution_status_is_running_during_execution_from_idle():
             Message(role="assistant", content=[TextContent(text="Task completed")]),
         ]
     )
-    agent = Agent(
+    agent = StatusAgent(
         llm=llm,
         tools=[Tool(name="test_tool")],
     )
@@ -233,7 +276,7 @@ def test_execution_status_transitions_to_running_from_paused():
             Message(role="assistant", content=[TextContent(text="Task completed")]),
         ]
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = Conversation(agent=agent)
 
     # Pause the conversation
@@ -282,7 +325,7 @@ def test_execution_status_transitions_from_waiting_for_confirmation():
         ]
     )
 
-    agent = Agent(llm=llm, tools=[Tool(name="test_tool")])
+    agent = StatusAgent(llm=llm, tools=[Tool(name="test_tool")])
     conversation = Conversation(agent=agent)
     conversation.set_confirmation_policy(AlwaysConfirm())
 
@@ -314,7 +357,7 @@ def test_execution_status_finished_to_idle_to_running():
             Message(role="assistant", content=[TextContent(text="Task completed")]),
         ]
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = Conversation(agent=agent)
 
     # First conversation - should end in FINISHED
@@ -343,7 +386,7 @@ def test_run_exits_immediately_when_already_finished():
             Message(role="assistant", content=[TextContent(text="Task completed")]),
         ]
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = Conversation(agent=agent)
 
     # Complete a task
@@ -374,7 +417,7 @@ def test_run_recovers_from_stuck():
     llm = TestLLM.from_messages(
         [Message(role="assistant", content=[TextContent(text="Recovered")])]
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = Conversation(agent=agent)
 
     # Seed a user message so the agent has context to work with
@@ -423,7 +466,7 @@ def test_run_resumes_after_detected_stuck():
             Message(role="assistant", content=[TextContent(text="Recovered")]),
         ]
     )
-    agent = Agent(llm=llm, tools=[Tool(name="test_tool")])
+    agent = StatusAgent(llm=llm, tools=[Tool(name="test_tool")])
     conversation = Conversation(agent=agent)
     conversation.send_message(
         Message(role="user", content=[TextContent(text="List files")])
@@ -448,7 +491,7 @@ def test_send_message_resets_stuck_to_idle():
     llm = TestLLM.from_messages(
         [Message(role="assistant", content=[TextContent(text="Done")])]
     )
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = Conversation(agent=agent)
 
     # Simulate stuck state
@@ -499,7 +542,7 @@ def test_execution_status_error_on_max_iterations():
             tool_call_message,  # Extra in case needed
         ]
     )
-    agent = Agent(llm=llm, tools=[Tool(name="test_tool")])
+    agent = StatusAgent(llm=llm, tools=[Tool(name="test_tool")])
     # Set max_iteration_per_run to 2 to quickly hit the limit
     conversation = Conversation(
         agent=agent,
@@ -562,7 +605,7 @@ def test_execution_status_finished_on_final_iteration():
             finish_message,  # iteration 3 (final) — agent finishes here
         ]
     )
-    agent = Agent(llm=llm, tools=[Tool(name="test_tool")])
+    agent = StatusAgent(llm=llm, tools=[Tool(name="test_tool")])
     conversation = Conversation(
         agent=agent,
         max_iteration_per_run=3,
@@ -613,7 +656,7 @@ def test_execution_status_error_on_max_budget(tmp_path):
         ],
     )
     llm = TestLLM.from_messages([tool_call_message] * 5)
-    agent = Agent(llm=llm, tools=[Tool(name="test_tool")])
+    agent = StatusAgent(llm=llm, tools=[Tool(name="test_tool")])
     # High iteration cap so the BUDGET is what stops the run.
     conversation = LocalConversation(
         agent=agent,
@@ -653,7 +696,7 @@ def test_finished_preserved_even_when_over_budget(tmp_path):
         role="assistant", content=[TextContent(text="Task completed")]
     )
     llm = TestLLM.from_messages([finish_message])
-    agent = Agent(llm=llm, tools=[])
+    agent = StatusAgent(llm=llm, tools=[])
     conversation = LocalConversation(
         agent=agent,
         workspace=str(tmp_path),
@@ -674,23 +717,6 @@ def test_finished_preserved_even_when_over_budget(tmp_path):
     assert not any(e.code == "MaxBudgetReached" for e in error_events)
 
 
-def test_agent_mark_conversation_finished(tmp_path):
-    """Agent._mark_conversation_finished directly sets FINISHED status."""
-    from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-
-    llm = TestLLM.from_messages([])
-    agent = Agent(llm=llm, tools=[])
-    conversation = LocalConversation(
-        agent=agent,
-        workspace=str(tmp_path),
-        visualizer=None,
-    )
-    conversation.state.execution_status = ConversationExecutionStatus.RUNNING
-
-    Agent._mark_conversation_finished(conversation.state)
-    assert conversation.state.execution_status == ConversationExecutionStatus.FINISHED
-
-
 async def test_arun_resumes_after_detected_stuck():
     """arun() resumes a detector-STUCK conversation the same way run() does."""
     test_tool = StatusTransitionTestTool.create(executor=StatusCheckingExecutor([]))[0]
@@ -702,7 +728,7 @@ async def test_arun_resumes_after_detected_stuck():
             Message(role="assistant", content=[TextContent(text="Recovered")]),
         ]
     )
-    agent = Agent(llm=llm, tools=[Tool(name="test_tool")])
+    agent = StatusAgent(llm=llm, tools=[Tool(name="test_tool")])
     conversation = Conversation(agent=agent)
     conversation.send_message(
         Message(role="user", content=[TextContent(text="List files")])

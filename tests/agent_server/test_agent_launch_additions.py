@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.models import StoredConversation
-from openhands.sdk import LLM, Agent, AgentContext
+from openhands.sdk import LLM, AgentContext
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.conversation.request import (
     AgentLaunchAdditions,
@@ -20,10 +20,11 @@ from openhands.sdk.conversation.state import (
     ConversationState,
 )
 from openhands.sdk.launch import LaunchRuntime, finalize
-from openhands.sdk.profiles import OpenHandsAgentProfile
+from openhands.sdk.profiles import ACPAgentProfile
 from openhands.sdk.skills import Skill
 from openhands.sdk.tool.client_tool import ClientToolSpec
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 from tests.sdk.launch import fakes
 
 
@@ -37,9 +38,9 @@ _CANVAS_UI = ClientToolSpec(
 )
 
 
-def _agent(suffix: str | None = None) -> Agent:
+def _agent(suffix: str | None = None) -> FixtureAgent:
     context = AgentContext(system_message_suffix=suffix) if suffix else None
-    return Agent(
+    return FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="llm"), tools=[], agent_context=context
     )
 
@@ -102,12 +103,7 @@ def test_launch_addition_uses_existing_acp_prompt_path():
 async def test_launch_additions_apply_after_agent_resolution(
     profile_launch, tmp_path, server_stores
 ):
-    profile = OpenHandsAgentProfile(
-        name="p",
-        llm_profile_ref="default",
-        tools=[],
-        system_message_suffix="PROFILE_BASELINE",
-    )
+    profile = ACPAgentProfile(name="p")
     raw_agent = _agent("PROFILE_BASELINE")
     additions = AgentLaunchAdditions(
         system_message_suffix_append=f"  {_RUNTIME_SERVICES}  ",
@@ -160,7 +156,11 @@ async def test_launch_additions_apply_after_agent_resolution(
     agent = captured["agent"]
     assert agent.agent_context is not None
     suffix = agent.agent_context.system_message_suffix
-    assert suffix == f"PROFILE_BASELINE\n\n{_RUNTIME_SERVICES}"
+    assert suffix == (
+        _RUNTIME_SERVICES
+        if profile_launch
+        else f"PROFILE_BASELINE\n\n{_RUNTIME_SERVICES}"
+    )
     assert [tool.name for tool in agent.tools] == ["canvas_ui_client"]
     assert stored.agent_launch_additions is None
     assert stored.client_tools == [_CANVAS_UI]
@@ -181,15 +181,15 @@ def _skill(name: str, content: str | None = None) -> Skill:
     return Skill(name=name, content=content or f"# {name}")
 
 
-def _agent_with(skills: list[Skill], disabled: list[str] | None = None) -> Agent:
-    return Agent(
+def _agent_with(skills: list[Skill], disabled: list[str] | None = None) -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="llm"),
         tools=[],
         agent_context=AgentContext(skills=skills, disabled_skills=disabled or []),
     )
 
 
-def _launched_skills(agent: Agent, skills: list[Skill]) -> dict[str, str]:
+def _launched_skills(agent: FixtureAgent, skills: list[Skill]) -> dict[str, str]:
     launched = finalize(
         agent, LaunchRuntime(), additions=AgentLaunchAdditions(skills=skills)
     ).agent
@@ -224,7 +224,7 @@ class TestLaunchSkills:
             ),
         ).agent
 
-        restored = Agent.model_validate(launched.model_dump(mode="json"))
+        restored = FixtureAgent.model_validate(launched.model_dump(mode="json"))
         assert restored.agent_context is not None
         assert [(s.name, s.content) for s in restored.agent_context.skills] == [
             ("docker", "# docker")
@@ -236,7 +236,7 @@ class TestLaunchSkills:
         ]
 
     def test_an_agent_without_a_context_still_receives_them(self):
-        agent = Agent(llm=LLM(model="gpt-4o", usage_id="llm"), tools=[])
+        agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"), tools=[])
         assert sorted(_launched_skills(agent, [_skill("docker")])) == ["docker"]
 
     def test_the_field_defaults_to_none(self):

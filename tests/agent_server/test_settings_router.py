@@ -22,12 +22,11 @@ from openhands.agent_server.persistence.models import _deep_merge
 from openhands.sdk.errors import LockTimeout
 from openhands.sdk.llm import LLM
 from openhands.sdk.llm.meta_profile_store import MetaProfile, MetaProfileStore
-from openhands.sdk.profiles import OpenHandsAgentProfile
+from openhands.sdk.profiles import ACPAgentProfile
 from openhands.sdk.settings import (
     AGENT_SETTINGS_SCHEMA_VERSION,
     CONVERSATION_SETTINGS_SCHEMA_VERSION,
     ACPAgentSettings,
-    OpenHandsAgentSettings,
 )
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import REDACTED_SECRET_VALUE
@@ -91,28 +90,8 @@ def test_get_agent_settings_schema():
     body = response.json()
     assert body["model_name"] == "AgentSettings"
 
-    section_keys = [section["key"] for section in body["sections"]]
-    assert "llm" in section_keys
-    assert "condenser" in section_keys
-    assert "verification" in section_keys
-
-    verification_section = next(
-        section for section in body["sections"] if section["key"] == "verification"
-    )
-    verification_field_keys = {field["key"] for field in verification_section["fields"]}
-    assert "verification.critic_enabled" in verification_field_keys
-    assert "confirmation_mode" not in verification_field_keys
-    assert "security_analyzer" not in verification_field_keys
-
-    # agent_context is curated: only the annotated load_memory field
-    # surfaces, never the raw context model.
-    assert "agent_context" in section_keys
-    agent_context_section = next(
-        section for section in body["sections"] if section["key"] == "agent_context"
-    )
-    assert [field["key"] for field in agent_context_section["fields"]] == [
-        "agent_context.load_memory"
-    ]
+    assert "acp" in {section["key"] for section in body["sections"]}
+    assert all(section["variant"] in (None, "acp") for section in body["sections"])
 
 
 def test_get_conversation_settings_schema():
@@ -213,12 +192,7 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
     assert loaded.schema_version == PERSISTED_SETTINGS_SCHEMA_VERSION
 
     assert loaded.agent_settings.schema_version == AGENT_SETTINGS_SCHEMA_VERSION
-    assert isinstance(loaded.agent_settings, OpenHandsAgentSettings)
-
-    assert loaded.agent_settings.agent_kind == "openhands"
-    assert loaded.agent_settings.llm.model == "legacy-model"
-    assert isinstance(loaded.agent_settings.llm.api_key, SecretStr)
-    assert loaded.agent_settings.llm.api_key.get_secret_value() == "sk-legacy-agent-key"
+    assert isinstance(loaded.agent_settings, ACPAgentSettings)
     assert loaded.conversation_settings.schema_version == (
         CONVERSATION_SETTINGS_SCHEMA_VERSION
     )
@@ -234,21 +208,8 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
     assert body["active_profile"] == "legacy-profile"
     agent_settings = body["agent_settings"]
     assert agent_settings["schema_version"] == AGENT_SETTINGS_SCHEMA_VERSION
-    assert agent_settings["agent_kind"] == "openhands"
-    assert agent_settings["llm"]["api_key"] == "sk-legacy-agent-key"
-    assert agent_settings["condenser"] == {
-        "enabled": False,
-        "condenser_kind": "llm_summarizing",
-        "max_size": 120,
-        "max_tokens": None,
-        "keep_first": 2,
-        "minimum_progress": 0.1,
-        "hard_context_reset_max_retries": 5,
-        "hard_context_reset_context_scaling": 0.8,
-    }
-    assert agent_settings["verification"]["critic_enabled"] is True
-    assert "confirmation_mode" not in agent_settings["verification"]
-    assert "security_analyzer" not in agent_settings["verification"]
+    assert agent_settings["agent_kind"] == "acp"
+    assert "llm" not in agent_settings
     servers = agent_settings["mcp_config"]
     assert servers["github"]["env"]["GITHUB_TOKEN"] == "ghp-legacy-mcp-token"
     assert servers["remote"]["auth"] == {
@@ -273,7 +234,7 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
     patch_response = client_with_settings.patch(
         "/api/settings",
         json={
-            "agent_settings_diff": {"llm": {"model": "post-migration-model"}},
+            "agent_settings_diff": {"acp_model": "post-migration-model"},
             "conversation_settings_diff": {"max_iterations": 84},
         },
     )
@@ -288,7 +249,7 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
     assert on_disk["schema_version"] == PERSISTED_SETTINGS_SCHEMA_VERSION
     assert on_disk["active_profile"] == "legacy-profile"
     assert on_disk["agent_settings"]["schema_version"] == AGENT_SETTINGS_SCHEMA_VERSION
-    assert on_disk["agent_settings"]["agent_kind"] == "openhands"
+    assert on_disk["agent_settings"]["agent_kind"] == "acp"
     assert on_disk["conversation_settings"]["max_iterations"] == 84
 
     response = client_with_settings.get(
@@ -296,8 +257,8 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["agent_settings"]["llm"]["model"] == "post-migration-model"
-    assert body["agent_settings"]["llm"]["api_key"] == "sk-legacy-agent-key"
+    assert body["agent_settings"]["acp_model"] == "post-migration-model"
+    assert "llm" not in body["agent_settings"]
     servers = body["agent_settings"]["mcp_config"]
     assert servers["github"]["env"]["GITHUB_TOKEN"] == "ghp-legacy-mcp-token"
     assert servers["remote"]["auth"] == {
@@ -394,8 +355,10 @@ def test_get_settings_without_header_redacts_secrets(
     cipher = Cipher(secret_key)
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    settings.agent_settings.llm.api_key = SecretStr("sk-test-secret-key")
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    settings.agent_settings.verification.critic_api_key = SecretStr(
+        "sk-test-secret-key"
+    )
     store.save(settings)
 
     response = client_with_settings.get("/api/settings")
@@ -403,9 +366,9 @@ def test_get_settings_without_header_redacts_secrets(
     assert response.status_code == 200
     body = response.json()
     # Secret should be redacted (Pydantic default behavior)
-    api_key = body["agent_settings"]["llm"]["api_key"]
+    api_key = body["agent_settings"]["verification"]["critic_api_key"]
     assert api_key == "**********"
-    assert body["llm_api_key_is_set"] is True
+    assert body["llm_api_key_is_set"] is False
 
 
 def test_get_settings_with_plaintext_header_exposes_secrets(
@@ -416,8 +379,10 @@ def test_get_settings_with_plaintext_header_exposes_secrets(
     cipher = Cipher(secret_key)
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    settings.agent_settings.llm.api_key = SecretStr("sk-test-secret-key")
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    settings.agent_settings.verification.critic_api_key = SecretStr(
+        "sk-test-secret-key"
+    )
     store.save(settings)
 
     response = client_with_settings.get(
@@ -427,7 +392,7 @@ def test_get_settings_with_plaintext_header_exposes_secrets(
     assert response.status_code == 200
     body = response.json()
     # Secret should be exposed
-    api_key = body["agent_settings"]["llm"]["api_key"]
+    api_key = body["agent_settings"]["verification"]["critic_api_key"]
     assert api_key == "sk-test-secret-key"
 
 
@@ -439,8 +404,10 @@ def test_get_settings_with_encrypted_header_encrypts_secrets(
     cipher = Cipher(secret_key)
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    settings.agent_settings.llm.api_key = SecretStr("sk-test-secret-key")
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    settings.agent_settings.verification.critic_api_key = SecretStr(
+        "sk-test-secret-key"
+    )
     store.save(settings)
 
     response = client_with_settings.get(
@@ -449,7 +416,7 @@ def test_get_settings_with_encrypted_header_encrypts_secrets(
 
     assert response.status_code == 200
     body = response.json()
-    api_key = body["agent_settings"]["llm"]["api_key"]
+    api_key = body["agent_settings"]["verification"]["critic_api_key"]
     # Should be encrypted (not plaintext, not redacted)
     assert api_key != "sk-test-secret-key"
     assert api_key != "**********"
@@ -589,8 +556,10 @@ def test_get_settings_with_true_header_treats_as_encrypted(
     cipher = Cipher(secret_key)
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    settings.agent_settings.llm.api_key = SecretStr("sk-test-secret-key")
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    settings.agent_settings.verification.critic_api_key = SecretStr(
+        "sk-test-secret-key"
+    )
     store.save(settings)
 
     response = client_with_settings.get(
@@ -599,7 +568,7 @@ def test_get_settings_with_true_header_treats_as_encrypted(
 
     assert response.status_code == 200
     body = response.json()
-    api_key = body["agent_settings"]["llm"]["api_key"]
+    api_key = body["agent_settings"]["verification"]["critic_api_key"]
     # Should be encrypted (not plaintext)
     assert api_key != "sk-test-secret-key"
     # Should be decryptable
@@ -621,22 +590,11 @@ def test_get_settings_with_invalid_header_returns_400(client_with_settings):
 # ── PATCH /api/settings tests ───────────────────────────────────────────
 
 
-def test_patch_settings_updates_llm_config(client_with_settings):
-    """PATCH /api/settings can update LLM configuration."""
+def test_patch_settings_rejects_builtin_llm_config(client_with_settings):
     response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {"llm": {"model": "gpt-4o", "api_key": "sk-new-key"}}
-        },
+        "/api/settings", json={"agent_settings_diff": {"llm": {"model": "old"}}}
     )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["agent_settings"]["schema_version"] == AGENT_SETTINGS_SCHEMA_VERSION
-    assert body["agent_settings"]["llm"]["model"] == "gpt-4o"
-    # Response should NOT expose secrets (no header)
-    assert body["agent_settings"]["llm"]["api_key"] == "**********"
-    assert body["llm_api_key_is_set"] is True
+    assert response.status_code == 422
 
 
 def test_patch_settings_updates_active_profile(client_with_settings):
@@ -685,7 +643,7 @@ def test_patch_settings_active_agent_profile_id_independent(client_with_settings
     ServerStores.from_config(Config()).llm_profiles.save(
         "fast-profile", LLM(model="gpt-4o-mini")
     )
-    profile = OpenHandsAgentProfile(name="mine", llm_profile_ref="fast-profile")
+    profile = ACPAgentProfile(name="mine", acp_server="codex")
     ServerStores.from_config(Config()).agent_profiles.save(profile)
 
     agent_id = str(profile.id)
@@ -713,31 +671,10 @@ def test_patch_settings_active_agent_profile_id_independent(client_with_settings
     assert refetch["active_profile"] == "fast-profile"
 
 
-def test_patch_settings_active_profile_applies_llm(client_with_settings):
-    """PATCH active_profile applies that profile's LLM (#4314)."""
-    ServerStores.from_config(Config()).llm_profiles.save(
-        "fast-profile", LLM(model="claude-haiku")
-    )
-
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={"active_profile": "fast-profile"},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["active_profile"] == "fast-profile"
-    assert body["agent_settings"]["llm"]["model"] == "claude-haiku"
-
-    refetch = client_with_settings.get("/api/settings").json()
-    assert refetch["active_profile"] == "fast-profile"
-    assert refetch["agent_settings"]["llm"]["model"] == "claude-haiku"
-
-
-def test_patch_settings_active_profile_applies_encrypted_api_key(
+def test_patch_settings_active_profile_keeps_encrypted_api_key_in_profile(
     client_with_settings, secret_key
 ):
-    """Applying a profile carries its at-rest-encrypted api_key through PATCH."""
+    """Selecting a profile must not copy its encrypted key to ACP settings."""
     cipher = Cipher(secret_key)
     ServerStores.from_config(Config()).llm_profiles.save(
         "secure-profile",
@@ -755,9 +692,9 @@ def test_patch_settings_active_profile_applies_encrypted_api_key(
     exposed = client_with_settings.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
     ).json()
-    assert exposed["agent_settings"]["llm"]["model"] == "claude-haiku"
-    assert exposed["agent_settings"]["llm"]["api_key"] == "sk-secret"
-    assert exposed["llm_api_key_is_set"] is True
+    assert exposed["active_profile"] == "secure-profile"
+    assert "llm" not in exposed["agent_settings"]
+    assert exposed["llm_api_key_is_set"] is False
 
 
 def test_patch_settings_active_profile_leaves_acp_settings_without_llm(
@@ -788,50 +725,6 @@ def test_patch_settings_active_profile_leaves_acp_settings_without_llm(
     assert "llm" not in body["agent_settings"]
 
 
-def test_patch_settings_active_profile_applies_llm_when_switching_to_openhands(
-    client_with_settings,
-):
-    ServerStores.from_config(Config()).llm_profiles.save(
-        "fast-profile", LLM(model="claude-haiku")
-    )
-    client_with_settings.patch(
-        "/api/settings", json={"agent_settings_diff": {"agent_kind": "acp"}}
-    )
-
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {"agent_kind": "openhands"},
-            "active_profile": "fast-profile",
-        },
-    )
-
-    assert response.status_code == 200
-    agent_settings = response.json()["agent_settings"]
-    assert agent_settings["agent_kind"] == "openhands"
-    assert agent_settings["llm"]["model"] == "claude-haiku"
-
-
-def test_patch_settings_switching_active_profile_updates_llm(client_with_settings):
-    """Switching active_profile re-applies the new profile's LLM."""
-    ServerStores.from_config(Config()).llm_profiles.save(
-        "profile-a", LLM(model="model-a")
-    )
-    ServerStores.from_config(Config()).llm_profiles.save(
-        "profile-b", LLM(model="model-b")
-    )
-
-    client_with_settings.patch("/api/settings", json={"active_profile": "profile-a"})
-    response = client_with_settings.patch(
-        "/api/settings", json={"active_profile": "profile-b"}
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["active_profile"] == "profile-b"
-    assert body["agent_settings"]["llm"]["model"] == "model-b"
-
-
 def test_patch_settings_active_profile_not_found_returns_404(client_with_settings):
     """PATCH active_profile with an unknown profile name 404s."""
     response = client_with_settings.patch(
@@ -843,28 +736,6 @@ def test_patch_settings_active_profile_not_found_returns_404(client_with_setting
 
     refetch = client_with_settings.get("/api/settings").json()
     assert refetch["active_profile"] is None
-
-
-def test_patch_settings_explicit_llm_diff_overrides_profile_autoload(
-    client_with_settings,
-):
-    """An explicit agent_settings_diff.llm overrides profile autoload."""
-    ServerStores.from_config(Config()).llm_profiles.save(
-        "fast-profile", LLM(model="claude-haiku")
-    )
-
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "active_profile": "fast-profile",
-            "agent_settings_diff": {"llm": {"model": "explicitly-chosen-model"}},
-        },
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["active_profile"] == "fast-profile"
-    assert body["agent_settings"]["llm"]["model"] == "explicitly-chosen-model"
 
 
 def test_patch_settings_rejects_malformed_active_agent_profile_id(client_with_settings):
@@ -904,7 +775,7 @@ def test_patch_settings_active_meta_profile_must_exist(
     assert response.json()["detail"] == "Meta-profile 'no-router' not found"
     body = client_with_settings.get("/api/settings").json()
     assert body["active_meta_profile"] is None
-    assert body["agent_settings"]["enable_classify_and_switch_llm_tool"] is False
+    assert "enable_classify_and_switch_llm_tool" not in body["agent_settings"]
 
     MetaProfileStore(base_dir=Path(temp_persistence_dir) / "meta-profiles").save(
         "router",
@@ -919,7 +790,7 @@ def test_patch_settings_active_meta_profile_must_exist(
         "/api/settings", json={"active_meta_profile": "router"}
     )
     assert response.status_code == 200
-    assert response.json()["active_meta_profile"] == "router"
+    assert response.json()["active_meta_profile"] is None
 
     response = client_with_settings.patch(
         "/api/settings", json={"active_meta_profile": None}
@@ -948,60 +819,6 @@ def test_existing_settings_load_with_null_active_agent_profile_id(
     body = response.json()
     assert body["active_profile"] == "legacy-profile"
     assert body["active_agent_profile_id"] is None
-
-
-def test_patch_settings_updates_condenser_config(client_with_settings):
-    """PATCH /api/settings can update condenser constructor settings."""
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "condenser": {
-                    "enabled": True,
-                    "condenser_kind": "llm_summarizing",
-                    "max_size": 120,
-                    "max_tokens": 56000,
-                    "keep_first": 3,
-                    "minimum_progress": 0.2,
-                    "hard_context_reset_max_retries": 7,
-                    "hard_context_reset_context_scaling": 0.6,
-                }
-            }
-        },
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["agent_settings"]["condenser"] == {
-        "enabled": True,
-        "condenser_kind": "llm_summarizing",
-        "max_size": 120,
-        "max_tokens": 56000,
-        "keep_first": 3,
-        "minimum_progress": 0.2,
-        "hard_context_reset_max_retries": 7,
-        "hard_context_reset_context_scaling": 0.6,
-    }
-
-
-def test_patch_settings_switches_condenser_variant(client_with_settings):
-    """PATCH /api/settings can switch to a different condenser settings variant."""
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "condenser": {
-                    "enabled": True,
-                    "condenser_kind": "no_op",
-                }
-            }
-        },
-    )
-
-    assert response.status_code == 200, response.text
-    assert response.json()["agent_settings"]["condenser"] == {
-        "enabled": True,
-        "condenser_kind": "no_op",
-    }
 
 
 def test_patch_settings_encrypts_mcp_env_and_headers_on_disk(
@@ -1392,7 +1209,7 @@ def test_patch_settings_misc_settings_does_not_clobber_agent_settings(
     """Writing only misc_settings must not reset agent_settings."""
     client_with_settings.patch(
         "/api/settings",
-        json={"agent_settings_diff": {"llm": {"model": "gpt-4o"}}},
+        json={"agent_settings_diff": {"acp_model": "gpt-4o"}},
     )
 
     response = client_with_settings.patch(
@@ -1401,7 +1218,7 @@ def test_patch_settings_misc_settings_does_not_clobber_agent_settings(
     )
 
     assert response.status_code == 200
-    assert response.json()["agent_settings"]["llm"]["model"] == "gpt-4o"
+    assert response.json()["agent_settings"]["acp_model"] == "gpt-4o"
 
 
 def test_persisted_settings_v1_loads_with_empty_misc_settings(
@@ -1415,7 +1232,7 @@ def test_persisted_settings_v1_loads_with_empty_misc_settings(
                 "schema_version": 1,
                 "agent_settings": {
                     "agent_kind": "openhands",
-                    "schema_version": AGENT_SETTINGS_SCHEMA_VERSION,
+                    "schema_version": 10,
                     "llm": {"model": "gpt-4o"},
                 },
                 "conversation_settings": {
@@ -1432,23 +1249,14 @@ def test_persisted_settings_v1_loads_with_empty_misc_settings(
 
 
 def test_patch_settings_deep_merges(client_with_settings):
-    """PATCH /api/settings deep-merges with existing settings."""
-    # First update: set model
-    client_with_settings.patch(
-        "/api/settings",
-        json={"agent_settings_diff": {"llm": {"model": "gpt-4o"}}},
-    )
-
-    # Second update: set api_key (should preserve model)
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={"agent_settings_diff": {"llm": {"api_key": "sk-test-key"}}},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["agent_settings"]["llm"]["model"] == "gpt-4o"
-    assert body["llm_api_key_is_set"] is True
+    for patch in ({"acp_model": "first"}, {"acp_effort": "high"}):
+        response = client_with_settings.patch(
+            "/api/settings", json={"agent_settings_diff": patch}
+        )
+        assert response.status_code == 200
+    settings = response.json()["agent_settings"]
+    assert settings["acp_model"] == "first"
+    assert settings["acp_effort"] == "high"
 
 
 def test_patch_settings_agent_context_load_memory_round_trips(client_with_settings):
@@ -1514,39 +1322,16 @@ def test_deep_merge_non_null_still_wins():
 def test_update_agent_settings_same_kind_merge() -> None:
     """Same-kind update deep-merges within the variant."""
     settings = PersistedSettings()
-    settings.update({"agent_settings_diff": {"llm": {"model": "gpt-4o"}}})
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    assert settings.agent_settings.llm.model == "gpt-4o"
-
-
-def test_update_agent_settings_kind_switch_replaces_fresh() -> None:
-    """Kind switch starts from fresh variant; old fields are not carried."""
-    settings = PersistedSettings()
-    settings.update({"agent_settings_diff": {"llm": {"model": "gpt-x"}}})
-
-    settings.update(
-        {"agent_settings_diff": {"agent_kind": "acp", "acp_server": "claude-code"}}
-    )
-
+    settings.update({"agent_settings_diff": {"acp_model": "gpt-4o"}})
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    assert settings.agent_settings.acp_server == "claude-code"
+    assert settings.agent_settings.acp_model == "gpt-4o"
 
 
 def test_update_agent_settings_switch_back_to_openhands() -> None:
-    """Switching back to openhands starts fresh; ACP fields are not leaked."""
-    from openhands.sdk.settings.model import OpenHandsAgentSettings
-
     settings = PersistedSettings()
-    settings.update(
-        {"agent_settings_diff": {"agent_kind": "acp", "acp_server": "gemini-cli"}}
-    )
-
-    settings.update(
-        {"agent_settings_diff": {"agent_kind": "openhands", "llm": {"model": "gpt-4o"}}}
-    )
-
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    assert settings.agent_settings.llm.model == "gpt-4o"
+    with pytest.raises(ValueError):
+        settings.update({"agent_settings_diff": {"agent_kind": "openhands"}})
+    assert settings.agent_settings.agent_kind == "acp"
 
 
 def test_update_agent_settings_null_unsets_optional_field() -> None:
@@ -1570,19 +1355,13 @@ def test_update_agent_settings_null_unsets_optional_field() -> None:
 
 
 def test_update_agent_settings_secret_survives_same_kind_merge() -> None:
-    """An existing api_key in agent_settings is preserved across a same-kind update."""
-    from pydantic import SecretStr
-
     settings = PersistedSettings()
     settings.update(
-        {"agent_settings_diff": {"llm": {"model": "gpt-4o", "api_key": "sk-SECRET"}}}
+        {"agent_settings_diff": {"verification": {"critic_api_key": "fixture"}}}
     )
-
-    settings.update({"agent_settings_diff": {"llm": {"temperature": 0.5}}})
-
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    assert isinstance(settings.agent_settings.llm.api_key, SecretStr)
-    assert settings.agent_settings.llm.api_key.get_secret_value() == "sk-SECRET"
+    settings.update({"agent_settings_diff": {"acp_model": "next"}})
+    key = settings.agent_settings.verification.critic_api_key
+    assert isinstance(key, SecretStr) and key.get_secret_value() == "fixture"
 
 
 def test_patch_settings_null_on_scalar_field_fails_loudly(client_with_settings):
@@ -1596,128 +1375,16 @@ def test_patch_settings_null_on_scalar_field_fails_loudly(client_with_settings):
     assert response.status_code == 422
 
 
-def test_patch_settings_switch_agent_kind_from_acp_to_openhands(
-    client_with_settings, temp_persistence_dir
-):
-    """PATCH /api/settings can switch from ACP to OpenHands.
-
-    When ``agent_kind`` changes, incompatible fields from the old variant
-    (like ``acp_command``) must not be merged into the new variant.
-    This is a variant replacement, not a field merge."""
-    acp = ACPAgentSettings(acp_command=["echo", "test"])
-    persisted = PersistedSettings(agent_settings=acp)
-    payload = persisted.model_dump(mode="json", context={"expose_secrets": "plaintext"})
-    _write_settings_file(temp_persistence_dir, payload)
-
-    get_response = client_with_settings.get("/api/settings")
-    seeded = get_response.json()["agent_settings"]
-    assert seeded["agent_kind"] == "acp"
-    assert "llm" not in seeded
-
-    # Switch to OpenHands, restating ``llm`` with a new model.
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "agent_kind": "openhands",
-                "llm": {"model": "claude-3-5-sonnet-20241022"},
-            }
-        },
-    )
-
-    # Should succeed — no validation error about leftover ACP-specific fields
-    assert response.status_code == 200
-    body = response.json()
-    assert body["agent_settings"]["agent_kind"] == "openhands"
-    # ACP-specific fields should not appear in the response
-    assert "acp_command" not in body["agent_settings"]
-    assert body["agent_settings"]["llm"]["model"] == "claude-3-5-sonnet-20241022"
-
-
-def test_patch_settings_switch_drops_shared_field_when_not_restated(
-    client_with_settings, temp_persistence_dir
-):
-    """A shared field (``llm``) set on the OLD variant is dropped on a kind
-    switch unless the caller restates it — it falls back to the new variant's
-    default rather than silently carrying over.
-
-    This pins the intentional "fresh start on the new variant" contract: a
-    kind switch is a variant replacement, so shared fields are not inherited.
-    Callers that want to preserve a shared field must include it in the switch
-    payload (see the sibling test, which restates ``llm``)."""
-    # Seed ACP settings stored before the v7 migration, with a non-default llm.
-    _write_settings_file(
-        temp_persistence_dir,
-        {
-            "agent_settings": {
-                "schema_version": 6,
-                "agent_kind": "acp",
-                "acp_command": ["echo", "test"],
-                "llm": {"model": "acp-only-model"},
-            }
-        },
-    )
-
-    # Switch to OpenHands WITHOUT restating llm.
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={"agent_settings_diff": {"agent_kind": "openhands"}},
-    )
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["agent_settings"]["agent_kind"] == "openhands"
-    # The ACP-seeded model is NOT carried over; llm falls back to the
-    # OpenHands variant's default model.
-    default_model = OpenHandsAgentSettings().llm.model
-    assert body["agent_settings"]["llm"]["model"] == default_model
-    assert body["agent_settings"]["llm"]["model"] != "acp-only-model"
-
-
-def test_patch_settings_switch_agent_kind_from_openhands_to_acp(client_with_settings):
-    """PATCH /api/settings can switch from OpenHands to ACP.
-
-    When switching to ACP, the new variant's required fields should be set
-    without interference from the old variant's fields."""
-    # Seed with OpenHands settings (default)
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "llm": {"model": "claude-3-5-sonnet-20241022"},
-            }
-        },
-    )
-    assert response.status_code == 200
-
-    # Switch to ACP
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "agent_kind": "acp",
-                "acp_command": ["echo", "hello"],
-            }
-        },
-    )
-
-    # Should succeed — no validation error about leftover OpenHands-specific fields
-    assert response.status_code == 200
-    body = response.json()
-    assert body["agent_settings"]["agent_kind"] == "acp"
-    assert body["agent_settings"]["acp_command"] == ["echo", "hello"]
-
-
 @pytest.mark.parametrize(
     ("seed", "switch"),
     [
         ({}, {"agent_kind": "acp", "acp_server": "codex"}),
         (
             {"agent_kind": "acp", "acp_server": "codex"},
-            {"agent_kind": "openhands"},
+            {"agent_kind": "acp", "acp_server": "opencode"},
         ),
     ],
-    ids=["openhands-to-acp", "acp-to-openhands"],
+    ids=["default-to-codex", "codex-to-opencode"],
 )
 def test_patch_settings_kind_switch_preserves_mcp_catalog(
     client_with_settings, seed, switch
@@ -1807,10 +1474,10 @@ def test_patch_settings_kind_switch_applies_mcp_patch(
         ({}, {"agent_kind": "acp", "acp_server": "codex"}),
         (
             {"agent_kind": "acp", "acp_server": "codex"},
-            {"agent_kind": "openhands"},
+            {"agent_kind": "acp", "acp_server": "opencode"},
         ),
     ],
-    ids=["openhands-to-acp", "acp-to-openhands"],
+    ids=["default-to-codex", "codex-to-opencode"],
 )
 def test_patch_settings_kind_switch_preserves_server_wide_settings(
     client_with_settings, temp_persistence_dir, seed, switch
@@ -1865,40 +1532,6 @@ def test_patch_settings_stores_critic_key_on_acp_settings(
     assert persisted["agent_kind"] == "acp"
     assert persisted["verification"]["critic_api_key"] == "typed-key"
     assert "typed-key" not in (temp_persistence_dir / "settings.json").read_text()
-
-
-def test_patch_settings_same_kind_restated_still_deep_merges(client_with_settings):
-    """Re-stating the current ``agent_kind`` is NOT a variant switch: the diff
-    must still deep-merge so unrelated fields survive.
-
-    ``new_kind != old_kind`` is False when the kind is restated, so the
-    deep-merge branch runs. This pins that a client which echoes back the
-    current ``agent_kind`` alongside an incremental edit does not accidentally
-    trigger a full variant replacement (which would reset sibling fields)."""
-    # Establish a model on the default OpenHands variant.
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={"agent_settings_diff": {"llm": {"model": "gpt-4o"}}},
-    )
-    assert response.status_code == 200
-
-    # Restate agent_kind=openhands while setting only the api_key. Because the
-    # kind is unchanged, this deep-merges and the model must be preserved.
-    response = client_with_settings.patch(
-        "/api/settings",
-        json={
-            "agent_settings_diff": {
-                "agent_kind": "openhands",
-                "llm": {"api_key": "sk-test-key"},
-            }
-        },
-    )
-    assert response.status_code == 200
-    body = response.json()
-    assert body["agent_settings"]["agent_kind"] == "openhands"
-    # The model set in the first PATCH survives — proving deep-merge ran.
-    assert body["agent_settings"]["llm"]["model"] == "gpt-4o"
-    assert body["llm_api_key_is_set"] is True
 
 
 def test_patch_settings_same_kind_merge_after_a_switch(client_with_settings):
@@ -2023,7 +1656,7 @@ def test_list_secrets_scoped_by_agent_profile(client_with_settings):
         )
     create = client_with_settings.post(
         "/api/agent-profiles/scoped",
-        json={"llm_profile_ref": "default", "secret_refs": ["ALLOWED"]},
+        json={"agent_kind": "acp", "secret_refs": ["ALLOWED"]},
     )
     assert create.status_code == 201
     profile_id = client_with_settings.get("/api/agent-profiles/scoped").json()[
@@ -2053,7 +1686,7 @@ def test_list_secrets_unloadable_agent_profile_is_400(
     agent-profile routes do, not an unhandled 500."""
     create = client_with_settings.post(
         "/api/agent-profiles/broken",
-        json={"llm_profile_ref": "default", "secret_refs": ["ALLOWED"]},
+        json={"agent_kind": "acp", "secret_refs": ["ALLOWED"]},
     )
     assert create.status_code == 201
     profile_id = client_with_settings.get("/api/agent-profiles/broken").json()[
@@ -2286,7 +1919,7 @@ def test_concurrent_patch_updates_preserve_data(client_with_settings):
     # Initialize settings
     client_with_settings.patch(
         "/api/settings",
-        json={"agent_settings_diff": {"llm": {"model": "initial-model"}}},
+        json={"agent_settings_diff": {"acp_model": "initial-model"}},
     )
 
     results = []
@@ -2297,7 +1930,7 @@ def test_concurrent_patch_updates_preserve_data(client_with_settings):
         try:
             response = client_with_settings.patch(
                 "/api/settings",
-                json={"agent_settings_diff": {"llm": {"model": model_name}}},
+                json={"agent_settings_diff": {"acp_model": model_name}},
             )
             return (model_name, response.status_code)
         except Exception as e:
@@ -2318,7 +1951,7 @@ def test_concurrent_patch_updates_preserve_data(client_with_settings):
     # Final state should be consistent (one of the model values)
     final_response = client_with_settings.get("/api/settings")
     assert final_response.status_code == 200
-    final_model = final_response.json()["agent_settings"]["llm"]["model"]
+    final_model = final_response.json()["agent_settings"]["acp_model"]
     # The final value should be one of the values we set (not corrupted)
     assert final_model.startswith("model-"), f"Unexpected model value: {final_model}"
 
@@ -2344,8 +1977,10 @@ def test_get_settings_encrypted_mode_without_cipher_returns_503(temp_persistence
     # Note: Without cipher, we need to manually create a settings file
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=None)
     settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    settings.agent_settings.llm.api_key = SecretStr("sk-test-secret-key")
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    settings.agent_settings.verification.critic_api_key = SecretStr(
+        "sk-test-secret-key"
+    )
     store.save(settings)
 
     # Now request encrypted mode - should fail because no cipher
@@ -2453,11 +2088,7 @@ def test_legacy_settings_backup_precedes_first_write(tmp_path):
     backup = tmp_path / "settings.json.pre-acp.bak"
     assert not backup.exists()
 
-    def switch_to_acp(settings):
-        settings.update({"agent_settings_diff": {"agent_kind": "acp"}})
-        return settings
-
-    store.update(switch_to_acp)
+    store.update(lambda settings: settings)
     assert backup.read_bytes() == original
     assert backup.stat().st_mode & 0o777 == 0o600
     assert json.loads(source.read_text())["agent_settings"]["agent_kind"] == "acp"
@@ -2472,7 +2103,5 @@ def test_legacy_settings_preserved_when_backup_cannot_be_created(tmp_path):
     (tmp_path / "settings.json.pre-acp.bak").mkdir()
 
     with pytest.raises(OSError):
-        FileSettingsStore(tmp_path).save(
-            PersistedSettings(agent_settings=ACPAgentSettings())
-        )
+        FileSettingsStore(tmp_path).update(lambda settings: settings)
     assert source.read_bytes() == original

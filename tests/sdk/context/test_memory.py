@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.context.memory import MEMORY_INDEX_RELPATH, load_memory
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture(autouse=True)
@@ -151,7 +151,7 @@ def test_load_memory_treats_unreadable_index_as_absent(
 _USER_MEMORY_RE = re.compile(r"\* User memory: `([^`]+)`")
 
 
-def _advertised_user_memory_dir(agent: Agent) -> Path:
+def _advertised_user_memory_dir(agent: FixtureAgent) -> Path:
     """The user-memory directory the agent is instructed to write to.
 
     Parsed out of the rendered static ``<MEMORY>`` block -- i.e. the exact text
@@ -165,8 +165,8 @@ def _advertised_user_memory_dir(agent: Agent) -> Path:
     return Path(match.group(1)).expanduser()
 
 
-def _memory_agent() -> Agent:
-    return Agent(
+def _memory_agent() -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="claude-sonnet-5-5", usage_id="memory-align"),
         tools=[],
         agent_context=AgentContext(load_memory=True),
@@ -256,7 +256,7 @@ def test_user_memory_line_absent_when_memory_disabled(
 ) -> None:
     """No user-memory directory is advertised unless memory is enabled."""
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "persistent"))
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="claude-sonnet-5-5", usage_id="memory-off"),
         tools=[],
         agent_context=AgentContext(load_memory=False),

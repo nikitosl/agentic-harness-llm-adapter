@@ -20,7 +20,6 @@ from uuid import uuid4
 
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.context.prompts.presets import create_registry
 from openhands.sdk.context.prompts.section import Platform, PromptContext, SecretInfo
@@ -46,6 +45,7 @@ from openhands.sdk.llm import LLM
 from openhands.sdk.skills import KeywordTrigger, Skill
 from openhands.sdk.utils.path import to_posix_path
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 from .test_prompt_snapshot import (
     DYNAMIC_CONTEXT,
@@ -224,7 +224,7 @@ def test_registry_dynamic_matches_legacy_with_secret_registry(tmp_path: Path) ->
     # get_dynamic_context(state) merges secrets from state.secret_registry -- the
     # <CUSTOM_SECRETS> path the bare dynamic_context property does not exercise.
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(llm=llm, tools=[], agent_context=DYNAMIC_CONTEXT)
+    agent = FixtureAgent(llm=llm, tools=[], agent_context=DYNAMIC_CONTEXT)
     state = ConversationState(
         id=uuid4(),
         agent=agent,
@@ -235,7 +235,10 @@ def test_registry_dynamic_matches_legacy_with_secret_registry(tmp_path: Path) ->
     additional = state.secret_registry.get_secret_infos()
     ctx = agent._build_prompt_context(additional_secret_infos=additional)
     registry = create_registry().build(ctx).dynamic or ""
-    legacy = agent.get_dynamic_context(state) or ""
+    legacy = (agent.agent_context or AgentContext()).get_system_message_suffix(
+        llm_model=agent.llm.model,
+        additional_secret_infos=state.secret_registry.get_secret_infos(),
+    ) or ""
     assert _canonical_gaps(registry) == _canonical_gaps(legacy)
 
 
@@ -455,7 +458,7 @@ def test_registry_dynamic_matches_legacy_with_available_skills() -> None:
         current_datetime="2025-01-01T00:00:00+00:00",
     )
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(llm=llm, tools=[], agent_context=agent_context)
+    agent = FixtureAgent(llm=llm, tools=[], agent_context=agent_context)
     ctx = agent._build_prompt_context()
     registry = create_registry().build(ctx).dynamic or ""
     assert "<SKILLS>" in registry
@@ -469,14 +472,14 @@ def test_build_prompt_context_formats_datetime_like_legacy() -> None:
     # (no seconds or offset), a pre-formatted string passes through unchanged. Both
     # paths share get_formatted_datetime(), so they stay byte-for-byte equal (#3683).
     dt = datetime(2025, 1, 1, 12, 34, 56, 789000, tzinfo=UTC)
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="claude-sonnet-5-5", usage_id="x"),
         tools=[],
         agent_context=AgentContext(current_datetime=dt),
     )
     assert agent._build_prompt_context().now == "2025-01-01T12:34"
 
-    agent_str = Agent(
+    agent_str = FixtureAgent(
         llm=LLM(model="claude-sonnet-5-5", usage_id="x"),
         tools=[],
         agent_context=AgentContext(current_datetime="2025-01-01T00:00:30+00:00"),
@@ -490,7 +493,9 @@ def test_registry_dynamic_matches_legacy_with_datetime_object() -> None:
     # rendered to the minute with no UTC offset.
     dt = datetime(2025, 1, 1, 12, 34, 56, 789000, tzinfo=UTC)
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(llm=llm, tools=[], agent_context=AgentContext(current_datetime=dt))
+    agent = FixtureAgent(
+        llm=llm, tools=[], agent_context=AgentContext(current_datetime=dt)
+    )
     ctx = agent._build_prompt_context()
     registry = create_registry().build(ctx).dynamic or ""
     assert "The current date and time is: 2025-01-01T12:34" in registry
@@ -504,7 +509,7 @@ def test_registry_dynamic_matches_legacy_no_context_secrets(tmp_path: Path) -> N
     # secrets one (#3683 QA). The datetime is a render-time `now()` each path stamps
     # independently, so mask that single line and assert the rest byte-for-byte.
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = Agent(llm=llm, tools=[])  # no agent_context
+    agent = FixtureAgent(llm=llm, tools=[])  # no agent_context
     state = ConversationState(
         id=uuid4(),
         agent=agent,
@@ -515,7 +520,10 @@ def test_registry_dynamic_matches_legacy_no_context_secrets(tmp_path: Path) -> N
 
     ctx = agent._build_prompt_context(additional_secret_infos=additional)
     registry = create_registry().build(ctx).dynamic or ""
-    legacy = agent.get_dynamic_context(state) or ""
+    legacy = (agent.agent_context or AgentContext()).get_system_message_suffix(
+        llm_model=agent.llm.model,
+        additional_secret_infos=state.secret_registry.get_secret_infos(),
+    ) or ""
 
     assert "<CURRENT_DATETIME>" in registry
     assert "<CUSTOM_SECRETS>" in registry

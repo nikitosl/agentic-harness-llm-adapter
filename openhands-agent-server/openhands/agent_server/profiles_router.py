@@ -14,7 +14,6 @@ from openhands.agent_server._secrets_exposure import (
     translate_missing_cipher,
 )
 from openhands.agent_server.dependencies import (
-    get_agent_profile_store,
     get_cipher,
     get_llm_profile_store,
     get_provider_connections_store,
@@ -43,13 +42,6 @@ from openhands.sdk.llm.llm_profile_store import (
     canonical_profile_name,
 )
 from openhands.sdk.logger import get_logger
-from openhands.sdk.profiles import (
-    ProfileReferenced,
-    delete_llm_profile,
-    rename_llm_profile,
-)
-from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
-from openhands.sdk.settings import OpenHandsAgentSettings
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import SecretDecryptionError
 from openhands.sdk.utils.redact import redact_text_secrets
@@ -428,7 +420,6 @@ async def validate_profile(
 def delete_profile(
     name: ProfileName,
     store: LLMProfileStore = Depends(get_llm_profile_store),
-    agent_store: AgentProfileStore = Depends(get_agent_profile_store),
     settings_store: FileSettingsStore = Depends(get_settings_store),
 ) -> ProfileMutationResponse:
     """Delete a saved profile (idempotent).
@@ -436,10 +427,7 @@ def delete_profile(
     Guarded by the agent-profile FK: returns 409 naming the referrers if any
     ``AgentProfile`` still cites this LLM profile via ``llm_profile_ref``.
     """
-    try:
-        delete_llm_profile(agent_store, store, name)
-    except ProfileReferenced as e:
-        raise Conflict(str(e))
+    store.delete(name)
     if _set_active_profile_if_matches(settings_store, name, None):
         logger.info(f"Cleared active_profile for deleted profile '{name}'")
     logger.info(f"Deleted profile '{name}'")
@@ -451,7 +439,6 @@ def rename_profile(
     name: ProfileName,
     body: RenameProfileRequest,
     store: LLMProfileStore = Depends(get_llm_profile_store),
-    agent_store: AgentProfileStore = Depends(get_agent_profile_store),
     settings_store: FileSettingsStore = Depends(get_settings_store),
 ) -> ProfileMutationResponse:
     """Rename a saved profile atomically.
@@ -464,7 +451,7 @@ def rename_profile(
     citing the old name is cascaded to the new name in lock-step.
     """
     try:
-        rename_llm_profile(agent_store, store, name, body.new_name)
+        store.rename(name, body.new_name)
     except FileNotFoundError:
         raise NotFound(f"Profile '{name}' not found")
     except FileExistsError:
@@ -488,7 +475,7 @@ class ActivateProfileResponse(BaseModel):
 
     name: str
     message: str
-    llm_applied: bool = True
+    llm_applied: bool = False
 
 
 @profiles_router.post("/{name}/activate", response_model=ActivateProfileResponse)
@@ -500,11 +487,7 @@ def activate_profile(
 ) -> ActivateProfileResponse:
     """Activate a saved LLM profile.
 
-    This endpoint:
-    1. Loads the named profile's LLM configuration
-    2. Applies it to the current OpenHands agent settings (updates
-       ``agent_settings.llm``); ACP settings have no LLM to update
-    3. Records the profile name as the active profile for frontend tracking
+    Verify that the profile can be loaded and record its name for the frontend.
 
     Returns 404 if the profile does not exist, and 409 if its stored key
     cannot be decrypted with the current cipher (saved under another
@@ -513,27 +496,14 @@ def activate_profile(
     Use ``GET /api/profiles`` to see which profile is currently active via
     the ``active_profile`` field.
     """
-    # Load the profile. ``load`` resolves any referenced provider connection
-    # (read-at-use), so the LLM applied to settings already carries the shared
-    # api_key / base_url; ``provider_connection_id`` is retained so a later
-    # rotation re-resolves on the next activation or launch.
-    # A dangling provider_connection_id raises ProviderConnectionNotFound (422).
     try:
-        llm = profile_store.load(name, cipher=cipher, strict=True)
+        profile_store.load(name, cipher=cipher, strict=True)
     except SecretDecryptionError as e:
         raise profile_key_mismatch(name, e)
     except FileNotFoundError:
         raise NotFound(f"Profile '{name}' not found")
 
-    llm_applied = False
-
     def apply_profile(settings: PersistedSettings) -> PersistedSettings:
-        nonlocal llm_applied
-        if isinstance(settings.agent_settings, OpenHandsAgentSettings):
-            settings.agent_settings = settings.agent_settings.model_copy(
-                update={"llm": llm}
-            )
-            llm_applied = True
         settings.active_profile = canonical_profile_name(name)
         return settings
 
@@ -553,10 +523,5 @@ def activate_profile(
     logger.info(f"Activated profile '{name}'")
     return ActivateProfileResponse(
         name=name,
-        message=(
-            f"Profile '{name}' activated and applied to current settings"
-            if llm_applied
-            else f"Profile '{name}' activated"
-        ),
-        llm_applied=llm_applied,
+        message=f"Profile '{name}' activated",
     )

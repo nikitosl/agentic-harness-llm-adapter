@@ -7,7 +7,6 @@ from unittest.mock import patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
@@ -17,6 +16,7 @@ from openhands.sdk.tool import Tool, register_tool
 from openhands.tools.terminal import TerminalTool
 from openhands.tools.terminal.definition import TerminalAction
 from openhands.tools.terminal.impl import TerminalExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 pytestmark = pytest.mark.skipif(
@@ -77,12 +77,12 @@ def tools() -> list[Tool]:
 
 
 @pytest.fixture
-def agent(llm: LLM, tools: list[Tool]) -> Agent:
-    return Agent(llm=llm, tools=tools)
+def agent(llm: LLM, tools: list[Tool]) -> FixtureAgent:
+    return FixtureAgent(llm=llm, tools=tools)
 
 
 @pytest.fixture
-def conversation(agent: Agent, tmp_path) -> LocalConversation:
+def conversation(agent: FixtureAgent, tmp_path) -> LocalConversation:
     return LocalConversation(agent, workspace=str(tmp_path))
 
 
@@ -96,17 +96,19 @@ def terminal_executor(conversation: LocalConversation) -> TerminalExecutor:
 
 
 @pytest.fixture
-def agent_no_bash(llm: LLM) -> Agent:
-    return Agent(llm=llm, tools=[])
+def agent_no_bash(llm: LLM) -> FixtureAgent:
+    return FixtureAgent(llm=llm, tools=[])
 
 
 @pytest.fixture
-def conversation_no_bash(agent_no_bash: Agent, tmp_path) -> LocalConversation:
+def conversation_no_bash(agent_no_bash: FixtureAgent, tmp_path) -> LocalConversation:
     return LocalConversation(agent_no_bash, workspace=str(tmp_path))
 
 
 def test_agent_configures_bash_tools_env_provider(
-    conversation: LocalConversation, terminal_executor: TerminalExecutor, agent: Agent
+    conversation: LocalConversation,
+    terminal_executor: TerminalExecutor,
+    agent: FixtureAgent,
 ):
     """Test that bash executor works with conversation secrets."""
     # Add secrets to conversation
@@ -198,7 +200,7 @@ def test_agent_without_bash_throws_warning(llm):
     # _configure_bash_tools_env_provider
     # Agent no longer logs warnings about missing bash tools
     # Creating conversation without bash tools should work fine
-    conversation = Conversation(agent=Agent(llm=llm, tools=[]))
+    conversation = Conversation(agent=FixtureAgent(llm=llm, tools=[]))
     assert conversation is not None
     conversation.close()
 
@@ -215,7 +217,7 @@ def test_agent_context_secrets_seeded_into_registry_at_init(llm, tmp_path):
     directly without going through create_request(), so agent_context.secrets
     would otherwise only be visible via the _start_acp_server() drain.
     """
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
         agent_context=AgentContext(
@@ -235,7 +237,7 @@ def test_request_secrets_win_over_agent_context_secrets_on_collision(llm, tmp_pa
 
     request.secrets is the canonical channel and must have higher priority.
     """
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
         agent_context=AgentContext(
@@ -255,7 +257,7 @@ def test_request_secrets_win_over_agent_context_secrets_on_collision(llm, tmp_pa
 
 def test_agent_context_and_request_secrets_are_merged(llm, tmp_path):
     """Non-conflicting keys from both channels appear in secret_registry."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
         agent_context=AgentContext(
@@ -274,7 +276,7 @@ def test_agent_context_and_request_secrets_are_merged(llm, tmp_path):
 
 def test_no_agent_context_does_not_raise(llm, tmp_path):
     """Conversation init succeeds when agent has no agent_context."""
-    agent = Agent(llm=llm, tools=[], agent_context=None)
+    agent = FixtureAgent(llm=llm, tools=[], agent_context=None)
     conv = LocalConversation(agent, workspace=str(tmp_path))
     try:
         assert conv.state.secret_registry.get_secret_value("NONEXISTENT") is None
@@ -283,7 +285,9 @@ def test_no_agent_context_does_not_raise(llm, tmp_path):
 
 
 def test_agent_secrets_integration_workflow(
-    conversation: LocalConversation, terminal_executor: TerminalExecutor, agent: Agent
+    conversation: LocalConversation,
+    terminal_executor: TerminalExecutor,
+    agent: FixtureAgent,
 ):
     """Test complete workflow of conversation secrets integration."""
 
@@ -329,7 +333,9 @@ def test_agent_secrets_integration_workflow(
 
 
 def test_mask_secrets(
-    conversation: LocalConversation, terminal_executor: TerminalExecutor, agent: Agent
+    conversation: LocalConversation,
+    terminal_executor: TerminalExecutor,
+    agent: FixtureAgent,
 ):
     """Test that bash executor masks secrets when conversation is passed."""
 
@@ -357,7 +363,9 @@ def test_mask_secrets(
 
 
 def test_mask_changing_secrets(
-    conversation: LocalConversation, terminal_executor: TerminalExecutor, agent: Agent
+    conversation: LocalConversation,
+    terminal_executor: TerminalExecutor,
+    agent: FixtureAgent,
 ):
     conversation.update_secrets(
         {
@@ -381,7 +389,9 @@ def test_mask_changing_secrets(
 
 
 def test_masking_persists(
-    conversation: LocalConversation, terminal_executor: TerminalExecutor, agent: Agent
+    conversation: LocalConversation,
+    terminal_executor: TerminalExecutor,
+    agent: FixtureAgent,
 ):
     dynamic_secret = MyChangingFailingDynamicSecretSource()
     conversation.update_secrets(
@@ -446,8 +456,11 @@ def test_update_secrets_appears_in_dynamic_context(conversation: LocalConversati
     )
 
     # Agent pulls secrets from state when building dynamic context
-    agent = cast(Agent, conversation.agent)
-    dynamic_context = agent.get_dynamic_context(conversation.state)
+    agent = cast(FixtureAgent, conversation.agent)
+    dynamic_context = (agent.agent_context or AgentContext()).get_system_message_suffix(
+        llm_model=agent.llm.model,
+        additional_secret_infos=conversation.state.secret_registry.get_secret_infos(),
+    )
 
     # Verify secrets appear in the dynamic context
     assert dynamic_context is not None
@@ -467,7 +480,7 @@ def test_secrets_merges_with_existing_context(llm: LLM, tmp_path):
             value=SecretStr("existing-value"), description="Pre-existing secret"
         ),
     }
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
         agent_context=AgentContext(
@@ -487,7 +500,10 @@ def test_secrets_merges_with_existing_context(llm: LLM, tmp_path):
     )
 
     # Agent should merge secrets from agent_context and registry
-    dynamic_context = agent.get_dynamic_context(conversation.state)
+    dynamic_context = (agent.agent_context or AgentContext()).get_system_message_suffix(
+        llm_model=agent.llm.model,
+        additional_secret_infos=conversation.state.secret_registry.get_secret_infos(),
+    )
 
     # Both secrets should appear in dynamic context
     assert dynamic_context is not None
@@ -523,15 +539,18 @@ def test_update_secrets_overrides_existing_secret(conversation: LocalConversatio
     )
 
     # Verify the secret was updated in dynamic context
-    agent = cast(Agent, conversation.agent)
-    dynamic_context = agent.get_dynamic_context(conversation.state)
+    agent = cast(FixtureAgent, conversation.agent)
+    dynamic_context = (agent.agent_context or AgentContext()).get_system_message_suffix(
+        llm_model=agent.llm.model,
+        additional_secret_infos=conversation.state.secret_registry.get_secret_infos(),
+    )
     assert dynamic_context is not None
     assert "New description" in dynamic_context
 
 
 def test_secrets_via_constructor_appear_in_prompt(llm: LLM, tmp_path):
     """Test that secrets passed via constructor appear in the prompt."""
-    agent = Agent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm, tools=[])
     secrets = {
         "CONSTRUCTOR_SECRET": StaticSecret(
             value=SecretStr("constructor-value"),
@@ -546,7 +565,10 @@ def test_secrets_via_constructor_appear_in_prompt(llm: LLM, tmp_path):
     assert "CONSTRUCTOR_SECRET" in secret_names
 
     # Verify secrets appear in dynamic context
-    dynamic_context = agent.get_dynamic_context(conversation.state)
+    dynamic_context = (agent.agent_context or AgentContext()).get_system_message_suffix(
+        llm_model=agent.llm.model,
+        additional_secret_infos=conversation.state.secret_registry.get_secret_infos(),
+    )
     assert dynamic_context is not None
     assert "CONSTRUCTOR_SECRET" in dynamic_context
     assert "Secret passed via constructor" in dynamic_context

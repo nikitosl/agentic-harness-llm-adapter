@@ -13,7 +13,6 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.event import (
     REACTION_EMOJI,
@@ -42,6 +41,7 @@ from openhands.tools.reaction import (
     UnreactTool,
 )
 from openhands.tools.reaction.impl import ReactionExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 def _llm() -> LLM:
@@ -146,7 +146,7 @@ def test_observations_have_no_follow_up_events_by_default():
 
 @pytest.fixture
 def conversation(tmp_path):
-    agent = Agent(llm=_llm(), tools=[Tool(name="react"), Tool(name="unreact")])
+    agent = FixtureAgent(llm=_llm(), tools=[Tool(name="react"), Tool(name="unreact")])
     conv = Conversation(agent=agent, workspace=str(tmp_path), callbacks=[])
     conv.send_message("Please look into the flaky test")
     return conv

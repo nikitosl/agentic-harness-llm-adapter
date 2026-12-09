@@ -9,9 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from datetime import datetime
 from typing import Annotated, Any, TypedDict
-from uuid import uuid4
 
 from pydantic import (
     BaseModel,
@@ -29,13 +27,11 @@ from openhands.sdk.marketplace import MarketplaceRegistration
 from openhands.sdk.settings import (
     AgentSettingsConfig,
     ConversationSettings,
-    OpenHandsAgentSettings,
     apply_agent_settings_diff,
     default_agent_settings,
     validate_agent_settings,
 )
 from openhands.sdk.utils.cipher import Cipher
-from openhands.sdk.utils.datetime import OpenHandsUUID, utc_now
 from openhands.sdk.utils.pydantic_secrets import SecretField, cipher_context
 
 
@@ -149,7 +145,7 @@ def _deep_merge(
     return result
 
 
-PERSISTED_SETTINGS_SCHEMA_VERSION = 7
+PERSISTED_SETTINGS_SCHEMA_VERSION = 8
 
 
 class MarketplaceSourceSettings(MarketplaceRegistration):
@@ -253,16 +249,8 @@ class PersistedSettings(BaseModel):
 
     @property
     def llm_api_key_is_set(self) -> bool:
-        """Check if an LLM API key is configured."""
-        if not isinstance(self.agent_settings, OpenHandsAgentSettings):
-            return False
-        raw = self.agent_settings.llm.api_key
-        if raw is None:
-            return False
-        secret_value = (
-            raw.get_secret_value() if isinstance(raw, SecretStr) else str(raw)
-        )
-        return bool(secret_value and secret_value.strip())
+        """ACP credentials are stored in the conversation secrets channel."""
+        return False
 
     @property
     def has_any_secret(self) -> bool:
@@ -448,8 +436,10 @@ class PersistedSettings(BaseModel):
           (retired tool switches folded into ``tools``).
         - **v6**: nested ``agent_settings`` advanced to schema v9
           (removed deprecated live input paths; persisted inputs still migrate).
-        - **v7** (current): nested ``agent_settings`` advanced to schema v10
+        - **v7**: nested ``agent_settings`` advanced to schema v10
           (MCP servers with neither ``command`` nor ``url`` are dropped).
+
+        - **v8**: nested agent settings migrate to the ACP-only schema v11.
 
         ``experimental_features`` was added within v7 without a bump: it is
         additive and defaults to empty. An older server ignores it and drops
@@ -697,59 +687,6 @@ class PersistedWorkspaces(BaseModel):
             )
         payload["schema_version"] = WORKSPACES_SCHEMA_VERSION
         return cls.model_validate(payload)
-
-
-# ── Projects ─────────────────────────────────────────────────────────────
-
-PROJECTS_SCHEMA_VERSION = 1
-
-
-class ProjectItem(BaseModel):
-    """A project: a named group of conversations led by a coordinator.
-
-    Membership is not stored here. A conversation belongs to a project when
-    its ``project`` tag holds the project's id. The coordinator's workers
-    get that tag when the coordinator starts them.
-    """
-
-    id: OpenHandsUUID = Field(default_factory=uuid4)
-    name: str = Field(..., min_length=1, max_length=256)
-    description: str = Field(default="", max_length=4096)
-    coordinator_conversation_id: OpenHandsUUID | None = Field(
-        default=None,
-        description=(
-            "The conversation the user mainly talks to about this project. "
-            "It is also a member of the project."
-        ),
-    )
-    worker_agent_profile_id: OpenHandsUUID | None = Field(
-        default=None,
-        description=(
-            "Agent profile for the conversations project members start. "
-            "Unset, they start from the user's active agent profile."
-        ),
-    )
-    created_at: datetime = Field(default_factory=utc_now)
-    updated_at: datetime = Field(default_factory=utc_now)
-
-
-class PersistedProjects(BaseModel):
-    schema_version: int = Field(default=PROJECTS_SCHEMA_VERSION)
-    projects: list[ProjectItem] = Field(default_factory=list)
-
-    @classmethod
-    def from_persisted(cls, data: Any) -> PersistedProjects:
-        if not isinstance(data, dict):
-            return cls.model_validate(data)
-        version = data.get("schema_version", PROJECTS_SCHEMA_VERSION)
-        if not isinstance(version, int):
-            raise ValueError("PersistedProjects schema_version must be an integer")
-        if version > PROJECTS_SCHEMA_VERSION:
-            raise ValueError(
-                f"PersistedProjects schema_version {version} is newer than "
-                f"supported {PROJECTS_SCHEMA_VERSION}"
-            )
-        return cls.model_validate({**data, "schema_version": PROJECTS_SCHEMA_VERSION})
 
 
 # ── Helper Functions ─────────────────────────────────────────────────────

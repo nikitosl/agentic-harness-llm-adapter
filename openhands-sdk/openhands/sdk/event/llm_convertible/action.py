@@ -19,7 +19,6 @@ from openhands.sdk.llm import (
     ThinkingBlock,
 )
 from openhands.sdk.security import risk
-from openhands.sdk.tool.builtins.finish import FinishAction
 from openhands.sdk.tool.schema import Action
 
 
@@ -109,8 +108,6 @@ class ActionEvent(LLMConvertibleEvent):
         action = self.action
         if action is None:
             return None
-        if isinstance(action, FinishAction):
-            return action.message
         if not _action_declares_message(action):
             return None
         message = cast(_MessageAction, action).message

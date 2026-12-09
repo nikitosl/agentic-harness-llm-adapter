@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 
 from openhands.agent_server.config import ACPSkillSourcing, Config
-from openhands.sdk import LLM, Agent, Conversation
+from openhands.sdk import LLM, Conversation
 from openhands.sdk.agent import ACPAgent, AgentBase
 from openhands.sdk.context import AgentContext
 from openhands.sdk.conversation.request import AgentLaunchAdditions
@@ -23,6 +23,7 @@ from openhands.sdk.launch import LaunchRuntime, finalize
 from openhands.sdk.marketplace.registration import MarketplaceRegistration
 from openhands.sdk.settings.model import validate_agent_settings
 from openhands.sdk.skills import Skill
+from tests.fixtures.agents import FixtureAgent
 
 
 AGENTS_MD_BODY = "sentinel-agents-md-body"
@@ -95,7 +96,7 @@ def test_acp_agent_clears_load_project_skills() -> None:
 
 def test_openhands_agent_keeps_load_project_skills() -> None:
     """The guard is ACP-only — a regular agent still loads project skills."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="agent"),
         tools=[],
         agent_context=AgentContext(load_project_skills=True),
@@ -161,7 +162,7 @@ def test_native_sourcing_clears_lazy_skill_sources() -> None:
 
 
 def test_native_sourcing_leaves_a_non_acp_agent_alone() -> None:
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="agent"),
         tools=[],
         agent_context=AgentContext(skills=[_managed_skill()]),

@@ -27,7 +27,6 @@ from openhands.agent_server.dependencies import (
     get_stores,
 )
 from openhands.agent_server.launch import (
-    can_probe_tools,
     server_launch_stores,
     target_launch_runtime,
 )
@@ -37,25 +36,17 @@ from openhands.agent_server.persistence import (
     ServerStores,
     run_store,
 )
-from openhands.agent_server.profiles_router import MAX_PROFILES, _has_api_key
 from openhands.sdk.errors import Conflict, NotFound, OperationFailed, Unprocessable
 from openhands.sdk.launch import preview_launch
-from openhands.sdk.llm import LLM
-from openhands.sdk.llm.llm_profile_store import (
-    ProfileLimitExceeded as LLMProfileLimitExceeded,
-)
 from openhands.sdk.logger import get_logger
 from openhands.sdk.profiles import (
-    SEED_PROFILE_NAME,
     ACPAgentProfile,
     AgentProfile,
     AgentProfileDiagnostics,
     AgentProfileInfo,
     AgentProfileListResponse,
     AgentProfileStore,
-    OpenHandsAgentProfile,
     ProfileLimitExceeded,
-    build_seed_profile,
     safe_validation_error_detail,
     save_profile_preserving_identity,
     validate_agent_profile,
@@ -64,7 +55,6 @@ from openhands.sdk.profiles.agent_profile_store import (
     PROFILE_NAME_PATTERN,
     canonical_profile_name,
 )
-from openhands.sdk.settings.model import apply_agent_settings_diff
 from openhands.sdk.utils.cipher import Cipher
 
 
@@ -133,109 +123,8 @@ class RenameAgentProfileRequest(BaseModel):
     )
 
 
-def _llm_has_real_config(llm: LLM) -> bool:
-    """True when ``llm`` carries real, user-provided configuration.
-
-    Distinguishes an already-working setup — a real API key, subscription auth,
-    or a custom endpoint — from bare SDK field defaults on a never-configured
-    account (``model="gpt-5.5"``, no ``api_key``). Only the former is worth
-    mirroring into a named ``default`` LLM profile; persisting the latter leaves
-    a keyless, non-functional "ghost" profile that the user never asked for and
-    that nothing ever cleans up (#4031).
-    """
-    if _has_api_key(llm):
-        return True
-    if llm.is_subscription or llm.auth_type == "subscription":
-        return True
-    if llm.base_url and llm.base_url.strip():
-        return True
-    return False
-
-
-def _seed_default_llm_profile(
-    llm: LLM, stores: ServerStores, cipher: Cipher | None
-) -> str:
-    """Mirror the live LLM config into a ``SEED_PROFILE_NAME`` LLM profile.
-
-    ``build_seed_profile`` falls back to the literal name ``SEED_PROFILE_NAME``
-    when no LLM profile is active, on the assumption that a profile by that
-    name exists — but nothing ever created one, so the seeded agent profile's
-    ``llm_profile_ref`` dangled from birth (#3933). Mirrors the cloud
-    ``SaasSettingsStore``'s legacy-LLM backfill: materialize the current
-    ``agent_settings.llm`` under that name so the reference resolves, unless a
-    profile is already stored there (never clobber it).
-
-    Only a *real, pre-existing* LLM config is persisted (``_llm_has_real_config``
-    — an API key, subscription auth, or a custom base_url), which is exactly the
-    legacy/cloud migration case the backfill exists for. On a fresh,
-    never-configured account the live LLM is untouched SDK defaults (keyless
-    ``gpt-5.5``); persisting *that* only litters the profile list with a keyless,
-    unusable ``default`` "ghost" profile (#4031), so we skip the save and leave
-    ``llm_profile_ref="default"`` as a soft/dangling ref — the canvas
-    "LLM not configured" banner and the legible launch-time error already cover
-    that state, and materialize reports it rather than raising: ``valid`` false,
-    ``llm_profile_resolved`` false and an ``errors`` entry
-    ``"LLM profile 'default' not found"``.
-
-    Existence is checked via ``load()``, not ``list()``: the store resolves a
-    name straight to a filesystem path, so on a case-insensitive filesystem
-    (macOS/Windows) a differently-cased ``Default`` profile already occupies
-    the ``default`` path even though it wouldn't case-sensitively match a
-    ``list()`` membership check — that mismatch would otherwise let ``save()``
-    silently clobber it.
-    """
-    llm_store = stores.llm_profiles
-    try:
-        llm_store.load(SEED_PROFILE_NAME, cipher=cipher)
-        return SEED_PROFILE_NAME
-    except FileNotFoundError:
-        pass
-    except ValueError:
-        # Something already occupies the name (e.g. corrupted/unparsable
-        # file) — never overwrite it; a broken ref surfaces at
-        # materialize/launch time instead.
-        logger.warning(
-            f"Default LLM profile '{SEED_PROFILE_NAME}' exists but "
-            "failed to load; leaving it as-is"
-        )
-        return SEED_PROFILE_NAME
-    if not _llm_has_real_config(llm):
-        # Never-configured account: don't persist a keyless ghost profile.
-        # Leave the ref soft/dangling; the banner + launch-time error handle
-        # it, and it resolves for real once the user saves a profile.
-        logger.info(
-            f"Skipping default LLM profile '{SEED_PROFILE_NAME}' seed: "
-            "no real LLM config yet (leaving llm_profile_ref as a soft ref)"
-        )
-        return SEED_PROFILE_NAME
-    try:
-        llm_store.save(
-            SEED_PROFILE_NAME,
-            llm,
-            include_secrets=True,
-            cipher=cipher,
-            max_profiles=MAX_PROFILES,
-        )
-        logger.info(f"Seeded default LLM profile '{SEED_PROFILE_NAME}'")
-    except LLMProfileLimitExceeded:
-        # Can't mirror the live LLM as a profile; the agent profile's
-        # llm_profile_ref will still dangle, but no worse than before.
-        logger.warning(
-            "Could not seed default LLM profile "
-            f"'{SEED_PROFILE_NAME}': profile limit reached"
-        )
-    return SEED_PROFILE_NAME
-
-
-def _ensure_active_profile(stores: ServerStores, cipher: Cipher | None) -> None:
-    """Keep ``active_agent_profile_id`` on a stored profile.
-
-    A missing or dangling pointer moves to ``default``, which is seeded from the
-    current ``agent_settings`` when absent, so every launch has a profile. When
-    ``default`` is unreadable or the store is too full to seed it, the first
-    other profile is activated instead. The lock spans the check, the seed and
-    the pointer write, so concurrent callers seed once and agree on the pointer.
-    """
+def _ensure_active_profile(stores: ServerStores) -> None:
+    """Keep a stored ACP profile active when one exists."""
     store = stores.agent_profiles
     settings_store = stores.settings
     with store.lock():
@@ -243,10 +132,17 @@ def _ensure_active_profile(stores: ServerStores, cipher: Cipher | None) -> None:
         active_id = settings.active_agent_profile_id
         if active_id is not None and store.name_for_id(active_id) is not None:
             return
-        target = _profile_to_activate(stores, settings, cipher)
-        if target is None:
+        target = next(
+            (
+                (p["name"], str(p["id"]))
+                for p in store.list_summaries()
+                if p["agent_kind"] == "acp" and p["id"]
+            ),
+            None,
+        )
+        if target is None and active_id is None:
             return
-        name, profile_id = target
+        name, profile_id = target or (None, None)
 
         def set_pointer(s: PersistedSettings) -> PersistedSettings:
             s.active_agent_profile_id = profile_id
@@ -256,63 +152,10 @@ def _ensure_active_profile(stores: ServerStores, cipher: Cipher | None) -> None:
         logger.info(f"Activated agent profile '{name}' (id={profile_id})")
 
 
-def _profile_to_activate(
-    stores: ServerStores, settings: PersistedSettings, cipher: Cipher | None
-) -> tuple[str, str] | None:
-    """Return the name and id of ``default``, seeding it if the store has room."""
+def active_agent_profile(stores: ServerStores) -> ACPAgentProfile | None:
+    """Return the selected ACP profile, or None if no ACP profile is saved."""
     store = stores.agent_profiles
-    try:
-        profile = store.load(SEED_PROFILE_NAME)
-        return profile.name, str(profile.id)
-    except FileNotFoundError:
-        try:
-            profile = _seed_default_profile(stores, settings, cipher)
-            return profile.name, str(profile.id)
-        except ProfileLimitExceeded:
-            pass
-    except ValueError:
-        logger.warning(
-            f"Agent profile '{SEED_PROFILE_NAME}' exists but failed to load; "
-            "leaving it as-is"
-        )
-    first = next(
-        (
-            s
-            for s in store.list_summaries()
-            if s["id"] and s["name"] != SEED_PROFILE_NAME
-        ),
-        None,
-    )
-    return (first["name"], str(first["id"])) if first else None
-
-
-def _seed_default_profile(
-    stores: ServerStores, settings: PersistedSettings, cipher: Cipher | None
-) -> OpenHandsAgentProfile | ACPAgentProfile:
-    active_llm_profile = settings.active_profile
-    # Falsy check (not `is None`): mirrors build_seed_profile's own
-    # `active_llm_profile or SEED_PROFILE_NAME` fallback. A stray empty
-    # string (e.g. a hand-edited/legacy settings.json, or a direct
-    # PersistedSettings(active_profile="") construction — the HTTP PATCH
-    # payload's pattern validator blocks "" but the stored field has no
-    # such constraint) is falsy there too, so the backfill must trigger
-    # on the same condition or the exact #3933 dangling ref reappears.
-    if not active_llm_profile and settings.agent_settings.agent_kind != "acp":
-        active_llm_profile = _seed_default_llm_profile(
-            settings.agent_settings.llm, stores, cipher
-        )
-    profile = build_seed_profile(settings.agent_settings, active_llm_profile)
-    stores.agent_profiles.save(profile, max_profiles=MAX_AGENT_PROFILES)
-    logger.info(f"Seeded default agent profile '{profile.name}' (id={profile.id})")
-    return profile
-
-
-def active_agent_profile(
-    stores: ServerStores, cipher: Cipher | None
-) -> OpenHandsAgentProfile | ACPAgentProfile | None:
-    """Return the active Agent Profile, activating ``default`` when none is."""
-    store = stores.agent_profiles
-    _ensure_active_profile(stores, cipher)
+    _ensure_active_profile(stores)
     settings = stores.settings.load_existing() or PersistedSettings()
     if settings.active_agent_profile_id is None:
         return None
@@ -320,7 +163,8 @@ def active_agent_profile(
     if name is None:
         return None
     try:
-        return store.load(name)
+        profile = store.load(name)
+        return profile if isinstance(profile, ACPAgentProfile) else None
     except FileNotFoundError:
         return None
 
@@ -342,24 +186,22 @@ def _summary_id_for_name(store: AgentProfileStore, name: str) -> str | None:
 )
 def list_agent_profiles(
     stores: ServerStores = Depends(get_stores),
-    cipher: Cipher | None = Depends(get_cipher),
 ) -> AgentProfileListResponse:
-    """List all stored agent profiles and the active pointer.
+    """List the stored ACP profiles and the active pointer.
 
-    Some profile is always active: with no valid pointer, ``default`` is
-    activated, and seeded from the current ``agent_settings`` when absent.
+    The first saved ACP profile is selected if the previous selection is unavailable.
     """
     settings_store = stores.settings
     settings = settings_store.load_existing() or PersistedSettings()
 
     store = stores.agent_profiles
-    _ensure_active_profile(stores, cipher)
+    _ensure_active_profile(stores)
     settings = settings_store.load_existing() or settings
 
     summaries = store.list_summaries()
 
     return AgentProfileListResponse(
-        profiles=[AgentProfileInfo(**s) for s in summaries],
+        profiles=[AgentProfileInfo(**s) for s in summaries if s["agent_kind"] == "acp"],
         active_agent_profile_id=settings.active_agent_profile_id,
     )
 
@@ -386,7 +228,7 @@ def get_agent_profile(
 
 def _validate_profile_payload(
     payload: dict[str, Any],
-) -> OpenHandsAgentProfile | ACPAgentProfile:
+) -> ACPAgentProfile:
     try:
         return validate_agent_profile(payload)
     except ValidationError as e:
@@ -449,15 +291,10 @@ def save_agent_profile(
 def delete_agent_profile(
     name: ProfileName,
     stores: ServerStores = Depends(get_stores),
-    cipher: Cipher | None = Depends(get_cipher),
 ) -> AgentProfileMutationResponse:
     """Delete a stored profile (idempotent).
 
-    If the deleted profile was the active one, ``default`` becomes active,
-    reseeded from the settings when it was the one deleted. If
-    ``agent_settings`` is itself left on a non-OpenHands variant, it is first
-    reset to default OpenHands agent settings so stale ACP configuration does
-    not outlive the profile it came from; server-wide settings are carried over.
+    If the selected profile was deleted, select another saved ACP profile if present.
     """
     store = stores.agent_profiles
     deleted_id = _summary_id_for_name(store, name)
@@ -474,9 +311,7 @@ def delete_agent_profile(
     if settings is not None and settings.active_agent_profile_id == deleted_id:
         cleared = False
 
-        def clear_pointer_and_reset_settings(
-            s: PersistedSettings,
-        ) -> PersistedSettings:
+        def clear_pointer(s: PersistedSettings) -> PersistedSettings:
             nonlocal cleared
             # Re-check under the settings lock: another request may have moved
             # the pointer since the read above.
@@ -484,21 +319,12 @@ def delete_agent_profile(
                 return s
             cleared = True
             s.active_agent_profile_id = None
-            prior_kind = s.agent_settings.agent_kind
-            if prior_kind != "openhands":
-                s.agent_settings = apply_agent_settings_diff(
-                    s.agent_settings, {"agent_kind": "openhands"}
-                )
-                logger.info(
-                    f"Reset agent_settings to default "
-                    f"(agent_settings was agent_kind='{prior_kind}')"
-                )
             return s
 
-        settings_store.update(clear_pointer_and_reset_settings)
+        settings_store.update(clear_pointer)
         if cleared:
             logger.info(f"Cleared active pointer for deleted profile '{name}'")
-            _ensure_active_profile(stores, cipher)
+            _ensure_active_profile(stores)
 
     logger.info(f"Deleted agent profile '{name}'")
     return AgentProfileMutationResponse(
@@ -549,10 +375,7 @@ def activate_agent_profile(
     ``/activate``, this does **not** write ``agent_settings`` (the
     creation-time-only contract). Returns 404 if no stored profile has that id.
     """
-    known_ids = {
-        str(s["id"]) for s in store.list_summaries() if s.get("id") is not None
-    }
-    if profile_id not in known_ids:
+    if store.name_for_id(profile_id) is None:
         raise NotFound(f"Agent profile with id '{profile_id}' not found")
 
     def set_pointer(settings: PersistedSettings) -> PersistedSettings:
@@ -610,6 +433,8 @@ async def materialize_agent_profile(
             raise NotFound(f"Agent profile '{name}' not found")
 
     settings = await run_store(stores.settings.load_existing) or PersistedSettings()
+    if not isinstance(profile, ACPAgentProfile):
+        raise Unprocessable("Only ACP agent profiles are supported")
     context = settings.agent_settings.agent_context
     return await asyncio.to_thread(
         lambda: preview_launch(
@@ -619,6 +444,5 @@ async def materialize_agent_profile(
             ),
             target_launch_runtime(config),
             load_memory=context is not None and context.load_memory,
-            check_usable=can_probe_tools(config),
         )
     )

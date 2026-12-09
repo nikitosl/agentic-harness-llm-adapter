@@ -9,7 +9,7 @@ from typing import ClassVar
 import pytest
 from pydantic import field_validator
 
-from openhands.sdk import Agent, Conversation, Tool
+from openhands.sdk import Conversation, Tool
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
@@ -28,6 +28,7 @@ from openhands.sdk.tool import (
     register_tool,
 )
 from openhands.tools.task_tracker import TaskTrackerTool
+from tests.fixtures.agents import FixtureAgent
 
 
 class LevelAction(Action):
@@ -119,7 +120,7 @@ def make_conversation(tmp_path):
 
     def create(messages, tools=(TaskTrackerTool.name,), **kwargs):
         llm = TestLLM.from_messages(messages)
-        agent = Agent(llm=llm, tools=[Tool(name=name) for name in tools])
+        agent = FixtureAgent(llm=llm, tools=[Tool(name=name) for name in tools])
         conv = Conversation(
             agent=agent,
             workspace=str(tmp_path),

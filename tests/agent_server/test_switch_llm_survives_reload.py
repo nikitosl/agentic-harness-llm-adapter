@@ -23,14 +23,15 @@ import pytest
 
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.models import StartConversationRequest
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _request(workspace_dir, model: str, usage_id: str) -> StartConversationRequest:
     return StartConversationRequest(
-        agent=Agent(llm=LLM(model=model, usage_id=usage_id), tools=[]),
+        agent=FixtureAgent(llm=LLM(model=model, usage_id=usage_id), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
         confirmation_policy=NeverConfirm(),
     )
@@ -108,6 +109,7 @@ async def test_runtime_switch_llm_survives_service_restart(tmp_path):
     async with ConversationService(conversations_dir=conversations_dir) as service2:
         reloaded = await service2.get_conversation(conv_id)
         assert reloaded is not None
+        assert isinstance(reloaded.agent, FixtureAgent)
         assert reloaded.agent.llm.model == "gpt-5-codex"
 
         event_service = await service2.get_event_service(conv_id)
@@ -147,7 +149,7 @@ async def test_switch_llm_preserves_unrelated_state_across_reload(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="primary"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="primary"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
         confirmation_policy=NeverConfirm(),
         tags={"client": "canvas", "kind": "regression"},
@@ -204,4 +206,5 @@ async def test_switch_llm_after_init_replaces_registered_usage_id(tmp_path):
         assert base_state["agent"]["llm"]["model"] == "gpt-5-codex"
         read_back = await service.get_conversation(conv_id)
         assert read_back is not None
+        assert isinstance(read_back.agent, FixtureAgent)
         assert read_back.agent.llm.model == "gpt-5-codex"

@@ -1,0 +1,7 @@
+{
+  "__expected__": {"agent_kind": "acp", "acp_server": "codex", "acp_model": "stored-model"},
+  "schema_version": 11,
+  "agent_kind": "acp",
+  "acp_server": "codex",
+  "acp_model": "stored-model"
+}

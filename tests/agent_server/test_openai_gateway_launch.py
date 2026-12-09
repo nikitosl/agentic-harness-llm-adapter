@@ -9,16 +9,16 @@ from openhands.agent_server.persistence import (
     ServerStores,
 )
 from openhands.sdk import LLM
-from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.request import StartConversationRequest
 from openhands.sdk.errors import DomainError
 from openhands.sdk.launch import ResolvedLaunch
-from openhands.sdk.profiles import ACPAgentProfile, OpenHandsAgentProfile
-from openhands.sdk.settings.model import ACPAgentSettings, OpenHandsAgentSettings
+from openhands.sdk.profiles import ACPAgentProfile
+from openhands.sdk.settings.model import ACPAgentSettings
 
 
 @pytest.fixture
 def config(tmp_path, monkeypatch) -> Config:
+    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "settings"))
     monkeypatch.setattr(
         "openhands.agent_server.launch.discover_profile_skills", lambda: []
     )
@@ -33,7 +33,7 @@ def config(tmp_path, monkeypatch) -> Config:
     return config
 
 
-def _activate(config: Config, profile: OpenHandsAgentProfile | ACPAgentProfile):
+def _activate(config: Config, profile: ACPAgentProfile):
     stores = ServerStores.from_config(config)
     stores.agent_profiles.save(profile)
     stores.settings.save(PersistedSettings(active_agent_profile_id=str(profile.id)))
@@ -62,18 +62,6 @@ def _launch(config: Config, request: StartConversationRequest) -> ResolvedLaunch
     return source
 
 
-def test_the_gateway_launches_an_openhands_profile_with_the_model_llm(config):
-    profile = OpenHandsAgentProfile(name="oh", llm_profile_ref="slow")
-    _activate(config, profile)
-
-    launched = _launch(config, _gateway_request(config, "openhands_fast"))
-
-    assert isinstance(launched.settings, OpenHandsAgentSettings)
-    assert launched.settings.llm.model == "fast-model"
-    assert launched.profile is not None
-    assert launched.profile.agent_profile_id == profile.id
-
-
 def test_the_gateway_launches_an_acp_profile_with_its_own_model(config):
     profile = ACPAgentProfile(name="acp", acp_server="claude-code")
     _activate(config, profile)
@@ -86,42 +74,15 @@ def test_the_gateway_launches_an_acp_profile_with_its_own_model(config):
     assert launched.profile.llm_profile_ref is None
 
 
-def test_without_an_active_profile_the_gateway_activates_default(config):
-    ServerStores.from_config(Config()).agent_profiles.save(
-        OpenHandsAgentProfile(name="inactive", llm_profile_ref="slow")
-    )
-    ServerStores.from_config(config).settings.save(
-        PersistedSettings(
-            agent_settings=OpenHandsAgentSettings(
-                agent_context=AgentContext(system_message_suffix="Global suffix.")
-            )
-        )
-    )
-
-    launched = _launch(config, _gateway_request(config, "openhands_fast"))
-
-    assert isinstance(launched.settings, OpenHandsAgentSettings)
-    assert launched.settings.llm.model == "fast-model"
-    assert launched.settings.agent_context.system_message_suffix == "Global suffix."
-    assert launched.profile is not None
-    assert launched.profile.llm_profile_ref == "fast"
-    default = ServerStores.from_config(Config()).agent_profiles.load("default")
-    assert launched.profile.agent_profile_id == default.id
-    settings = ServerStores.from_config(config).settings.load()
-    assert settings is not None
-    assert settings.active_agent_profile_id == str(default.id)
+def test_without_a_profile_the_gateway_requires_configuration(config):
+    with pytest.raises(DomainError) as exc_info:
+        _gateway_request(config, "openhands_fast")
+    assert status_for(exc_info.value) == 409
+    assert not ServerStores.from_config(config).agent_profiles.list()
 
 
-@pytest.mark.parametrize(
-    "profile",
-    [
-        OpenHandsAgentProfile(name="oh", llm_profile_ref="slow"),
-        ACPAgentProfile(name="acp", acp_server="claude-code"),
-    ],
-    ids=["openhands", "acp"],
-)
-def test_an_unknown_model_is_not_found_whatever_the_profile(config, profile):
-    _activate(config, profile)
+def test_an_unknown_gateway_model_is_not_found(config):
+    _activate(config, ACPAgentProfile(name="acp", acp_server="claude-code"))
 
     with pytest.raises(DomainError) as exc_info:
         _gateway_request(config, "openhands_missing")

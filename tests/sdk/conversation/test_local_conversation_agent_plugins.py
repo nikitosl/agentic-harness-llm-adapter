@@ -16,13 +16,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, Conversation
+from openhands.sdk import LLM, Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.plugin.format.agent_plugins_mcp import get_plugin_data_dir
 from openhands.sdk.utils.cipher import Cipher
+from tests.fixtures.agents import FixtureAgent
 
 
 FIXTURES = Path(__file__).parents[2] / "fixtures" / "plugins" / "agent_plugins"
@@ -78,8 +79,10 @@ def no_ambient_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def agent() -> Agent:
-    return Agent(llm=LLM(model="test/model", api_key=SecretStr("test-key")), tools=[])
+def agent() -> FixtureAgent:
+    return FixtureAgent(
+        llm=LLM(model="test/model", api_key=SecretStr("test-key")), tools=[]
+    )
 
 
 @pytest.fixture
@@ -90,7 +93,7 @@ def workspace(tmp_path: Path) -> Path:
 
 
 def conversation_with(
-    package: str, agent: Agent, workspace: Path, **kwargs
+    package: str, agent: FixtureAgent, workspace: Path, **kwargs
 ) -> LocalConversation:
     return LocalConversation(
         agent=agent,
@@ -108,7 +111,7 @@ def env_of(server: MCPServer) -> dict[str, str]:
 class TestSkills:
     """Skills from the portable layout reach the agent context."""
 
-    def test_skills_reach_the_agent_context(self, agent: Agent, workspace: Path):
+    def test_skills_reach_the_agent_context(self, agent: FixtureAgent, workspace: Path):
         conversation = conversation_with("full-package", agent, workspace)
 
         conversation._ensure_plugins_loaded()
@@ -118,7 +121,9 @@ class TestSkills:
         assert {"greet", "summarize"} <= names
         conversation.close()
 
-    def test_the_entry_command_arrives_as_a_skill(self, agent: Agent, workspace: Path):
+    def test_the_entry_command_arrives_as_a_skill(
+        self, agent: FixtureAgent, workspace: Path
+    ):
         """Our extension's commands become keyword-triggered skills."""
         conversation = conversation_with("full-package", agent, workspace)
 
@@ -130,7 +135,9 @@ class TestSkills:
         assert skills["full-package:report"].trigger is not None
         conversation.close()
 
-    def test_the_vendored_example_package_works(self, agent: Agent, workspace: Path):
+    def test_the_vendored_example_package_works(
+        self, agent: FixtureAgent, workspace: Path
+    ):
         """The official example plugin, end to end, from vendored bytes."""
         conversation = conversation_with("agent-plugins-example", agent, workspace)
 
@@ -144,7 +151,7 @@ class TestSkills:
         conversation.close()
 
     def test_the_conversation_factory_takes_the_same_path(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         conversation = Conversation(
             agent=agent,
@@ -162,7 +169,7 @@ class TestSkills:
         conversation.close()
 
     def test_a_manifest_only_package_configures_an_agent(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         """§6.2: absent component locations are not an error at this level either."""
         conversation = conversation_with("manifest-only", agent, workspace)
@@ -178,7 +185,7 @@ class TestSkills:
 class TestMCPServers:
     """``mcp.json`` servers reach actual tool creation, fully expanded."""
 
-    def test_servers_reach_tool_creation(self, agent: Agent, workspace: Path):
+    def test_servers_reach_tool_creation(self, agent: FixtureAgent, workspace: Path):
         created: dict[str, MCPServer] = {}
         conversation = conversation_with(
             "full-package",
@@ -196,7 +203,7 @@ class TestMCPServers:
         conversation.close()
 
     def test_placeholders_are_expanded_on_the_constructed_server(
-        self, agent: Agent, workspace: Path, plugin_data_root: Path
+        self, agent: FixtureAgent, workspace: Path, plugin_data_root: Path
     ):
         created: dict[str, MCPServer] = {}
         conversation = conversation_with(
@@ -221,7 +228,7 @@ class TestMCPServers:
         conversation.close()
 
     def test_the_declared_transport_reaches_the_tool_provider(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         """§7.2.1: the transport the entry declares is the one tools connect with."""
         created: dict[str, MCPServer] = {}
@@ -239,7 +246,7 @@ class TestMCPServers:
         conversation.close()
 
     def test_placeholders_are_left_untouched_elsewhere(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         """Command, env keys, URL and headers carry no expansion (§9.2).
 
@@ -274,7 +281,7 @@ class TestMCPServers:
 class TestClientExtension:
     """``dev.openhands`` components are applied to the conversation."""
 
-    def test_hooks_reach_the_hook_processor(self, agent: Agent, workspace: Path):
+    def test_hooks_reach_the_hook_processor(self, agent: FixtureAgent, workspace: Path):
         conversation = conversation_with("full-package", agent, workspace)
         processor = MagicMock()
         processor.on_event = MagicMock()
@@ -292,7 +299,7 @@ class TestClientExtension:
         ]
         conversation.close()
 
-    def test_agents_are_registered(self, agent: Agent, workspace: Path):
+    def test_agents_are_registered(self, agent: FixtureAgent, workspace: Path):
         conversation = conversation_with("full-package", agent, workspace)
 
         with patch(
@@ -305,7 +312,7 @@ class TestClientExtension:
         conversation.close()
 
     def test_agents_are_registered_with_the_conversation_cipher(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         """Plugin agents can decrypt the LLM profiles they name."""
         cipher = Cipher("plugin-profile-key")
@@ -326,7 +333,7 @@ class TestFailureBoundaries:
     """A package's broken parts stay broken alone, or stop the plugin entirely."""
 
     def test_broken_entries_do_not_stop_the_conversation(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         created: dict[str, MCPServer] = {}
         conversation = conversation_with(
@@ -352,7 +359,7 @@ class TestFailureBoundaries:
         ],
     )
     def test_a_rejected_package_stops_the_conversation(
-        self, agent: Agent, workspace: Path, package: str, message: str
+        self, agent: FixtureAgent, workspace: Path, package: str, message: str
     ):
         """A rejected plugin is not silently dropped: attaching it is an error."""
         conversation = conversation_with(package, agent, workspace)
@@ -364,7 +371,7 @@ class TestFailureBoundaries:
         conversation.close()
 
     def test_a_disabled_mcp_component_still_yields_skills(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         """An ``mcp.json`` targeting another version disables MCP, not the plugin."""
         created: dict[str, MCPServer] = {}
@@ -385,7 +392,7 @@ class TestFailureBoundaries:
         conversation.close()
 
     def test_components_outside_the_fixed_locations_never_reach_the_agent(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         """The Claude Code layout at the root contributes nothing here."""
         conversation = conversation_with("wrong-locations", agent, workspace)
@@ -402,7 +409,7 @@ class TestFailureBoundaries:
         conversation.close()
 
     def test_non_fatal_manifest_violations_still_configure_the_agent(
-        self, agent: Agent, workspace: Path
+        self, agent: FixtureAgent, workspace: Path
     ):
         conversation = conversation_with("non-fatal-manifest", agent, workspace)
 

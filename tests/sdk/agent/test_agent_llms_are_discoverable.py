@@ -1,7 +1,8 @@
 from pydantic import Field
 
-from openhands.sdk import LLM, Agent, LLMSummarizingCondenser
+from openhands.sdk import LLM, LLMSummarizingCondenser
 from openhands.sdk.llm.router import MultimodalRouter
+from tests.fixtures.agents import FixtureAgent
 
 
 def check_usage_id_exists(usage_id: str, llms: list[LLM]):
@@ -12,7 +13,7 @@ def check_usage_id_exists(usage_id: str, llms: list[LLM]):
 # Define CustomAgent at module level to avoid "local class not supported" error
 # during serialization tests. Local classes (defined inside functions) cannot be
 # deserialized because they may not exist at deserialization time.
-class CustomAgentWithRouters(Agent):
+class CustomAgentWithRouters(FixtureAgent):
     """Custom agent with additional LLM routers for testing LLM discovery."""
 
     model_routers: list[LLM] = Field(default_factory=list)
@@ -20,7 +21,7 @@ class CustomAgentWithRouters(Agent):
 
 def test_automatic_llm_discovery():
     llm_usage_id = "main-agent"
-    agent = Agent(llm=LLM(model="test-model", usage_id=llm_usage_id))
+    agent = FixtureAgent(llm=LLM(model="test-model", usage_id=llm_usage_id))
 
     llms = list(agent.get_all_llms())
     assert len(llms) == 1
@@ -35,7 +36,7 @@ def test_automatic_llm_discovery_for_multiple_llms():
         llm=LLM(model="test-model", usage_id=condenser_usage_id)
     )
 
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="test-model", usage_id=llm_usage_id), condenser=condenser
     )
 
@@ -89,7 +90,7 @@ def test_automatic_llm_discovery_with_multimodal_router():
     )
 
     # Create agent with the router
-    agent = Agent(llm=multimodal_router)
+    agent = FixtureAgent(llm=multimodal_router)
 
     # Get all LLMs and verify they are discovered
     llms = list(agent.get_all_llms())
@@ -118,7 +119,7 @@ def test_automatic_llm_discovery_with_llm_as_base_class():
         raw_llm=raw_llm,
     )
 
-    agent = Agent(llm=new_llm)
+    agent = FixtureAgent(llm=new_llm)
     llms = list(agent.get_all_llms())
 
     assert len(llms) == 3

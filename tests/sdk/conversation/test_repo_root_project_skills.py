@@ -3,17 +3,17 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.event import SystemPromptEvent
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.skills import Skill, load_project_skills
 from openhands.sdk.testing import TestLLM
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent(agent_context: AgentContext) -> Agent:
-    return Agent(
+def _agent(agent_context: AgentContext) -> FixtureAgent:
+    return FixtureAgent(
         llm=TestLLM.from_messages(
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",
@@ -52,7 +52,7 @@ def test_system_prompt_includes_repo_root_agents_md_when_workdir_is_subdir(
         current_datetime="2026-01-01T00:00:00Z",
     )
 
-    agent = Agent(
+    agent = FixtureAgent(
         llm=TestLLM.from_messages(
             [
                 Message(

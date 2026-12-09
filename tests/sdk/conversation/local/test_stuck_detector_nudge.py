@@ -3,7 +3,6 @@
 from collections.abc import Sequence
 from typing import ClassVar
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -18,6 +17,7 @@ from openhands.sdk.tool import (
     ToolExecutor,
     register_tool,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 class _AlwaysErrorAction(Action):
@@ -76,7 +76,7 @@ def _make_conversation(
         "always_error_tool", _AlwaysErrorTool.create(executor=_AlwaysErrorExecutor())[0]
     )
     llm = TestLLM.from_messages(scripted_messages)
-    agent = Agent(llm=llm, tools=[Tool(name="always_error_tool")])
+    agent = FixtureAgent(llm=llm, tools=[Tool(name="always_error_tool")])
     conversation = Conversation(agent=agent)
     assert isinstance(conversation, LocalConversation)
     return conversation

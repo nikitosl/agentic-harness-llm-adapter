@@ -10,77 +10,28 @@ See epic #3713 for the resolution model.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import (
     BaseModel,
     ConfigDict,
-    Discriminator,
     Field,
-    Tag,
     TypeAdapter,
     ValidationError,
-    field_validator,
-    model_validator,
 )
 
 from openhands.sdk.settings.model import (
     ACPServerKind,
     AgentKind,
-    CondenserSettingsConfig,
-    CriticMode,
-    LLMSummarizingCondenserSettings,
-    VerificationSettings,
 )
-from openhands.sdk.tool import Tool
 from openhands.sdk.tool.defaults import (
     drop_retired_tool_switches,
     fold_retired_tool_switches,
-    merge_duplicate_tools,
-    reject_builtin_params,
 )
 
 
 AGENT_PROFILE_SCHEMA_VERSION = 4
-
-
-class ProfileVerificationSettings(BaseModel):
-    """Secret-free critic/refinement policy for a profile.
-
-    The non-credential subset of
-    :class:`~openhands.sdk.settings.model.VerificationSettings`: ``critic_api_key``
-    is omitted so the profile holds no secret. The critic reuses the resolved
-    LLM profile's key (the existing ``critic_api_key=None`` behavior).
-    """
-
-    critic_enabled: bool = False
-    critic_mode: CriticMode = "finish_and_message"
-    enable_iterative_refinement: bool = False
-    critic_threshold: float = Field(default=0.6, ge=0.0, le=1.0)
-    max_refinement_iterations: int = Field(default=3, ge=1)
-    critic_server_url: str | None = None
-    critic_model_name: str | None = None
-
-
-def build_profile_verification(
-    v: VerificationSettings,
-) -> ProfileVerificationSettings:
-    """Project the secret-free subset of ``VerificationSettings`` onto a profile.
-
-    Drops ``critic_api_key`` — the profile is secret-free; the critic reuses the
-    resolved LLM profile's key. Hoisted from the agent-server router so the
-    local and cloud seeds build verification identically.
-    """
-    return ProfileVerificationSettings(
-        critic_enabled=v.critic_enabled,
-        critic_mode=v.critic_mode,
-        enable_iterative_refinement=v.enable_iterative_refinement,
-        critic_threshold=v.critic_threshold,
-        max_refinement_iterations=v.max_refinement_iterations,
-        critic_server_url=v.critic_server_url,
-        critic_model_name=v.critic_model_name,
-    )
 
 
 class ProfileSandboxSettings(BaseModel):
@@ -109,7 +60,7 @@ class AgentProfileInfo(BaseModel):
 
     id: str | None = None
     name: str
-    agent_kind: str = "openhands"
+    agent_kind: str = "acp"
     revision: int | None = None
     llm_profile_ref: str | None = None
     mcp_server_refs: list[str] | None = None
@@ -135,7 +86,7 @@ class AgentProfileBase(BaseModel):
 
     schema_version: int = Field(default=AGENT_PROFILE_SCHEMA_VERSION, ge=1)
     agent_kind: AgentKind = Field(
-        default="openhands",
+        default="acp",
         description="Discriminator for the agent profile union.",
     )
     id: UUID = Field(
@@ -216,137 +167,6 @@ class AgentProfileBase(BaseModel):
             "the host's own. null = the host's default strategy."
         ),
     )
-
-
-class OpenHandsAgentProfile(AgentProfileBase):
-    """``agent_kind="openhands"`` profile — references an LLM profile by name.
-
-    Mirrors the configurable surface of
-    :class:`~openhands.sdk.settings.model.OpenHandsAgentSettings`, except the
-    concrete ``llm`` is replaced by :attr:`llm_profile_ref` (resolved against
-    the LLM profile store) and ``mcp_config`` by the inherited
-    :attr:`~AgentProfileBase.mcp_server_refs`.
-    """
-
-    agent_kind: Literal["openhands"] = Field(  # type: ignore[reportIncompatibleVariableOverride]
-        default="openhands",
-        description=(
-            "Discriminator for the ``AgentProfile`` union. ``'openhands'`` "
-            "selects the standard built-in OpenHands agent."
-        ),
-    )
-    llm_profile_ref: str = Field(
-        min_length=1,
-        description=(
-            "Name of the saved LLM profile to resolve for this agent. The "
-            "profile itself stores no LLM credential — it lives on the "
-            "referenced LLM profile."
-        ),
-    )
-    agent: str = Field(
-        default="CodeActAgent",
-        description="Agent class to build.",
-    )
-    # Secret-free by construction (name + params).
-    tools: list[Tool] | None = Field(
-        default=None,
-        description=(
-            "Tool selection for the resolved agent. None (the default) = the "
-            "server's standard tool set; [] = an explicitly bare agent; a "
-            "non-empty list is used exactly as given."
-        ),
-    )
-
-    persona: str | None = Field(
-        default=None,
-        min_length=1,
-        max_length=65536,
-        description=(
-            "Persona text that replaces OpenHands' built-in persona and "
-            "coding-workflow guidance. Capability and policy guidance (memory, "
-            "security policy, risk assessment, browser, external services, process "
-            "management, model-specific notes) and the dynamic context are still "
-            "included. None keeps the built-in persona."
-        ),
-    )
-    system_message_suffix: str | None = Field(
-        default=None,
-        description="Optional suffix appended to the system prompt.",
-    )
-    disabled_skills: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Names of server-discovered skills to EXCLUDE from this agent's "
-            "prompt — a deny-list over the discovered catalog. [] (the default) "
-            "= all discovered skills; a listed name that is absent from the "
-            "catalog is simply a no-op, so the field never fails a launch when "
-            "the catalog drifts. Replaces the former allow-list ``skill_refs`` "
-            "(#4017): skills are discovered from many incomplete sources, so "
-            "exclusion is the only selection model that can't dangle."
-        ),
-    )
-    public_skills: list[str] | None = Field(
-        default=None,
-        description=(
-            "Which public-catalog skills to load. null = all; [] = none; a list "
-            "= only the named skills, ignoring names the catalog lacks. User and "
-            "project skills are not affected, and `disabled_skills` still "
-            "applies to every skill."
-        ),
-    )
-    condenser: CondenserSettingsConfig = Field(
-        default_factory=LLMSummarizingCondenserSettings,
-        description="Condenser settings for the agent.",
-    )
-    verification: ProfileVerificationSettings = Field(
-        default_factory=ProfileVerificationSettings,
-        description="Critic/verification policy (secret-free; no critic_api_key).",
-    )
-    enable_classify_and_switch_llm_tool: bool = Field(
-        default=False,
-        description=(
-            "Enable the built-in route_task_to_model tool, which routes the "
-            "task to an LLM profile using the meta-profile named by "
-            "`meta_profile_ref`."
-        ),
-    )
-    meta_profile_ref: str | None = Field(
-        default=None,
-        min_length=1,
-        description=(
-            "Name of the saved meta-profile the routing tool uses. The launch "
-            "copies it and the LLM profiles it routes to into the agent, so a "
-            "runtime without the stores can still route. null lets the tool "
-            "fall back to the first meta-profile in the runtime's store."
-        ),
-    )
-    tool_concurrency_limit: int = Field(
-        default=1,
-        ge=1,
-        description=(
-            "Maximum number of tool calls to execute concurrently per agent "
-            "step. 1 = sequential (default)."
-        ),
-    )
-
-    @model_validator(mode="before")
-    @classmethod
-    def _reject_removed_tool_switches(cls, data: Any) -> Any:
-        if isinstance(data, Mapping) and (
-            "enable_sub_agents" in data or "enable_switch_llm_tool" in data
-        ):
-            raise ValueError(
-                "Retired tool switches were removed; select tools instead."
-            )
-        return data
-
-    @field_validator("tools")
-    @classmethod
-    def _canonicalize_tools(cls, tools: list[Tool] | None) -> list[Tool] | None:
-        if tools is None:
-            return None
-        reject_builtin_params(tools)
-        return merge_duplicate_tools(tools)
 
 
 class ACPAgentProfile(AgentProfileBase):
@@ -471,30 +291,8 @@ class LaunchedAgentProfile(BaseModel):
         return self.integration_refs is None or name in self.integration_refs
 
 
-def _agent_profile_discriminator(value: Any) -> str:
-    """Discriminator for :data:`AgentProfile` — defaults to ``'openhands'``.
-
-    A payload without an explicit ``agent_kind`` is treated as the standard
-    OpenHands variant, mirroring
-    :func:`~openhands.sdk.settings.model._agent_settings_discriminator`.
-    """
-    if isinstance(value, AgentProfileBase):
-        return value.agent_kind
-    if isinstance(value, Mapping):
-        return value.get("agent_kind", "openhands")
-    return "openhands"
-
-
-AgentProfile = Annotated[
-    Annotated[OpenHandsAgentProfile, Tag("openhands")]
-    | Annotated[ACPAgentProfile, Tag("acp")],
-    Discriminator(_agent_profile_discriminator),
-]
-"""Discriminated union over the agent-profile variants.
-
-Use :func:`validate_agent_profile` (or a :class:`~pydantic.TypeAdapter`) to
-validate/construct instances from raw payloads.
-"""
+AgentProfile = ACPAgentProfile
+"""The only supported agent-profile variant."""
 
 
 PersistedProfileMigrator = Callable[[dict[str, Any]], dict[str, Any]]
@@ -588,23 +386,16 @@ def _apply_persisted_migrations(payload: dict[str, Any]) -> dict[str, Any]:
     return migrated
 
 
-_AGENT_PROFILE_ADAPTER: TypeAdapter[OpenHandsAgentProfile | ACPAgentProfile] = (
-    TypeAdapter(AgentProfile)
-)
+_AGENT_PROFILE_ADAPTER: TypeAdapter[ACPAgentProfile] = TypeAdapter(AgentProfile)
 
 
 def validate_agent_profile(
     data: Any,
     *,
     context: Mapping[str, Any] | None = None,
-) -> OpenHandsAgentProfile | ACPAgentProfile:
-    """Load and validate an ``AgentProfile`` payload, narrowing on ``agent_kind``.
-
-    Already-validated instances pass through unchanged. Raw mappings are
-    migrated to the current schema version, then validated against
-    :data:`AgentProfile`, so the return is always a canonical variant.
-    """
-    if isinstance(data, OpenHandsAgentProfile | ACPAgentProfile):
+) -> ACPAgentProfile:
+    """Load and validate an ACP agent-profile payload."""
+    if isinstance(data, ACPAgentProfile):
         return data
     if isinstance(data, BaseModel):
         payload = data.model_dump(mode="json")
@@ -613,6 +404,7 @@ def validate_agent_profile(
     else:
         raise TypeError("AgentProfile payload must be a mapping or BaseModel.")
     payload = _apply_persisted_migrations(payload)
+    payload.setdefault("agent_kind", "acp")
     return _AGENT_PROFILE_ADAPTER.validate_python(payload, context=context)
 
 

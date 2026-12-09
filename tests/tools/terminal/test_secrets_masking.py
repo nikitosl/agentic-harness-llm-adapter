@@ -5,12 +5,12 @@ from unittest.mock import Mock
 
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.llm import LLM
 from openhands.sdk.tool.schema import TextContent
 from openhands.tools.terminal import TerminalAction, TerminalObservation
 from openhands.tools.terminal.impl import TerminalExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 def test_terminal_executor_without_conversation():
@@ -39,7 +39,7 @@ def test_terminal_executor_with_conversation_secrets():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
 
         test_secrets = {
             "SECRET_TOKEN": "secret-value-123",
@@ -97,7 +97,7 @@ def test_terminal_executor_masks_secret_not_referenced_by_command():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = Agent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm, tools=[])
 
         token = "github_pat_REALSECRETVALUE123"
         conversation = Conversation(

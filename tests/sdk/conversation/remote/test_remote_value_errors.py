@@ -7,11 +7,11 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.exceptions import RemoteConversationValueError
 from openhands.sdk.conversation.impl.remote_conversation import RemoteConversation
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _conversation(status_code: int, detail: str) -> RemoteConversation:
@@ -32,7 +32,7 @@ def _conversation(status_code: int, detail: str) -> RemoteConversation:
     workspace._client = httpx.Client(
         base_url="http://localhost:8000", transport=httpx.MockTransport(handler)
     )
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test"),
         tools=[],
     )

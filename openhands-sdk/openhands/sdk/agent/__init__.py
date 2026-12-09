@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from openhands.sdk.agent.agent import Agent
 from openhands.sdk.agent.base import AgentBase
 
 
@@ -22,7 +21,6 @@ def __getattr__(name: str):
 
 
 __all__ = [
-    "Agent",
     "AgentBase",
     "ACPAgent",
 ]

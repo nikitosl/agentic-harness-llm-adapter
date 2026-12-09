@@ -15,16 +15,6 @@
   "enable_sub_agents": false,
   "enable_switch_llm_tool": true,
   "__expected__": {
-    "llm.model": "fixture-v8",
-    "tools": [
-      {
-        "name": "terminal",
-        "params": {}
-      },
-      {
-        "name": "task_tool_set",
-        "params": {}
-      }
-    ]
+    "agent_kind": "acp"
   }
 }

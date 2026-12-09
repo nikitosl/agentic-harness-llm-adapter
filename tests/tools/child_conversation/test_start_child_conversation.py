@@ -4,7 +4,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.workspace import LocalWorkspace
 from openhands.tools.child_conversation import (
@@ -12,12 +12,13 @@ from openhands.tools.child_conversation import (
     StartChildConversationExecutor,
     StartChildConversationTool,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 def _conv_state(tmp_path) -> ConversationState:
     return ConversationState(
         id=uuid4(),
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(tmp_path)),
     )
 

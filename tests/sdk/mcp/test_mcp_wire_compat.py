@@ -10,12 +10,12 @@ import pytest
 from pydantic import BaseModel, ConfigDict, SecretStr
 from pydantic.alias_generators import to_camel
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.event import Event, SystemPromptEvent
 from openhands.sdk.llm import LLM, TextContent
 from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.tool import MCPToolDefinition
+from tests.fixtures.agents import FixtureAgent
 
 
 # Verbatim Tool.model_dump(mode="json", exclude_none=True) under mcp 2.2.0,
@@ -150,7 +150,7 @@ def _conversation_with_mcp_tool(tmp_path) -> tuple[uuid.UUID, Path]:
     )[0]
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="test-llm")
     conv = LocalConversation(
-        agent=Agent(llm=llm, tools=[]),
+        agent=FixtureAgent(llm=llm, tools=[]),
         workspace=str(tmp_path / "ws"),
         persistence_dir=str(tmp_path / "convs"),
         visualizer=None,

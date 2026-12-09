@@ -1,17 +1,6 @@
 {
   "__expected__": {
-    "agent_kind": "openhands",
-    "llm.model": "fixture-v8-llm",
-    "tools": [
-      {
-        "name": "terminal",
-        "params": {}
-      },
-      {
-        "name": "task_tool_set",
-        "params": {}
-      }
-    ]
+    "agent_kind": "acp"
   },
   "schema_version": 8,
   "agent_kind": "openhands",

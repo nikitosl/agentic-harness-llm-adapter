@@ -11,7 +11,6 @@ from litellm import ChatCompletionMessageToolCall
 from litellm.types.utils import Function
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.context.view import View
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.state import ConversationState
@@ -25,10 +24,11 @@ from openhands.sdk.event.types import ROOT_PARENT_ID, SourceType
 from openhands.sdk.event.user_action import PauseEvent
 from openhands.sdk.llm import LLM, Message, MessageToolCall, TextContent
 from openhands.sdk.tool.schema import Action
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent() -> Agent:
-    return Agent(
+def _agent() -> FixtureAgent:
+    return FixtureAgent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test"),
         tools=[],
     )

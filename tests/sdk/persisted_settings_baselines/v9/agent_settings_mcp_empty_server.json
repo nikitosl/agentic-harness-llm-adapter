@@ -1,7 +1,6 @@
 {
   "__expected__": {
-    "agent_kind": "openhands",
-    "llm.model": "fixture-v8-mcp-llm",
+    "agent_kind": "acp",
     "mcp_config.good.command": "uvx",
     "mcp_config.good.args": [
       "mcp-server-fetch"

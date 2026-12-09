@@ -111,8 +111,6 @@ addopts = "-v --tb=short -m 'not acp_live'"
 asyncio_mode = "auto"
 markers = [
     "acp_live: live ACP conformance/pin-installability tests that launch real npx subprocesses and hit the npm registry, deselected by default. Run with `pytest -m acp_live` (see tests/sdk/agent/test_acp_conformance.py).",
-    "projects_on: agent-server test (or file, via pytestmark) that runs with the Projects experimental feature on; see tests/agent_server/conftest.py.",
-    "projects_off: test in a projects_on file that keeps the Projects experimental feature at its shipped default (off).",
 ]
 
 # Pyright configuration for PEP 420 namespace packages

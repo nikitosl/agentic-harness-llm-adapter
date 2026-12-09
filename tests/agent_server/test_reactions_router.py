@@ -21,10 +21,11 @@ from openhands.agent_server.experimental_features import (
 )
 from openhands.agent_server.models import StartConversationRequest
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
-from openhands.sdk import LLM, Agent, Message, TextContent
+from openhands.sdk import LLM, Message, TextContent
 from openhands.sdk.event import MessageEvent, ReactionEvent
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -68,7 +69,7 @@ async def _conversation_with_answer(service, tmp_path) -> tuple[UUID, MessageEve
     workspace.mkdir(exist_ok=True)
     info, _ = await service.start_conversation(
         StartConversationRequest(
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
             workspace=LocalWorkspace(working_dir=str(workspace)),
         )
     )

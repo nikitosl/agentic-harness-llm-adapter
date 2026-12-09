@@ -24,7 +24,7 @@ from openhands.agent_server.event_router import event_router
 from openhands.agent_server.exceptions import ServiceInactive
 from openhands.agent_server.models import StartConversationRequest
 from openhands.agent_server.persistence import PersistedSettings, ServerStores
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.event import ActionEvent, MessageEvent, ObservationEvent
 from openhands.sdk.event.ask_user import AskUserAnswerEvent, find_pending_ask
 from openhands.sdk.llm import MessageToolCall, TextContent
@@ -36,6 +36,7 @@ from openhands.tools.ask_user import (
     AskUserOption,
 )
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -103,7 +104,7 @@ async def _conversation_with_question(service, tmp_path) -> tuple[UUID, str]:
     workspace.mkdir(exist_ok=True)
     info, _ = await service.start_conversation(
         StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm", api_key="k"),
                 tools=[Tool(name="ask_user")],
             ),

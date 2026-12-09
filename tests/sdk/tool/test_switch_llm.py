@@ -2,8 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from openhands.sdk import LLM, LocalConversation, OpenHandsAgentSettings, Tool
-from openhands.sdk.agent import Agent
+from openhands.sdk import LLM, LocalConversation, Tool
 from openhands.sdk.llm import llm_profile_store
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.testing import TestLLM
@@ -12,6 +11,7 @@ from openhands.sdk.tool.builtins import (
     SwitchLLMObservation,
     SwitchLLMTool,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_llm(model: str, usage_id: str) -> LLM:
@@ -37,7 +37,7 @@ def profile_store(empty_profile_store: LLMProfileStore) -> LLMProfileStore:
 
 def _make_conversation() -> LocalConversation:
     return LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=_make_llm("default-model", "default"),
             tools=[],
             include_default_tools=["SwitchLLMTool"],
@@ -52,58 +52,6 @@ def test_switch_llm_tool_description_lists_available_profiles(profile_store):
     assert "Available LLM profiles:" in tool.description
     assert "- fast" in tool.description
     assert "- slow" in tool.description
-
-
-def test_agent_settings_includes_switch_llm_tool_when_profiles_exist(profile_store):
-    # An explicit list (not the None default): these tests resolve tools for
-    # real via _ensure_agent_ready and tests/sdk registers no exec tools.
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"), tools=[Tool(name="switch_llm")]
-    ).create_agent()
-
-    assert "SwitchLLMTool" in agent.include_default_tools
-
-    conversation = LocalConversation(agent=agent, workspace=Path.cwd())
-    conversation._ensure_agent_ready()
-    assert "switch_llm" in conversation.agent.tools_map
-
-
-def test_agent_settings_omits_switch_llm_tool_when_disabled(profile_store):
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"),
-        tools=[],
-    ).create_agent()
-
-    assert "SwitchLLMTool" not in agent.include_default_tools
-
-    conversation = LocalConversation(agent=agent, workspace=Path.cwd())
-    conversation._ensure_agent_ready()
-    assert "switch_llm" not in conversation.agent.tools_map
-
-
-def test_agent_settings_includes_switch_llm_tool_without_profiles(empty_profile_store):
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"), tools=[Tool(name="switch_llm")]
-    ).create_agent()
-
-    assert "SwitchLLMTool" in agent.include_default_tools
-
-    conversation = LocalConversation(agent=agent, workspace=Path.cwd())
-    conversation._ensure_agent_ready()
-    assert "switch_llm" in conversation.agent.tools_map
-
-
-@pytest.mark.parametrize("name", ["switch_llm", "SwitchLLMTool"])
-def test_agent_settings_explicit_switch_llm_is_not_duplicated(
-    name, empty_profile_store
-):
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"), tools=[Tool(name=name)]
-    ).create_agent()
-
-    conversation = LocalConversation(agent=agent, workspace=Path.cwd())
-    conversation._ensure_agent_ready()
-    assert "switch_llm" in conversation.agent.tools_map
 
 
 def test_switch_llm_tool_switches_conversation_profile(profile_store):
@@ -170,20 +118,8 @@ def test_switch_llm_tool_reports_unexpected_profile_load_error(
     assert conversation.state.agent.llm.model == "default-model"
 
 
-def test_switch_llm_is_exempt_from_filter_tools_regex(profile_store):
-    agent = OpenHandsAgentSettings(
-        llm=_make_llm("default-model", "default"), tools=[Tool(name="switch_llm")]
-    ).create_agent()
-    agent = agent.model_copy(update={"filter_tools_regex": "^mcp_"})
-
-    conversation = LocalConversation(agent=agent, workspace=Path.cwd())
-    conversation._ensure_agent_ready()
-
-    assert "switch_llm" in conversation.agent.tools_map
-
-
 def test_builtin_named_in_both_channels_is_a_duplicate(profile_store):
-    agent = Agent(
+    agent = FixtureAgent(
         llm=_make_llm("default-model", "default"),
         tools=[Tool(name="switch_llm")],
         include_default_tools=["FinishTool", "ThinkTool", SwitchLLMTool.__name__],

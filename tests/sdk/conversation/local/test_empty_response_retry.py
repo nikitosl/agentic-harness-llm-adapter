@@ -18,7 +18,6 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -26,6 +25,7 @@ from openhands.sdk.event import MessageEvent
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.llm.exceptions import LLMNoResponseError
+from tests.fixtures.agents import FixtureAgent
 
 
 def _response(content: str, response_id: str = "chatcmpl-test") -> ModelResponse:
@@ -56,7 +56,7 @@ def _conversation(tmpdir: str, *, num_retries: int) -> LocalConversation:
         temperature=0.0,
     )
     conversation = Conversation(
-        agent=Agent(llm=llm, tools=[]),
+        agent=FixtureAgent(llm=llm, tools=[]),
         persistence_dir=tmpdir,
         workspace=tmpdir,
     )

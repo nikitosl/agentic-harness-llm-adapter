@@ -8,21 +8,18 @@ agent-server.
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from pydantic import (
     BaseModel,
     ConfigDict,
-    Discriminator,
     Field,
-    Tag,
     field_serializer,
     model_validator,
 )
 
 from openhands.sdk.agent.acp_agent import ACPAgent as ACPAgent
-from openhands.sdk.agent.agent import Agent as Agent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.message_request import (
     SendMessageRequest as SendMessageRequest,
@@ -54,19 +51,11 @@ from openhands.sdk.settings.model import (
 from openhands.sdk.skills import Skill
 from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.tool.client_tool import ClientToolSpec
-from openhands.sdk.utils.models import kind_of
 from openhands.sdk.workspace import LocalWorkspace
 
 
-# ---------------------------------------------------------------------------
-# Helper type alias
-# ---------------------------------------------------------------------------
-
-ACPEnabledAgent = Annotated[
-    Annotated[Agent, Tag("Agent")] | Annotated[ACPAgent, Tag("ACPAgent")],
-    Discriminator(kind_of),
-]
-"""Discriminated union: either a regular Agent or an ACP-capable Agent."""
+ACPEnabledAgent = ACPAgent
+"""Backward-compatible name for the ACP-only agent type."""
 
 
 # ---------------------------------------------------------------------------
@@ -127,6 +116,11 @@ class AgentLaunchAdditions(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    acp_session_mode: Literal["plan"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="Require the provider's plan mode for a planning conversation.",
+    )
     system_message_suffix_append: str | None = Field(
         default=None,
         max_length=32768,
@@ -520,11 +514,6 @@ class StartConversationRequest(ConversationConfig):
                 validate_agent_settings(payload["agent_settings"])
             except (TypeError, ValueError) as exc:
                 raise ValueError(str(exc)) from exc
-        elif isinstance(payload.get("agent"), dict):
-            agent_payload = dict(payload["agent"])
-            if "kind" not in agent_payload and "llm" in agent_payload:
-                agent_payload["kind"] = "Agent"
-            payload["agent"] = agent_payload
         return payload
 
     @model_validator(mode="after")

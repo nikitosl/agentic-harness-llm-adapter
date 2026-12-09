@@ -45,10 +45,6 @@ from openhands.sdk.launch import (
     ResolvedLaunch,
     resolve,
 )
-from openhands.sdk.llm.meta_profile_store import (
-    MetaProfileStore,
-    default_meta_profile_dir,
-)
 from openhands.sdk.marketplace import MarketplaceRegistration
 from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.secret import SecretSource
@@ -77,16 +73,13 @@ def server_launch_stores(
     registered_marketplaces: Sequence[MarketplaceRegistration],
 ) -> LaunchStores:
     llm_store = stores.llm_profiles
-    verification = getattr(settings.agent_settings, "verification", None)
     return LaunchStores(
         llm_profiles=llm_store,
         llm_profile_names=lambda: [n.removesuffix(".json") for n in llm_store.list()],
         mcp_config=settings.agent_settings.mcp_config,
         skills=discover_profile_skills,
         public_skill_names=discover_public_skill_names,
-        critic_api_key=verification.critic_api_key if verification else None,
         agent_profiles=stores.agent_profiles,
-        meta_profiles=MetaProfileStore(base_dir=default_meta_profile_dir()),
         cipher=cipher,
         registered_marketplaces=conversation_marketplaces(
             settings, registered_marketplaces

@@ -14,7 +14,6 @@ from openhands.sdk.git.models import GitChange, GitDiff
 from openhands.sdk.logger import get_logger
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.settings import SecretsListResponse, SettingsResponse
-from openhands.sdk.utils.pydantic_secrets import client_context
 from openhands.sdk.workspace.base import BaseWorkspace
 from openhands.sdk.workspace.models import CommandResult, FileOperationResult
 from openhands.sdk.workspace.remote.remote_workspace_mixin import RemoteWorkspaceMixin
@@ -31,8 +30,7 @@ if TYPE_CHECKING:
     from openhands.sdk.context import AgentContext
     from openhands.sdk.llm.llm import LLM
     from openhands.sdk.secret import LookupSecret
-    from openhands.sdk.settings import OpenHandsAgentSettings
-    from openhands.sdk.settings.model import ACPAgentSettings, LLMAgentSettings
+    from openhands.sdk.settings.model import ACPAgentSettings
     from openhands.sdk.skills import Skill
 
 
@@ -367,14 +365,11 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
 
     def _fetch_agent_settings(
         self,
-    ) -> "OpenHandsAgentSettings | LLMAgentSettings | ACPAgentSettings":
+    ) -> "ACPAgentSettings":
         """Return the validated agent settings from ``GET /api/settings``.
 
         Uses ``X-Expose-Secrets: plaintext`` so secret fields (e.g. LLM
-        api_key) are returned as plain strings. The validated
-        ``SettingsResponse`` is narrowed through
-        :meth:`SettingsResponse.get_agent_settings`, which selects the correct
-        discriminated-union variant.
+        api_key) are returned as plain strings.
         """
         return self._fetch_settings_response().get_agent_settings()
 
@@ -407,10 +402,8 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
 
         When no ``profile_name`` is given, the persisted ``active_profile``
         pointer is resolved first (so the UI-advertised default is honored).
-        If no ``active_profile`` is configured, the legacy
-        ``agent_settings.llm`` payload is used as a fallback (preserving
-        backward compatibility for servers that have not adopted named
-        profiles).
+        A named LLM profile is required because ACP settings do not embed an
+        LLM configuration.
 
         Args:
             profile_name: Optional LLM profile name. When provided, loads that
@@ -425,8 +418,7 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
             FileNotFoundError: If ``profile_name`` does not exist.
             httpx.HTTPStatusError: If the API request fails.
             RuntimeError: If the workspace host is not set.
-            ValueError: If no profile is active and the agent settings are for
-                an ACP agent, which has no LLM.
+            ValueError: If no profile is active.
 
         Example:
             >>> with DockerWorkspace(...) as workspace:
@@ -434,7 +426,6 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
             ...     agent = Agent(llm=llm, tools=get_default_tools())
         """
         from openhands.sdk.llm.llm import LLM
-        from openhands.sdk.settings import OpenHandsAgentSettings
 
         if not self.host or self.host == "undefined":
             raise RuntimeError("Workspace host is not set")
@@ -443,17 +434,8 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
             settings_response = self._fetch_settings_response(expose_secrets=False)
             resolved_profile_name = settings_response.active_profile
             if resolved_profile_name in (None, ""):
-                settings_response = self._fetch_settings_response()
-                agent_settings = settings_response.get_agent_settings()
-                if not isinstance(agent_settings, OpenHandsAgentSettings):
-                    raise ValueError(
-                        "No LLM profile is active and the agent settings are for "
-                        "an ACP agent, which has no LLM; pass profile_name."
-                    )
-                if not llm_kwargs:
-                    return agent_settings.llm
-                llm_data = agent_settings.llm.model_dump(
-                    context=client_context("plaintext")
+                raise ValueError(
+                    "No LLM profile is active; pass profile_name explicitly."
                 )
             else:
                 llm_data = self._fetch_llm_profile_config(resolved_profile_name)
@@ -546,9 +528,8 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
     def get_mcp_config(self) -> dict[str, MCPServer]:
         """Fetch MCP servers from the agent-server's persisted settings.
 
-        Calls ``GET /api/settings`` with ``X-Expose-Secrets: plaintext`` header
-        to retrieve the MCP servers and returns a dict compatible with the
-        ``Agent(mcp_config=...)`` kwarg.
+        Calls ``GET /api/settings`` with ``X-Expose-Secrets: plaintext`` and
+        returns the ACP MCP registry.
 
         Returns:
             A dictionary mapping server names to server configurations, or an
@@ -564,16 +545,10 @@ class RemoteWorkspace(RemoteWorkspaceMixin, BaseWorkspace):
             ...     mcp_config = workspace.get_mcp_config()
             ...     agent = Agent(llm=llm, mcp_config=mcp_config, tools=...)
         """
-        from openhands.sdk.settings import OpenHandsAgentSettings
-
         if not self.host or self.host == "undefined":
             raise RuntimeError("Workspace host is not set")
 
         settings = self._fetch_agent_settings()
-
-        # Runtime MCP tools only exist on OpenHandsAgentSettings, not ACPAgentSettings.
-        if not isinstance(settings, OpenHandsAgentSettings):
-            return {}
 
         return settings.mcp_config
 

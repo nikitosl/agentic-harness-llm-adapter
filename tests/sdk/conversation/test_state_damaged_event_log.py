@@ -13,17 +13,18 @@ prompt is re-created as the root of the surviving history.
 import os
 import uuid
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.event import Event, SystemPromptEvent
 from openhands.sdk.event.llm_convertible import MessageEvent
 from openhands.sdk.io import LocalFileStore
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent() -> Agent:
-    return Agent(llm=LLM(model="test-model", usage_id="test-usage"), tools=[])
+def _agent() -> FixtureAgent:
+    return FixtureAgent(llm=LLM(model="test-model", usage_id="test-usage"), tools=[])
 
 
 def _user_event(text: str, event_id: str | None = None) -> MessageEvent:
@@ -43,7 +44,7 @@ def _init_state(state: ConversationState) -> None:
     _agent().init_state(state, on_event=on_event)
 
 
-def _open(tmp_path, cid, agent: Agent | None = None) -> ConversationState:
+def _open(tmp_path, cid, agent: FixtureAgent | None = None) -> ConversationState:
     return ConversationState.create(
         id=cid,
         agent=agent,

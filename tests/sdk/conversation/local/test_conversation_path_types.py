@@ -5,16 +5,16 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def test_conversation_with_path_workspace():

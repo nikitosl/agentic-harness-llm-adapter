@@ -19,11 +19,11 @@ from openhands.agent_server.models import StoredConversation
 from openhands.agent_server.pub_sub import PubSub, Subscriber
 from openhands.agent_server.server_context import build_server_context
 from openhands.sdk import Message, TextContent
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import MessageEvent, StreamingDeltaEvent
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _msg(text: str) -> MessageEvent:
@@ -92,7 +92,7 @@ async def svc(tmp_path):
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir=str(tmp_path / "workspace")),
             ),
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(usage_id="t", model="test-model", api_key=SecretStr("k")),
                 tools=[],
             ),

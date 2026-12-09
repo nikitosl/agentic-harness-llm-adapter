@@ -32,9 +32,8 @@ from openhands.agent_server.models import (
     SendMessageRequest,
     StartConversationRequest,
 )
-from openhands.agent_server.project_service import ProjectService
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Agent, TextContent, Tool
+from openhands.sdk import LLM, TextContent, Tool
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -52,6 +51,7 @@ from openhands.sdk.security.llm_analyzer import LLMSecurityAnalyzer
 from openhands.sdk.settings import AGENT_SETTINGS_SCHEMA_VERSION
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import client_context, install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture
@@ -81,7 +81,7 @@ def sample_conversation_info():
     now = utc_now()
     return ConversationInfo(
         id=conversation_id,
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(
                 model="gpt-4o",
                 api_key=SecretStr("test-key"),
@@ -101,8 +101,6 @@ def sample_conversation_info():
 def mock_conversation_service():
     """Create a mock ConversationService for testing."""
     service = AsyncMock(spec=ConversationService)
-    service.projects = AsyncMock(spec=ProjectService)
-    service.projects.member_of.return_value = None
     return service
 
 
@@ -123,7 +121,7 @@ def llm_security_analyzer():
 def sample_start_conversation_request():
     """Create a sample StartConversationRequest for testing."""
     return StartConversationRequest(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(
                 model="gpt-4o",
                 api_key=SecretStr("test-key"),
@@ -737,7 +735,9 @@ def test_start_conversation_accepts_openhands_agent_settings(
     now = utc_now()
     info = ConversationInfo(
         id=uuid4(),
-        agent=Agent(llm=LLM(model="settings-model", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(
+            llm=LLM(model="settings-model", usage_id="test-llm"), tools=[]
+        ),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.IDLE,
         title="Settings Conversation",
@@ -793,7 +793,9 @@ def test_start_conversation_agent_settings_uses_sdk_default_tools(
     now = utc_now()
     info = ConversationInfo(
         id=uuid4(),
-        agent=Agent(llm=LLM(model="settings-model", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(
+            llm=LLM(model="settings-model", usage_id="test-llm"), tools=[]
+        ),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.IDLE,
         title="Settings Conversation",
@@ -959,7 +961,7 @@ def test_start_conversation_agent_takes_precedence_over_agent_settings(
     now = utc_now()
     info = ConversationInfo(
         id=uuid4(),
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.IDLE,
         created_at=now,
@@ -2003,9 +2005,7 @@ def test_update_conversation_success(
     """Test update_conversation endpoint with successful update."""
 
     # Mock the service response - update successful
-    mock_conversation_service.projects.update_conversation_from_client.return_value = (
-        True
-    )
+    mock_conversation_service.update_conversation.return_value = True
 
     client.app.dependency_overrides[get_conversation_service] = lambda: (
         mock_conversation_service
@@ -2023,10 +2023,8 @@ def test_update_conversation_success(
         assert data["success"] is True
 
         # Verify service was called with correct parameters
-        mock_conversation_service.projects.update_conversation_from_client.assert_called_once()
-        call_args = (
-            mock_conversation_service.projects.update_conversation_from_client.call_args
-        )
+        mock_conversation_service.update_conversation.assert_called_once()
+        call_args = mock_conversation_service.update_conversation.call_args
         assert call_args[0][0] == sample_conversation_id
         assert call_args[0][1].title == "Updated Conversation Title"
     finally:
@@ -2038,9 +2036,7 @@ def test_update_conversation_not_found(
 ):
     """An unknown conversation is 404, not 200 with success=false."""
 
-    mock_conversation_service.projects.update_conversation_from_client.return_value = (
-        False
-    )
+    mock_conversation_service.update_conversation.return_value = False
 
     client.app.dependency_overrides[get_conversation_service] = lambda: (
         mock_conversation_service
@@ -2056,7 +2052,7 @@ def test_update_conversation_not_found(
         assert response.status_code == 404
 
         # Verify service was called
-        mock_conversation_service.projects.update_conversation_from_client.assert_called_once()
+        mock_conversation_service.update_conversation.assert_called_once()
     finally:
         client.app.dependency_overrides.clear()
 
@@ -3126,7 +3122,7 @@ def test_get_conversation_model_router_status(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     mock_conversation = MagicMock()
-    mock_conversation.agent = Agent(llm=_server_test_router(), tools=[])
+    mock_conversation.agent = FixtureAgent(llm=_server_test_router(), tools=[])
     mock_conversation_service.get_event_service.return_value = mock_event_service
     mock_event_service.get_conversation.return_value = mock_conversation
     client.app.dependency_overrides[get_conversation_service] = lambda: (
@@ -3159,7 +3155,7 @@ def test_update_conversation_model_router_manual_selection(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     mock_conversation = MagicMock()
-    mock_conversation.agent = Agent(llm=_server_test_router(), tools=[])
+    mock_conversation.agent = FixtureAgent(llm=_server_test_router(), tools=[])
     mock_conversation_service.get_event_service.return_value = mock_event_service
     mock_event_service.get_conversation.return_value = mock_conversation
     client.app.dependency_overrides[get_conversation_service] = lambda: (
@@ -3190,7 +3186,7 @@ def test_update_conversation_model_router_auto_selection(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     mock_conversation = MagicMock()
-    mock_conversation.agent = Agent(llm=_server_test_router(), tools=[])
+    mock_conversation.agent = FixtureAgent(llm=_server_test_router(), tools=[])
     mock_conversation_service.get_event_service.return_value = mock_event_service
     mock_event_service.get_conversation.return_value = mock_conversation
     client.app.dependency_overrides[get_conversation_service] = lambda: (
@@ -3216,7 +3212,7 @@ def test_add_conversation_model_router_route(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     mock_conversation = MagicMock()
-    mock_conversation.agent = Agent(
+    mock_conversation.agent = FixtureAgent(
         llm=_server_test_router().with_route("reviewer", LLM(model="reviewer-model")),
         tools=[],
     )
@@ -3254,7 +3250,7 @@ def test_add_conversation_model_router_route_defaults_route_name(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
     mock_conversation = MagicMock()
-    mock_conversation.agent = Agent(
+    mock_conversation.agent = FixtureAgent(
         llm=_server_test_router().with_route(
             "reviewer-profile", LLM(model="reviewer-model")
         ),
@@ -3569,7 +3565,7 @@ def test_start_conversation_client_tool_registration_error_returns_422(
     )
 
     request = StartConversationRequest(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="t"),
             tools=[],
         ),
@@ -3602,7 +3598,7 @@ def test_start_conversation_unavailable_agent_tool_returns_422(
         mock_conversation_service
     )
     request = StartConversationRequest(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="t"),
             tools=[],
         ),

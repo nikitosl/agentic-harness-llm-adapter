@@ -1,7 +1,7 @@
 {
   "__expected__": {
-    "schema_version": 10,
-    "agent_kind": "openhands",
+    "schema_version": 11,
+    "agent_kind": "acp",
     "mcp_config.superhuman-mail.auth.strategy": "oauth2",
     "mcp_config.superhuman-mail.auth.state.tokens.access_token": "token-value",
     "mcp_config.superhuman-mail.auth.state.client_info.client_id": "client-id"

@@ -25,7 +25,6 @@ from openhands.agent_server.models import (
     StoredConversation,
 )
 from openhands.sdk import LLM
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
@@ -33,6 +32,7 @@ from openhands.sdk.conversation.state import (
 from openhands.sdk.hooks import HookConfig, HookDefinition, HookMatcher, HookType
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def create_test_plugin_dir(
@@ -114,7 +114,7 @@ async def test_start_conversation_without_plugin(conversation_service):
     """Test start_conversation works without plugin configuration."""
     with tempfile.TemporaryDirectory() as temp_dir:
         request = StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
                 tools=[],
             ),
@@ -173,7 +173,7 @@ async def test_start_conversation_with_plugins_list(conversation_service, tmp_pa
 
     with tempfile.TemporaryDirectory() as temp_dir:
         request = StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
                 tools=[],
             ),
@@ -232,7 +232,7 @@ async def test_start_conversation_with_multiple_plugins(conversation_service, tm
 
     with tempfile.TemporaryDirectory() as temp_dir:
         request = StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
                 tools=[],
             ),
@@ -287,7 +287,7 @@ async def test_plugins_persisted_in_stored_conversation_for_lazy_loading(
 
     with tempfile.TemporaryDirectory() as temp_dir:
         request = StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
                 tools=[],
             ),
@@ -350,7 +350,7 @@ async def test_start_conversation_with_explicit_hook_config(conversation_service
             ]
         )
         request = StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
                 tools=[],
             ),
@@ -421,7 +421,7 @@ async def test_start_conversation_stores_both_hooks_and_plugins_for_lazy_merge(
             ]
         )
         request = StartConversationRequest(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
                 tools=[],
             ),

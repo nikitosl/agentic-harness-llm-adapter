@@ -25,7 +25,6 @@ from openhands.agent_server.conversation_registry import ConversationRegistry
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.persistence import (
-    FileProjectsStore,
     FileSecretsStore,
     FileSettingsStore,
     FileWorkspacesStore,
@@ -99,10 +98,6 @@ def get_provider_connections_store(stores: _Stores) -> ProviderConnectionStore:
 
 def get_workspaces_store(stores: _Stores) -> FileWorkspacesStore:
     return stores.workspaces
-
-
-def get_projects_store(stores: _Stores) -> FileProjectsStore:
-    return stores.projects
 
 
 def get_llm_profile_store(stores: _Stores) -> LLMProfileStore:
@@ -208,6 +203,20 @@ async def get_bash_event_service(
     # Looked up only here: a runtime's own bash service does not need the
     # server-wide one to be running.
     return get_server_bash_event_service(request, context)
+
+
+async def get_event_reader(
+    conversation_id: UUID,
+    conversation_service: Annotated[
+        ConversationService, Depends(get_conversation_service)
+    ],
+    registry: Annotated[ConversationRegistry, Depends(get_conversation_registry)],
+) -> EventService:
+    if conversation_service.is_historical(conversation_id):
+        reader = await conversation_service.get_persisted_event_service(conversation_id)
+        if reader is not None:
+            return reader
+    return await get_event_service(conversation_id, conversation_service, registry)
 
 
 async def get_event_service(

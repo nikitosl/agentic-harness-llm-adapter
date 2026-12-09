@@ -18,7 +18,6 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
@@ -44,6 +43,7 @@ from openhands.sdk.tool import (
     register_tool,
 )
 from openhands.sdk.tool.schema import Action, Observation
+from tests.fixtures.agents import FixtureAgent
 
 
 class MockConfirmationModeAction(Action):
@@ -129,7 +129,7 @@ class TestConfirmationMode:
 
         register_tool("test_tool", ConfirmationTestTool)
 
-        self.agent: Agent = Agent(
+        self.agent: FixtureAgent = FixtureAgent(
             llm=self.llm,
             tools=[Tool(name="test_tool")],
         )
@@ -553,7 +553,7 @@ class TestConfirmationMode:
     def test_think_and_finish_action_skips_confirmation_entirely(self):
         """First step: ThinkAction (skips confirmation). Second step: FinishAction."""
         # ThinkTool is opt-in, and this test exercises its confirmation behavior.
-        self.agent = Agent(
+        self.agent = FixtureAgent(
             llm=self.llm,
             tools=[Tool(name="test_tool")],
             include_default_tools=["FinishTool", "ThinkTool"],
@@ -677,7 +677,7 @@ class TestConfirmationMode:
         # Create agent and set security analyzer on conversation state
         from openhands.sdk.security.llm_analyzer import LLMSecurityAnalyzer
 
-        agent = Agent(
+        agent = FixtureAgent(
             llm=self.llm,
             tools=[Tool(name="test_tool")],
         )

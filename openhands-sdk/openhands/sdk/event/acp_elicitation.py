@@ -22,7 +22,7 @@ from pydantic import Field
 from rich.text import Text
 
 from openhands.sdk.event.base import Event
-from openhands.sdk.event.types import EventID, SourceType
+from openhands.sdk.event.types import EventID, SourceType, ToolCallID
 
 
 ElicitationAction = Literal["accept", "decline", "cancel"]
@@ -40,7 +40,7 @@ class ACPElicitationRequestEvent(Event):
             "`items.anyOf` options, and free-text `string` fields."
         )
     )
-    tool_call_id: str | None = Field(
+    tool_call_id: ToolCallID | None = Field(
         default=None, description="The ACP tool call that asks, if any."
     )
 

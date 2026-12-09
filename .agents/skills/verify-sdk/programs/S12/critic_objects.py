@@ -1,17 +1,12 @@
-"""The critic objects a program builds and reads: results and their display,
-the rule-based critics run over a real (scripted) conversation's events, the
-refinement config, APIBasedCritic's refine policy, follow-up prompt and API
-key handling, the Qwen chat template, and a critic built from settings.
-"""
+"""Inspect critic objects using a stored finish event and an empty history."""
 
 import json
 from pathlib import Path
 
 from pydantic import SecretStr, ValidationError
 from rich.console import Console
-from sdk_verify import emit, make_llm, run_paths
+from sdk_verify import emit
 
-from openhands.sdk import LLM, Agent, Conversation, Tool
 from openhands.sdk.critic import (
     AgentFinishedCritic,
     APIBasedCritic,
@@ -23,14 +18,12 @@ from openhands.sdk.critic import (
 )
 from openhands.sdk.critic.impl.api.chat_template import ChatTemplateRenderer
 from openhands.sdk.critic.impl.api.taxonomy import categorize_features
-from openhands.sdk.event import LLMConvertibleEvent
-from openhands.sdk.settings import OpenHandsAgentSettings, VerificationSettings
-from openhands.sdk.utils.cipher import Cipher
-from openhands.tools.terminal import TerminalTool
+from openhands.sdk.event import ActionEvent
+from openhands.sdk.llm import MessageToolCall
+from openhands.sdk.tool.builtins.finish import FinishAction
 
 
 REPO = Path(__file__).resolve().parents[5]
-ws = run_paths()["workspace"]
 
 
 def raises(fn) -> bool:
@@ -47,28 +40,19 @@ def rendered(text) -> str:
     return console.export_text()
 
 
-# Events of a finished scripted conversation, and of one that never finished.
-def events_of(script: list) -> list:
-    conversation = Conversation(
-        agent=Agent(llm=make_llm(script), tools=[Tool(name=TerminalTool.name)]),
-        workspace=str(ws),
-        visualizer=None,
+finished = [
+    ActionEvent(
+        thought=[],
+        action=FinishAction(message="Done."),
+        tool_name="finish",
+        tool_call_id="finish-1",
+        tool_call=MessageToolCall(
+            id="finish-1", name="finish", arguments="{}", origin="completion"
+        ),
+        llm_response_id="response-1",
     )
-    conversation.send_message("Change a file.")
-    conversation.run()
-    events = [
-        e for e in conversation.state.events if isinstance(e, LLMConvertibleEvent)
-    ]
-    conversation.close()
-    return events
-
-
-finished = events_of(
-    [{"tool": "terminal", "args": {"command": "echo x > f.txt"}}, {"finish": "done"}]
-)
-unfinished = events_of(
-    [{"tool": "terminal", "args": {"command": "echo y"}}, {"text": "I stopped."}]
-)
+]
+unfinished = []
 patch = "diff --git a/f.txt b/f.txt\n+x\n"
 
 # Probabilities as the critic service returns them, grouped the way
@@ -131,20 +115,6 @@ class AlwaysRetry(PassCritic):
         return f"Round {iteration}: try again."
 
 
-# API keys
-cipher = Cipher(secret_key="verify-secret")
-agent_with_critic = Agent(
-    llm=LLM(model="openai/gpt-4o-mini", usage_id="a"),
-    critic=APIBasedCritic(api_key="sk-nested"),
-)
-agent_dump = json.dumps(agent_with_critic.model_dump(mode="json"))
-agent_exposed = json.dumps(
-    agent_with_critic.model_dump(mode="json", context={"expose_secrets": True})
-)
-agent_ciphered = agent_with_critic.model_dump(mode="json", context={"cipher": cipher})
-agent_restored = Agent.model_validate(agent_ciphered, context={"cipher": cipher})
-
-
 def no_key_inference() -> str | None:
     try:
         APIBasedCritic(api_key="   ")._get_api_key_value()
@@ -169,36 +139,6 @@ tool = {
     },
 }
 
-
-# Settings
-def settings_critic(**verification):
-    llm_key = verification.pop("llm_key", "llm-key")
-    return (
-        OpenHandsAgentSettings(
-            llm=LLM(
-                model="openai/gpt-4o-mini",
-                api_key=SecretStr(llm_key) if llm_key else None,
-            ),
-            verification=VerificationSettings(**verification),
-        )
-        .create_agent()
-        .critic
-    )
-
-
-from_settings = settings_critic(
-    critic_enabled=True,
-    critic_mode="all_actions",
-    enable_iterative_refinement=True,
-    critic_threshold=0.7,
-    max_refinement_iterations=4,
-    critic_server_url="http://127.0.0.1:9/vllm",
-    critic_model_name="my-critic",
-    critic_api_key="critic-key",
-)
-fallback = settings_critic(critic_enabled=True)
-no_key = settings_critic(critic_enabled=True, llm_key=None)
-disabled = settings_critic(critic_enabled=False)
 
 emit(
     {
@@ -283,12 +223,6 @@ emit(
         "expose_shows_key": APIBasedCritic(api_key="sk-x").model_dump(
             mode="json", context={"expose_secrets": True}
         )["api_key"],
-        "agent_dump_hides_key": "sk-nested" not in agent_dump,
-        "agent_expose_shows_key": "sk-nested" in agent_exposed,
-        "agent_cipher_hides_key": "sk-nested" not in json.dumps(agent_ciphered),
-        "agent_cipher_restores_key": agent_restored.critic.api_key.get_secret_value()  # type: ignore[union-attr]
-        if agent_restored.critic and agent_restored.critic.api_key
-        else None,
         # S12.chat-template
         # the transformers rendering of a one-message conversation
         "template_user_exact": renderer.apply_chat_template(
@@ -312,27 +246,5 @@ emit(
         "template_generation_prompt": renderer.apply_chat_template(
             [{"role": "user", "content": "Hi"}], add_generation_prompt=True
         ).endswith("<|im_start|>assistant\n"),
-        # S12.settings-critic
-        "settings_critic": type(from_settings).__name__,
-        "settings_mode": from_settings.mode if from_settings else None,
-        "settings_threshold": from_settings.iterative_refinement.success_threshold
-        if from_settings and from_settings.iterative_refinement
-        else None,
-        "settings_max_iterations": from_settings.iterative_refinement.max_iterations
-        if from_settings and from_settings.iterative_refinement
-        else None,
-        "settings_server_url": getattr(from_settings, "server_url", None),
-        "settings_model_name": getattr(from_settings, "model_name", None),
-        "settings_key": from_settings.api_key.get_secret_value()
-        if from_settings and from_settings.api_key
-        else None,
-        "fallback_key": fallback.api_key.get_secret_value()
-        if fallback and fallback.api_key
-        else None,
-        "fallback_refinement": fallback.iterative_refinement
-        if fallback
-        else "no critic",
-        "no_key_critic": no_key,
-        "disabled_critic": disabled,
     }
 )

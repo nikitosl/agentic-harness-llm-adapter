@@ -51,6 +51,7 @@ from openhands.agent_server.models import (
     ConversationRuntimeInfo,
     ConversationSortOrder,
     ForkConversationRequest,
+    HistoricalAgentInfo,
     NavigateConversationRequest,
     SetConfirmationPolicyRequest,
     SetSecurityAnalyzerRequest,
@@ -65,9 +66,9 @@ from openhands.agent_server.models import (
 )
 from openhands.agent_server.persistence import run_store
 from openhands.sdk import LLM
+from openhands.sdk.agent import ACPAgent
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.conversation.types import (
-    PROJECT_TAG_KEY,
     ConversationObservabilityMetadata,
     ConversationObservabilitySpanName,
     ConversationObservabilityTags,
@@ -173,22 +174,11 @@ START_CONVERSATION_EXAMPLES = [
 def _with_runtime_info(
     registry: ConversationRegistry, conversation: ConversationInfo
 ) -> ConversationInfo:
+    if isinstance(conversation.agent, HistoricalAgentInfo):
+        return conversation
     return conversation.model_copy(
         update={"runtime_info": registry.runtime_info(conversation.id)}
     )
-
-
-async def _refuse_project_member(
-    service: ConversationService, tags: dict[str, str] | None
-) -> None:
-    """A client cannot start a project's conversation: only the project's
-    coordinator does. A ``project`` tag naming no project (or with Projects
-    off) is an ordinary tag."""
-    if tags and await service.projects.member_of(tags) is not None:
-        raise Unprocessable(
-            "A project's conversations are started by its coordinator; "
-            f"leave out the '{PROJECT_TAG_KEY}' tag"
-        )
 
 
 @conversation_catalog_router.get("/search", include_in_schema=False)
@@ -275,8 +265,14 @@ async def get_local_conversation_runtime(
     registry: ConversationRegistry = Depends(get_conversation_registry),
 ) -> ConversationRuntimeInfo:
     """Inspect the always-available in-process runtime."""
-    if await conversation_service.get_conversation(conversation_id) is None:
+    conversation = await conversation_service.get_conversation(conversation_id)
+    if conversation is None:
         raise NotFound()
+    if (
+        isinstance(conversation.agent, HistoricalAgentInfo)
+        and conversation.runtime_info
+    ):
+        return conversation.runtime_info
     return registry.runtime_info(conversation_id)
 
 
@@ -396,9 +392,12 @@ async def start_conversation(
     conversation_service: ConversationService = Depends(get_conversation_service),
 ) -> ConversationInfo:
     """Start a conversation in the local environment."""
+    if request.agent is not None and not isinstance(request.agent, ACPAgent):
+        raise Unprocessable(
+            "Use an ACPAgent or an ACP agent profile to start a conversation"
+        )
     if request.conversation_runtime not in (None, "local"):
         raise Unprocessable("This server only runs local conversations")
-    await _refuse_project_member(conversation_service, request.tags)
     request = _request_with_observability_headers(
         request,
         span_name=x_openhands_observability_span_name,
@@ -943,17 +942,9 @@ async def update_conversation(
 ) -> Success:
     """Update conversation metadata.
 
-    This endpoint allows updating conversation details like title. ``tags``
-    replaces the whole set. With Projects on, a member of a project (its
-    ``project`` tag names an existing project) keeps the tags the server owns:
-    ``project``, ``turn``, ``ask``, ``resolved`` and ``resolvenote``. Resolve
-    or reopen it with the project routes ``.../resolve`` and ``.../reopen``.
-    Tags that would make a conversation a member answer 422: only a project's
-    coordinator starts its conversations.
+    This endpoint allows updating conversation details like title.
     """
-    updated = await conversation_service.projects.update_conversation_from_client(
-        conversation_id, request
-    )
+    updated = await conversation_service.update_conversation(conversation_id, request)
     if not updated:
         raise NotFound()
     return Success()
@@ -1023,7 +1014,6 @@ async def fork_conversation(
     Calling ``run`` on the fork resumes from the copied state, meaning
     the agent has full event memory of the source conversation.
     """
-    await _refuse_project_member(conversation_service, request.tags)
     try:
         info = await conversation_service.fork_conversation(
             conversation_id,
@@ -1055,7 +1045,6 @@ async def fork_conversation(
         **error_responses(
             {
                 NotFound: "Parent conversation not found",
-                Conflict: "Parent is a project member, not its coordinator",
                 RateLimited: "Server conversation run capacity is full",
             }
         ),
@@ -1071,10 +1060,8 @@ async def start_child_conversation(
 
     The child inherits the parent's configuration and workspace (optionally
     isolated in a git worktree), is linked via ``parent_conversation_id`` and
-    receives ``task`` as its first user message. When the parent belongs to a
-    project, the child runs the project's worker agent profile, or the
-    user's active one, instead of a copy of the parent's agent. This is the
-    default launcher behind the ``start_child_conversation`` tool.
+    receives ``task`` as its first user message. This is the default launcher
+    behind the ``start_child_conversation`` tool.
     """
     try:
         result = await conversation_service.start_child_conversation(

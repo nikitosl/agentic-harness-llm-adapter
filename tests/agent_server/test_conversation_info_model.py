@@ -26,7 +26,7 @@ from pydantic import SecretStr
 from openhands.agent_server.conversation_service import _compose_conversation_info
 from openhands.agent_server.models import ConversationInfo, StoredConversation
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Agent, Tool
+from openhands.sdk import LLM, Tool
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.agent.acp_contracts import ACPSessionEffortState
 from openhands.sdk.agent.acp_models import ACPEffortOption, ACPModelInfo
@@ -37,6 +37,7 @@ from openhands.sdk.conversation.state import (
 from openhands.sdk.llm.utils.metrics import Metrics
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_state(agent) -> ConversationState:
@@ -67,7 +68,7 @@ def _make_stored(state: ConversationState) -> StoredConversation:
 
 
 def test_tool_module_qualnames_are_returned_to_attaching_clients():
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="test-llm"),
         tools=[],
     )
@@ -154,7 +155,7 @@ def test_current_model_id_is_none_when_acp_agent_has_no_model():
 
 def test_current_model_id_is_none_for_native_openhands_agent():
     """Native agents don't have the attribute; ``getattr`` returns None."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(
             model="gpt-4o",
             api_key=SecretStr("test-key"),
@@ -279,7 +280,7 @@ def test_available_models_empty_when_server_omits_them():
 
 def test_available_models_empty_for_native_openhands_agent():
     """Native agents don't have the attribute; the lift yields []."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(
             model="gpt-4o",
             api_key=SecretStr("test-key"),
@@ -387,7 +388,7 @@ def test_supports_runtime_model_switch_lifted_from_agent_state():
 
 def test_supports_runtime_model_switch_defaults_false():
     """No hint (native agent, or ACP conversation that hasn't started) -> False."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(
             model="gpt-4o",
             api_key=SecretStr("test-key"),
@@ -405,7 +406,7 @@ def test_supports_runtime_model_switch_defaults_false():
 
 def test_conversation_info_stats_omit_per_call_metrics():
     """REST conversation info carries aggregates, not per-call metrics (#6741)."""
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="test-llm"),
         tools=[],
     )

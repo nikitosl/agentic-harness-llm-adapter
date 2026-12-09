@@ -12,7 +12,6 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse, Usage
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.request import ConversationConfig
 from openhands.sdk.conversation.title_utils import (
@@ -28,12 +27,13 @@ from openhands.sdk.llm.auth.credentials import CredentialStore, OAuthCredentials
 from openhands.sdk.llm.auth.openai import OpenAISubscriptionAuth
 from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def create_user_message_event(content: str) -> MessageEvent:
@@ -358,7 +358,7 @@ def test_generate_title_disables_streaming_when_llm_streams(mock_transport):
         usage_id="title-stream-test",
         stream=True,
     )
-    agent = Agent(llm=streaming_llm, tools=[])
+    agent = FixtureAgent(llm=streaming_llm, tools=[])
     conv = Conversation(agent=agent, visualizer=None)
 
     user_message = create_user_message_event("Help me create a Python script")

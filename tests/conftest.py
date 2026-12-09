@@ -11,10 +11,10 @@ import pytest_forked
 from pydantic import SecretStr
 from pytest_forked import serialize_report
 
-from openhands.sdk import Agent
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.io import InMemoryFileStore
 from openhands.sdk.llm import LLM
+from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.skills.skill import (
     PUBLIC_CATALOG_ENABLED_ENV,
     PUBLIC_SKILLS_ENABLED_ENV,
@@ -83,7 +83,7 @@ def mock_llm():
 @pytest.fixture
 def mock_conversation_state(mock_llm, tmp_path):
     """Create a standard mock ConversationState for testing."""
-    agent = Agent(llm=mock_llm)
+    agent = ACPAgentSettings(acp_command=["test-acp-agent"]).create_agent()
     workspace = LocalWorkspace(working_dir=str(tmp_path))
 
     state = ConversationState(

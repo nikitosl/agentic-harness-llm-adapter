@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, AgentContext, Conversation
+from openhands.sdk import LLM, AgentContext, Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import MessageEvent
@@ -35,6 +35,7 @@ from openhands.sdk.plugin import (
 from openhands.sdk.skills import Skill
 from openhands.sdk.skills.skill import DEFAULT_MARKETPLACE_PATH
 from openhands.sdk.tool.builtins import ThinkTool
+from tests.fixtures.agents import FixtureAgent
 
 
 class EmptyMCPClient:
@@ -82,7 +83,7 @@ def mock_llm():
 @pytest.fixture
 def basic_agent(mock_llm):
     """Create a basic agent for testing."""
-    return Agent(
+    return FixtureAgent(
         llm=mock_llm,
         tools=[],
     )
@@ -213,7 +214,7 @@ class TestLocalConversationPlugins:
             "openhands.sdk.context.agent_context.load_available_skills",
             return_value={"public-skill": public_skill},
         ) as load_available_skills:
-            agent = Agent(
+            agent = FixtureAgent(
                 llm=mock_llm,
                 tools=[],
                 agent_context=AgentContext(
@@ -262,7 +263,7 @@ class TestLocalConversationPlugins:
             "openhands.sdk.context.agent_context.load_available_skills",
             return_value={},
         ):
-            agent = Agent(
+            agent = FixtureAgent(
                 llm=mock_llm,
                 tools=[],
                 agent_context=AgentContext(
@@ -302,7 +303,7 @@ class TestLocalConversationPlugins:
             "openhands.sdk.context.agent_context.load_available_skills",
             return_value={},
         ):
-            agent = Agent(
+            agent = FixtureAgent(
                 llm=mock_llm,
                 tools=[],
                 agent_context=AgentContext(
@@ -360,7 +361,7 @@ class TestLocalConversationPlugins:
             "openhands.sdk.context.agent_context.load_available_skills",
             return_value={},
         ):
-            agent = Agent(
+            agent = FixtureAgent(
                 llm=mock_llm,
                 tools=[],
                 agent_context=AgentContext(
@@ -407,7 +408,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -451,7 +452,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -507,7 +508,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -611,7 +612,7 @@ class TestLocalConversationPlugins:
         (manifest / "plugin.json").write_text("{not json")
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -661,7 +662,7 @@ class TestLocalConversationPlugins:
         so its missing agents and hooks are not a silent surprise."""
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -707,7 +708,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -746,7 +747,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -789,7 +790,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -832,7 +833,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -931,7 +932,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -980,7 +981,7 @@ class TestLocalConversationPlugins:
         plugin_dir = marketplace_dir / "plugins" / "private-plugin"
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -1050,7 +1051,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -1110,7 +1111,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -1190,7 +1191,7 @@ class TestLocalConversationPlugins:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        agent = Agent(
+        agent = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -2067,8 +2068,8 @@ class TestAmbientPluginResume:
         (commands_dir / "hello.md").write_text("---\ndescription: Hi\n---\nSay hi.")
         return plugin_dir
 
-    def _caller_agent(self, mock_llm) -> Agent:
-        return Agent(
+    def _caller_agent(self, mock_llm) -> FixtureAgent:
+        return FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -2217,7 +2218,7 @@ class TestAmbientPluginResume:
         cid = uuid.uuid4()
         self._load(tmp_path, workspace, cid, agent=self._caller_agent(mock_llm))
         disable_plugin("amb", installed_dir=install_store)
-        custom = Agent(
+        custom = FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(
@@ -2402,7 +2403,7 @@ class TestAgentPluginsMCPExpansion:
         workspace.mkdir()
         mcp_tools_created: list[Any] = []
         conversation = LocalConversation(
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=mock_llm,
                 tools=[],
                 agent_context=AgentContext(
@@ -2448,7 +2449,7 @@ def test_public_skills_disabled_keeps_marketplace_github(
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     conversation = LocalConversation(
-        agent=Agent(
+        agent=FixtureAgent(
             llm=mock_llm,
             tools=[],
             agent_context=AgentContext(

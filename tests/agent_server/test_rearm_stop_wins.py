@@ -6,11 +6,12 @@ import threading
 import pytest
 
 from openhands.agent_server.conversation_service import ConversationService
-from openhands.sdk import LLM, Agent, Message, TextContent
+from openhands.sdk import LLM, Message, TextContent
 from openhands.sdk.conversation.request import StartConversationRequest
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import PauseEvent
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 async def _rearm_waiting_for_capacity(owner, tmp_path, monkeypatch):
@@ -19,7 +20,7 @@ async def _rearm_waiting_for_capacity(owner, tmp_path, monkeypatch):
     for name in ("a", "b"):
         info, _ = await owner.start_conversation(
             StartConversationRequest(
-                agent=Agent(llm=LLM(model="gpt-4o", usage_id=name), tools=[]),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id=name), tools=[]),
                 workspace=LocalWorkspace(working_dir=str(tmp_path)),
                 autotitle=False,
             )

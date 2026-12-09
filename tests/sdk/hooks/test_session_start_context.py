@@ -4,12 +4,12 @@ from pathlib import Path
 
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import LocalConversation
 from openhands.sdk.event import HookExecutionEvent, LLMConvertibleEvent, MessageEvent
 from openhands.sdk.hooks.config import HookConfig
 from openhands.sdk.llm import LLM, Message, TextContent
 from tests.command_utils import python_command
+from tests.fixtures.agents import FixtureAgent
 
 
 MARKER = "SESSION_START_CONTEXT_MARKER_7c1f"
@@ -22,7 +22,9 @@ def _session_start_config(command: str) -> HookConfig:
 
 
 def _conversation(tmp_path: Path, hook_config: HookConfig) -> LocalConversation:
-    agent = Agent(llm=LLM(model="test-model", api_key=SecretStr("test-key")), tools=[])
+    agent = FixtureAgent(
+        llm=LLM(model="test-model", api_key=SecretStr("test-key")), tools=[]
+    )
     return LocalConversation(
         agent=agent,
         workspace=str(tmp_path),

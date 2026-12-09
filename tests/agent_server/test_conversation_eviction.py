@@ -13,16 +13,17 @@ from openhands.agent_server.models import (
     StartConversationRequest,
 )
 from openhands.agent_server.pub_sub import Subscriber
-from openhands.sdk import LLM, Agent, Event
+from openhands.sdk import LLM, Event
 from openhands.sdk.credential import ResolvedCredential
 from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_request(workspace_dir) -> StartConversationRequest:
     workspace_dir.mkdir()
     return StartConversationRequest(
-        agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
         confirmation_policy=NeverConfirm(),
     )

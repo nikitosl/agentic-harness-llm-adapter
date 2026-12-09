@@ -22,8 +22,7 @@ from openhands.agent_server.persistence import (
     reencrypt_stale_stores,
 )
 from openhands.agent_server.persistence.models import SettingsUpdatePayload
-from openhands.sdk.llm import LLM
-from openhands.sdk.settings import OpenHandsAgentSettings
+from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.utils.cipher import Cipher
 
 
@@ -57,7 +56,9 @@ def _seed(persistence_dir: Path) -> tuple[bytes, bytes]:
     cipher = Cipher(KEY_A)
     settings_store = FileSettingsStore(persistence_dir, cipher=cipher)
     settings_store.update(
-        lambda s: _apply(s, {"agent_settings_diff": {"llm": {"api_key": LLM_KEY}}})
+        lambda s: _apply(
+            s, {"agent_settings_diff": {"verification": {"critic_api_key": LLM_KEY}}}
+        )
     )
     secrets_store = FileSecretsStore(persistence_dir, cipher=cipher)
     secrets_store.set_secret("QA_TOKEN", SECRET_VALUE)
@@ -71,12 +72,11 @@ def _assert_original_key_reads_back(persistence_dir: Path) -> None:
     cipher = Cipher(KEY_A)
     settings = FileSettingsStore(persistence_dir, cipher=cipher).load()
     assert settings is not None
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    llm = settings.agent_settings.llm
-    assert isinstance(llm, LLM)
-    assert llm.api_key is not None
-    assert isinstance(llm.api_key, SecretStr)
-    assert llm.api_key.get_secret_value() == LLM_KEY
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    credential = settings.agent_settings.verification.critic_api_key
+    assert credential is not None
+    assert isinstance(credential, SecretStr)
+    assert credential.get_secret_value() == LLM_KEY
     secrets_store = FileSecretsStore(persistence_dir, cipher=cipher)
     assert secrets_store.get_secret("QA_TOKEN") == SECRET_VALUE
 
@@ -118,9 +118,8 @@ def test_reads_stay_lenient_under_wrong_cipher(persistence_dir):
 
     settings = FileSettingsStore(persistence_dir, cipher=cipher).load()
     assert settings is not None
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    assert isinstance(settings.agent_settings.llm, LLM)
-    assert settings.agent_settings.llm.api_key is None
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    assert settings.agent_settings.verification.critic_api_key is None
     secrets_store = FileSecretsStore(persistence_dir, cipher=cipher)
     assert secrets_store.load() is not None
     assert secrets_store.get_secret("QA_TOKEN") is None
@@ -168,11 +167,10 @@ def _assert_readable_with(persistence_dir: Path, cipher: Cipher) -> None:
     """Every stored value loads strictly (no ``None``) under ``cipher``."""
     settings = FileSettingsStore(persistence_dir, cipher=cipher).load(strict=True)
     assert settings is not None
-    assert isinstance(settings.agent_settings, OpenHandsAgentSettings)
-    llm = settings.agent_settings.llm
-    assert isinstance(llm, LLM)
-    assert isinstance(llm.api_key, SecretStr)
-    assert llm.api_key.get_secret_value() == LLM_KEY
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    credential = settings.agent_settings.verification.critic_api_key
+    assert isinstance(credential, SecretStr)
+    assert credential.get_secret_value() == LLM_KEY
     secrets = FileSecretsStore(persistence_dir, cipher=cipher).load(strict=True)
     assert secrets is not None
     secret = secrets.custom_secrets["QA_TOKEN"].secret
@@ -205,9 +203,8 @@ def test_rotation_keeps_values_readable_and_reencrypts_on_save(persistence_dir):
     # ... and the old key alone can no longer read anything.
     old = FileSettingsStore(persistence_dir, cipher=Cipher(KEY_A)).load()
     assert old is not None
-    assert isinstance(old.agent_settings, OpenHandsAgentSettings)
-    assert isinstance(old.agent_settings.llm, LLM)
-    assert old.agent_settings.llm.api_key is None
+    assert isinstance(old.agent_settings, ACPAgentSettings)
+    assert old.agent_settings.verification.critic_api_key is None
 
 
 def test_reencrypt_rewrites_only_stale_files(persistence_dir):
@@ -256,7 +253,8 @@ def test_api_writes_succeed_after_rotation_with_previous_key(persistence_dir):
     )
     client = TestClient(create_app(config))
 
-    assert client.get("/api/settings").json()["llm_api_key_is_set"] is True
+    assert client.get("/api/settings").status_code == 200
+    _assert_readable_with(persistence_dir, _rotated())
     assert client.get("/api/settings/secrets/QA_TOKEN").text == SECRET_VALUE
     patch = client.patch(
         "/api/settings", json={"misc_settings_diff": {"qa_note": True}}
@@ -277,7 +275,8 @@ def test_api_writes_succeed_after_rotation_with_previous_key(persistence_dir):
             )
         )
     )
-    assert client.get("/api/settings").json()["llm_api_key_is_set"] is True
+    assert client.get("/api/settings").status_code == 200
+    _assert_readable_with(persistence_dir, Cipher(KEY_B))
     assert client.get("/api/settings/secrets/QA_TOKEN").text == SECRET_VALUE
     assert (
         client.patch(

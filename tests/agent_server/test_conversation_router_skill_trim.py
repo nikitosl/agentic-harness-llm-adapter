@@ -34,12 +34,13 @@ from openhands.agent_server.models import (
     trim_conversation_response_skills,
 )
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.context import AgentContext
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.skills import Skill
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_skill(name: str, content: str = "skill body bytes") -> Skill:
@@ -55,7 +56,7 @@ def _make_conversation_with_skills(skills: list[Skill]) -> ConversationInfo:
     now = utc_now()
     return ConversationInfo(
         id=uuid4(),
-        agent=Agent(
+        agent=FixtureAgent(
             llm=LLM(model="gpt-4o", api_key=SecretStr("k"), usage_id="test-llm"),
             tools=[],
             agent_context=AgentContext(skills=skills),
@@ -76,6 +77,7 @@ class TestTrimHelper:
             [_make_skill("a"), _make_skill("b"), _make_skill("c")]
         )
         trimmed = trim_conversation_response_skills(info)
+        assert isinstance(trimmed.agent, FixtureAgent)
         assert trimmed.agent.agent_context is not None
         assert trimmed.agent.agent_context.skills == []
 
@@ -88,6 +90,7 @@ class TestTrimHelper:
     def test_does_not_touch_other_agent_context_fields(self):
         info = _make_conversation_with_skills([_make_skill("a")])
         # Mutate a non-skill field so we can assert it survives.
+        assert isinstance(info.agent, FixtureAgent)
         assert info.agent.agent_context is not None
         info = info.model_copy(
             update={
@@ -101,6 +104,7 @@ class TestTrimHelper:
             }
         )
         trimmed = trim_conversation_response_skills(info)
+        assert isinstance(trimmed.agent, FixtureAgent)
         assert trimmed.agent.agent_context is not None
         assert trimmed.agent.agent_context.skills == []
         assert trimmed.agent.agent_context.system_message_suffix == "carry me through"
@@ -110,6 +114,7 @@ class TestTrimHelper:
         trim_conversation_response_skills(info)
         # Caller's reference still sees the full skills — model_copy
         # gave us a fresh instance, the input is untouched.
+        assert isinstance(info.agent, FixtureAgent)
         assert info.agent.agent_context is not None
         assert {s.name for s in info.agent.agent_context.skills} == {"a", "b"}
 
@@ -117,7 +122,7 @@ class TestTrimHelper:
         now = utc_now()
         info = ConversationInfo(
             id=uuid4(),
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", api_key=SecretStr("k"), usage_id="t"),
                 tools=[],
             ),

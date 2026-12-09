@@ -22,7 +22,7 @@ from openhands.agent_server.event_service import EventService
 from openhands.agent_server.openai import service as gateway
 from openhands.agent_server.openai.service import GatewayConflict, OpenAIAgentRunResult
 from openhands.agent_server.server_context import ServerContext
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.conversation.conversation_stats import ConversationStats
 from openhands.sdk.conversation.message_request import SendMessageRequest
 from openhands.sdk.conversation.request import StartConversationRequest
@@ -31,6 +31,7 @@ from openhands.sdk.llm.message import TextContent
 from openhands.sdk.llm.utils.metrics import Metrics, TokenUsage
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
+from tests.fixtures.agents import FixtureAgent
 
 
 async def _send_direct(request: SendMessageRequest, event_service: EventService):
@@ -234,7 +235,9 @@ async def test_cancelled_new_gateway_lookup_allows_next_direct_event(
             gateway._run_agent(
                 start_request=StartConversationRequest(
                     conversation_id=conversation_id,
-                    agent=Agent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[]),
+                    agent=FixtureAgent(
+                        llm=LLM(model="gpt-4o", usage_id="test"), tools=[]
+                    ),
                     workspace=LocalWorkspace(working_dir=str(tmp_path)),
                     autotitle=False,
                 ),

@@ -86,9 +86,9 @@ def _probe_exported_spans() -> list[dict[str, Any]]:
     )
     from pydantic import SecretStr
 
-    from openhands.sdk.agent import Agent
     from openhands.sdk.conversation import Conversation
     from openhands.sdk.llm import LLM, Message, TextContent
+    from tests.fixtures.agents import FixtureAgent
 
     Laminar.initialize(
         project_api_key="test-key",
@@ -110,7 +110,7 @@ def _probe_exported_spans() -> list[dict[str, Any]]:
 
     llm = LLM(usage_id="probe-llm", model="gpt-4o", api_key=SecretStr("test-key"))
     conversation = Conversation(
-        agent=Agent(llm=llm, tools=[]),
+        agent=FixtureAgent(llm=llm, tools=[]),
         callbacks=[],
         observability_metadata={"repo": "OpenHands/software-agent-sdk"},
     )
@@ -121,7 +121,6 @@ def _probe_exported_spans() -> list[dict[str, Any]]:
         conversation.send_message(
             Message(role="user", content=[TextContent(text="fix the auth bug")])
         )
-        conversation.run()
         conversation.generate_title()
         conversation.ask_agent("what did you do?")
 
@@ -196,14 +195,12 @@ def test_operation_metadata_reaches_the_exported_llm_span() -> None:
     )
     by_parent = {span["parent"]: span for span in llm_spans}
     assert set(by_parent) == {
-        "agent.step",
         "conversation.generate_title",
         "conversation.ask_agent",
     }
 
     title_llm = by_parent["conversation.generate_title"]
     ask_llm = by_parent["conversation.ask_agent"]
-    main_loop_llm = by_parent["agent.step"]
 
     # Spelled out, not derived from OPERATION_METADATA_KEY: this exact attribute
     # name is the wire contract downstream consumers hard-code.
@@ -220,9 +217,6 @@ def test_operation_metadata_reaches_the_exported_llm_span() -> None:
         == "ask_agent"
     )
 
-    # Subtree-scoped: the main agent loop is untouched, and the conversation's
-    # own trace metadata still reaches every span.
-    assert OPERATION_METADATA_KEY not in _metadata(main_loop_llm)
     for span in llm_spans:
         assert _metadata(span)["repo"] == "OpenHands/software-agent-sdk"
 

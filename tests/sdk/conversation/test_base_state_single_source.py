@@ -13,15 +13,16 @@ import uuid
 
 import pytest
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.io import LocalFileStore
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.workspace import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
-def _agent(model: str, usage_id: str = "default") -> Agent:
-    return Agent(llm=LLM(model=model, usage_id=usage_id), tools=[])
+def _agent(model: str, usage_id: str = "default") -> FixtureAgent:
+    return FixtureAgent(llm=LLM(model=model, usage_id=usage_id), tools=[])
 
 
 def test_resume_with_agent_none_keeps_persisted_agent(tmp_path):
@@ -90,7 +91,7 @@ def test_resume_drops_stored_mcp_server_without_command_or_url(tmp_path):
     file_store = LocalFileStore(str(tmp_path))
     workspace = LocalWorkspace(working_dir=str(tmp_path))
     cid = uuid.uuid4()
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="model-a", usage_id="default"),
         tools=[],
         mcp_config={"good": MCPServer(command="uvx", args=["fetch"])},

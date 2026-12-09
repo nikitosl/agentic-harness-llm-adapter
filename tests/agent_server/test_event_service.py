@@ -42,7 +42,7 @@ from openhands.agent_server.models import (
     StoredConversation,
 )
 from openhands.agent_server.pub_sub import Subscriber
-from openhands.sdk import LLM, Agent, AgentBase, Conversation, Message
+from openhands.sdk import LLM, AgentBase, Conversation, Message
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.context import AgentContext
 from openhands.sdk.context.condenser import NoOpCondenser
@@ -87,13 +87,14 @@ from tests.agent_server.scripted_llm import (
     start_conversation_with_test_llm,
     text_message,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 # Agent for a new conversation. meta.json (StoredConversation) no longer carries
 # the agent — base_state.json is its single source of truth — so tests pass it to
 # EventService separately.
-def _sample_agent() -> Agent:
-    return Agent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+def _sample_agent() -> FixtureAgent:
+    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
 
 
 def _status_tracking_mock() -> MagicMock:
@@ -3831,7 +3832,9 @@ class TestStatsCallbackNoDeadlock:
         )
         service = EventService(
             stored=stored,
-            agent=Agent(llm=LLM(model="gpt-4o", usage_id="test-stats"), tools=[]),
+            agent=FixtureAgent(
+                llm=LLM(model="gpt-4o", usage_id="test-stats"), tools=[]
+            ),
             conversations_dir=Path("test_conversation_dir"),
         )
         # A real FIFOLock on a Mock-ish state so the callback contends on

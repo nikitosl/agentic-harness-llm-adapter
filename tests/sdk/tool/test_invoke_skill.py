@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, AgentContext
+from openhands.sdk import LLM, AgentContext
 from openhands.sdk.context import KeywordTrigger
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.skills import Skill
@@ -22,6 +22,7 @@ from openhands.sdk.tool.builtins import (
     InvokeSkillTool,
 )
 from openhands.sdk.workspace.local import LocalWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 
 def _make_skill(
@@ -333,13 +334,13 @@ def test_declared_resources_keyed_on_skill_name(skill_name: str):
     assert res.keys == (f"skill:{skill_name.strip()}",)
 
 
-def _make_agent(skills: list[Skill]) -> Agent:
+def _make_agent(skills: list[Skill]) -> FixtureAgent:
     llm = LLM(
         usage_id="agent",
         model="anthropic/claude-sonnet-5-5",
         api_key=SecretStr("x"),
     )
-    return Agent(llm=llm, tools=[], agent_context=AgentContext(skills=skills))
+    return FixtureAgent(llm=llm, tools=[], agent_context=AgentContext(skills=skills))
 
 
 @pytest.mark.parametrize(

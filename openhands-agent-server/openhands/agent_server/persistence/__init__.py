@@ -9,22 +9,18 @@ See: openhands.sdk.settings.api_models
 from openhands.agent_server.persistence.async_store import run_store
 from openhands.agent_server.persistence.models import (
     PERSISTED_SETTINGS_SCHEMA_VERSION,
-    PROJECTS_SCHEMA_VERSION,
     SECRET_NAME_PATTERN,
     WORKSPACES_SCHEMA_VERSION,
     CustomSecret,
     MarketplaceSourceSettings,
-    PersistedProjects,
     PersistedSettings,
     PersistedWorkspaces,
-    ProjectItem,
     Secrets,
     SettingsUpdatePayload,
     WorkspaceItem,
     WorkspaceParentItem,
 )
 from openhands.agent_server.persistence.store import (
-    FileProjectsStore,
     FileSecretsStore,
     FileSettingsStore,
     FileWorkspacesStore,
@@ -45,17 +41,14 @@ from openhands.sdk.llm.provider_connection_store import (
 __all__ = [
     # Constants
     "PERSISTED_SETTINGS_SCHEMA_VERSION",
-    "PROJECTS_SCHEMA_VERSION",
     "SECRET_NAME_PATTERN",
     "WORKSPACES_SCHEMA_VERSION",
     # Models
     "CustomSecret",
-    "PersistedProjects",
     "PersistedProviderConnections",
     "MarketplaceSourceSettings",
     "PersistedSettings",
     "PersistedWorkspaces",
-    "ProjectItem",
     "ProviderConnection",
     "Secrets",
     "SettingsUpdatePayload",
@@ -64,7 +57,6 @@ __all__ = [
     # Async access
     "run_store",
     # Stores
-    "FileProjectsStore",
     "FileSecretsStore",
     "FileSettingsStore",
     "FileWorkspacesStore",

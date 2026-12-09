@@ -25,7 +25,7 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, Conversation, Message, TextContent
+from openhands.sdk import LLM, Conversation, Message, TextContent
 from openhands.sdk.conversation.base import BaseConversation
 from openhands.sdk.event import (
     ActionEvent,
@@ -56,6 +56,7 @@ from openhands.sdk.tool import (
 from openhands.sdk.tool.builtins import ThinkAction
 from openhands.sdk.workspace import RemoteWorkspace
 from tests.cross.conftest import live_server_env
+from tests.fixtures.agents import FixtureAgent
 
 
 # Calls made without tools (title generation, ask_agent) get this reply, so the
@@ -663,10 +664,10 @@ def server(tmp_path_factory: pytest.TempPathFactory) -> Generator[dict[str, Any]
             yield env
 
 
-def _agent() -> Agent:
+def _agent() -> FixtureAgent:
     # A known model keeps agent setup from looking up vision profiles over HTTP.
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test"), usage_id="parity")
-    return Agent(llm=llm, tools=[Tool(name="ParityEchoTool")])
+    return FixtureAgent(llm=llm, tools=[Tool(name="ParityEchoTool")])
 
 
 def _same_for_callers(local: Any, remote: Any) -> bool:

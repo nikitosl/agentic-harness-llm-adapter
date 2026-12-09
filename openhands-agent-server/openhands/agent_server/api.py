@@ -86,7 +86,6 @@ from openhands.agent_server.persistence import (
 )
 from openhands.agent_server.plugins_router import plugins_router
 from openhands.agent_server.profiles_router import profiles_router
-from openhands.agent_server.projects_router import projects_router
 from openhands.agent_server.provider_connections_router import (
     provider_connections_router,
 )
@@ -669,27 +668,26 @@ def _add_api_routes(app: FastAPI) -> None:
     conversation_registry.add_execution_routes(api_router)
     api_router.include_router(conversation_router)
     api_router.include_router(credential_binding_router)
-    api_router.include_router(tool_router)
     api_router.include_router(bash_router)
     api_router.include_router(git_router)
     api_router.include_router(file_router)
     api_router.include_router(vscode_router)
     api_router.include_router(skills_router)
-    api_router.include_router(sub_agents_router)
     api_router.include_router(plugins_router)
     api_router.include_router(marketplaces_router)
     api_router.include_router(canvas_extensions_router)
     api_router.include_router(hooks_router)
     api_router.include_router(llm_router)
     api_router.include_router(acp_router)
-    api_router.include_router(provider_connections_router)
     api_router.include_router(mcp_router)
     api_router.include_router(experimental_features_router)
     api_router.include_router(settings_router)
     api_router.include_router(workspaces_router)
-    api_router.include_router(projects_router)
-    api_router.include_router(profiles_router)
     api_router.include_router(agent_profiles_router)
+    api_router.include_router(tool_router)
+    api_router.include_router(sub_agents_router)
+    api_router.include_router(profiles_router)
+    api_router.include_router(provider_connections_router)
     api_router.include_router(meta_profiles_router)
     # /api/auth/* mints workspace cookies and requires the header to bootstrap,
     # so it lives under the header-only auth group.

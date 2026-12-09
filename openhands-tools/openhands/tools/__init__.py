@@ -16,25 +16,9 @@ and its heavy dependencies. Users who need browser tools should import directly
 from ``openhands.tools.browser_use``.
 """
 
+from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
-
-from openhands.tools.ask_oracle import AskOracleTool
-
-# Register legacy event kinds even when callers only import current tools.
-from openhands.tools.delegate import (
-    definition as _legacy_delegate_definition,  # noqa: F401
-)
-from openhands.tools.file_editor import FileEditorTool
-from openhands.tools.preset.default import (
-    get_default_agent,
-    get_default_tools,
-    register_builtins_agents,
-    register_default_tools,
-)
-from openhands.tools.task import DelegationVisualizer, TaskToolSet
-from openhands.tools.task_tracker import TaskTrackerTool
-from openhands.tools.terminal import TerminalTool
-from openhands.tools.workflow import WorkflowToolSet
+from typing import Any
 
 
 try:
@@ -43,17 +27,27 @@ except PackageNotFoundError:
     __version__ = "0.0.0"  # fallback for editable/unbuilt environments
 
 
+_EXPORT_MODULES = {
+    "AskOracleTool": "openhands.tools.ask_oracle",
+    "FileEditorTool": "openhands.tools.file_editor",
+    "TaskTrackerTool": "openhands.tools.task_tracker",
+    "TerminalTool": "openhands.tools.terminal",
+}
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _EXPORT_MODULES.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = vars(import_module(module_name))[name]
+    globals()[name] = value
+    return value
+
+
 __all__ = [
     "__version__",
     "AskOracleTool",
-    "DelegationVisualizer",
     "FileEditorTool",
-    "TaskToolSet",
     "TaskTrackerTool",
     "TerminalTool",
-    "WorkflowToolSet",
-    "get_default_agent",
-    "get_default_tools",
-    "register_default_tools",
-    "register_builtins_agents",
 ]

@@ -16,7 +16,6 @@ from pydantic import PrivateAttr, SecretStr
 
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.models import StoredConversation
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.goal import GoalAsked, GoalController
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import MessageEvent
@@ -27,6 +26,7 @@ from openhands.sdk.testing import TestLLM
 from openhands.sdk.tool import Tool
 from openhands.sdk.workspace import LocalWorkspace
 from openhands.tools.ask_user import AskUserTool
+from tests.fixtures.agents import FixtureAgent
 from tests.tools.ask_user.test_ask_user import QUESTION
 
 
@@ -120,7 +120,7 @@ def event_service(tmp_path):
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir=str(tmp_path / "workspace")),
             ),
-            agent=Agent(
+            agent=FixtureAgent(
                 llm=LLM(usage_id="agent", model="test-model", api_key=SecretStr("x")),
                 tools=[],
             ),
@@ -853,7 +853,7 @@ async def test_goal_loop_stops_on_a_question_for_the_user(event_service, tmp_pat
 async def test_goal_resume_waits_for_a_real_answer(
     event_service, tmp_path, answer_in_chat
 ):
-    assert isinstance(event_service.agent, Agent)
+    assert isinstance(event_service.agent, FixtureAgent)
     event_service.agent.tools.append(Tool(name=AskUserTool.name))
     await _start(event_service, tmp_path)
     conversation = event_service.get_conversation()

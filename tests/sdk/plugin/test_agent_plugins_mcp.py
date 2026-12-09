@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from openhands.sdk import LLM, Agent
+from openhands.sdk import LLM
 from openhands.sdk.mcp.config import MCPServer, to_fastmcp_mcp_config
 from openhands.sdk.mcp.utils import create_mcp_tools
 from openhands.sdk.plugin import (
@@ -23,8 +23,9 @@ from openhands.sdk.plugin import (
 from openhands.sdk.plugin.discovery import USER_PLUGINS_DIRS, load_user_plugins
 from openhands.sdk.plugin.format.agent_plugins_mcp import DEFAULT_PLUGIN_DATA_DIR
 from openhands.sdk.plugin.loader import load_plugins
-from openhands.sdk.settings.model import OpenHandsAgentSettings
+from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills.utils import expand_mcp_servers
+from tests.fixtures.agents import FixtureAgent
 
 
 MCP_SCHEMA = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json"
@@ -547,7 +548,7 @@ class TestLiteralValues:
         [
             pytest.param(MCPServer.model_validate, id="server"),
             pytest.param(
-                lambda server: OpenHandsAgentSettings.model_validate(
+                lambda server: ACPAgentSettings.model_validate(
                     {"mcp_config": {"mine": server}}
                 ),
                 id="settings-payload",
@@ -582,7 +583,7 @@ class TestLiteralValues:
         """The conversation merge uses model_copy, on the server and its agent."""
         server = load_one(plugin_dir, data_root, {"type": "stdio", "command": "echo"})
         assert server is not None
-        agent = Agent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[])
+        agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[])
 
         copied = agent.model_copy(update={"mcp_config": {"s": server}})
 
@@ -853,7 +854,7 @@ def test_load_plugins_does_not_expand_package_servers(
             },
         },
     )
-    agent = Agent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[])
+    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[])
 
     updated, _ = load_plugins(
         [PluginSource(source=str(plugin_dir))], agent, get_secret={}.get

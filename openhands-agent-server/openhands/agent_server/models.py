@@ -382,10 +382,16 @@ class _ConversationInfoBase(BaseModel):
     )
 
 
+class HistoricalAgentInfo(BaseModel):
+    """Display identity for a conversation whose runtime was removed."""
+
+    kind: Literal["Agent"] = "Agent"
+
+
 class ConversationInfo(_ConversationInfoBase):
     """Information about a conversation running locally without a Runtime sandbox."""
 
-    agent: AgentBase = Field(
+    agent: HistoricalAgentInfo | AgentBase = Field(
         ...,
         description="The agent running in the conversation.",
     )

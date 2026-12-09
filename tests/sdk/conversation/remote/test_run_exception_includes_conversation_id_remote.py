@@ -4,17 +4,17 @@ from unittest.mock import Mock, patch
 import httpx
 import pytest
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.llm import LLM
 from openhands.sdk.workspace import RemoteWorkspace
+from tests.fixtures.agents import FixtureAgent
 
 from ..conftest import create_mock_http_client
 
 
-def create_test_agent() -> Agent:
+def create_test_agent() -> FixtureAgent:
     llm = LLM(model="gpt-4o-mini", api_key=None, usage_id="test-llm")
-    return Agent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm, tools=[])
 
 
 def test_remote_run_raises_conversation_run_error_with_id():

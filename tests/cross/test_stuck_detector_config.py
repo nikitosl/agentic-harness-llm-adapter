@@ -2,20 +2,21 @@
 
 from pydantic import SecretStr
 
-from openhands.sdk import Agent, LocalConversation
+from openhands.sdk import LocalConversation
 from openhands.sdk.event import ActionEvent, ObservationEvent
 from openhands.sdk.llm import LLM, MessageToolCall, TextContent
 from openhands.tools.terminal.definition import (
     TerminalAction,
     TerminalObservation,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 def test_custom_action_observation_threshold():
     """Test that custom thresholds work correctly for action-observation loops."""
     # Create conversation with higher threshold
     conv = LocalConversation(
-        Agent(llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test"))),
+        FixtureAgent(llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test"))),
         workspace="/tmp",
         stuck_detection=True,
         stuck_detection_thresholds={"action_observation": 6},
@@ -77,7 +78,7 @@ def test_custom_action_observation_threshold():
 def test_mixed_custom_thresholds():
     """Test setting multiple custom thresholds at once."""
     conv = LocalConversation(
-        Agent(llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test"))),
+        FixtureAgent(llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test"))),
         workspace="/tmp",
         stuck_detection=True,
         stuck_detection_thresholds={

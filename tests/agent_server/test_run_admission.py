@@ -1,8 +1,10 @@
 """Concurrency is counted across native async and thread-backed agent runs."""
 
 import asyncio
+import sys
 import threading
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -13,12 +15,12 @@ from openhands.agent_server.config import Config
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.exceptions import ConversationRunLimitExceeded
 from openhands.agent_server.openai.service import _run_agent
-from openhands.sdk import LLM, Agent, Message, TextContent
+from openhands.sdk import LLM, Message, TextContent
 from openhands.sdk.conversation.request import StartConversationRequest
 from openhands.sdk.conversation.state import ConversationExecutionStatus
-from openhands.sdk.testing import TestLLM
+from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.workspace import LocalWorkspace
-from tests.agent_server.scripted_llm import start_conversation_with_test_llm
+from tests.fixtures.agents import FixtureAgent
 
 
 async def wait_until(predicate):
@@ -64,7 +66,7 @@ async def _runs(tmp_path, monkeypatch, max_concurrent_runs):
         async def create(mode="async", fail=False):
             info, _ = await owner.start_conversation(
                 StartConversationRequest(
-                    agent=Agent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[]),
+                    agent=ACPAgentSettings().create_agent(),
                     workspace=LocalWorkspace(working_dir=str(tmp_path)),
                     autotitle=False,
                 )
@@ -233,7 +235,7 @@ async def test_creation_reservations_are_atomic_and_released_on_failure(
     entered = 0
     release = asyncio.Event()
 
-    async def initialize(*args, **kwargs):
+    async def initialize(*args):
         nonlocal entered
         entered += 1
         await release.wait()
@@ -275,7 +277,9 @@ async def test_gateway_turn_refused_before_message_is_saved(runs, tmp_path):
         ):
             await _run_agent(
                 start_request=StartConversationRequest(
-                    agent=Agent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[]),
+                    agent=FixtureAgent(
+                        llm=LLM(model="gpt-4o", usage_id="test"), tools=[]
+                    ),
                     workspace=LocalWorkspace(working_dir=str(tmp_path)),
                 ),
                 user_content=[TextContent(text="hi")],
@@ -402,17 +406,26 @@ async def test_terminal_status_implies_released_permit(tmp_path, monkeypatch):
         conversations_dir=tmp_path / "conversations",
         max_concurrent_runs=1,
     ) as owner:
-        llm = TestLLM.from_messages(
-            [Message(role="assistant", content=[TextContent(text="done")])]
+        fixture = (
+            Path(__file__).resolve().parents[2]
+            / ".agents/skills/verify-sdk/programs/S21/fake_acp.py"
         )
-        info = await start_conversation_with_test_llm(
-            owner,
-            parent_llm=llm,
-            workspace_dir=str(tmp_path / "ws"),
-            usage_id="admission-terminal",
+        info, _ = await owner.start_conversation(
+            StartConversationRequest(
+                agent_settings={
+                    "agent_kind": "acp",
+                    "acp_server": "custom",
+                    "acp_command": [sys.executable, str(fixture)],
+                },
+                workspace=LocalWorkspace(working_dir=str(tmp_path)),
+                autotitle=False,
+            )
         )
         service = await owner.get_event_service(info.id)
         assert service is not None
+        await service.send_message(
+            Message(role="user", content=[TextContent(text="test")]), run=False
+        )
         wrapper = service._callback_wrapper
         assert wrapper is not None, "expected an async callback wrapper"
 

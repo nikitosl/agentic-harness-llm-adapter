@@ -13,7 +13,6 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr
 
-from openhands.sdk.agent import Agent
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.event import (
     ActionEvent,
@@ -33,6 +32,7 @@ from openhands.tools.message_edit import (
     EditMessageTool,
 )
 from openhands.tools.message_edit.impl import EditMessageExecutor
+from tests.fixtures.agents import FixtureAgent
 
 
 QUESTION = "Should I run the lookup on windy?"
@@ -196,7 +196,7 @@ def test_edit_round_trips_as_an_event():
 
 @pytest.fixture
 def conversation(tmp_path):
-    agent = Agent(llm=_llm(), tools=[Tool(name="edit_message")])
+    agent = FixtureAgent(llm=_llm(), tools=[Tool(name="edit_message")])
     conv = Conversation(agent=agent, workspace=str(tmp_path), callbacks=[])
     conv.send_message("Please look into the flaky test")
     conv.state.append_event(_message("agent", QUESTION))
@@ -299,7 +299,7 @@ def test_agent_records_the_edit_after_the_observation(conversation):
 def test_a_second_edit_of_one_message_in_one_response_is_refused(tmp_path):
     """Calls in one response all read the message before any edit is
     recorded, so a second edit of the same message would undo the first."""
-    agent = Agent(llm=_llm(), tools=[Tool(name="edit_message")])
+    agent = FixtureAgent(llm=_llm(), tools=[Tool(name="edit_message")])
     conv = Conversation(agent=agent, workspace=str(tmp_path), callbacks=[])
     conv.send_message("Which port and host?")
     conv.state.append_event(_message("agent", "Port is 3000. Host is alpha."))

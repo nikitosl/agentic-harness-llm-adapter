@@ -1,14 +1,4 @@
-"""Delegate tools for OpenHands agents."""
-
-from openhands.tools.delegate.definition import (
-    DelegateAction,
-    DelegateObservation,
-)
-from openhands.tools.delegate.visualizer import DelegationVisualizer
+from openhands.tools.delegate.definition import DelegateAction, DelegateObservation
 
 
-__all__ = [
-    "DelegateAction",
-    "DelegateObservation",
-    "DelegationVisualizer",
-]
+__all__ = ["DelegateAction", "DelegateObservation"]

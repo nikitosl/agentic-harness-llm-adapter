@@ -6,9 +6,9 @@ import tempfile
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk.agent.agent import Agent
 from openhands.sdk.context.prompts.prompt import render_template
 from openhands.sdk.llm import LLM
+from tests.fixtures.agents import FixtureAgent
 
 
 def test_render_template_with_relative_path():
@@ -67,7 +67,7 @@ def test_agent_with_absolute_system_prompt_path():
         )
 
         # Create agent with absolute path to system prompt
-        agent = Agent(
+        agent = FixtureAgent(
             llm=llm,
             tools=[],
             system_prompt_filename=tmp_path,
@@ -90,7 +90,7 @@ def test_agent_with_relative_system_prompt_path():
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
 
     # Create agent with default relative path
-    agent = Agent(
+    agent = FixtureAgent(
         llm=llm,
         tools=[],
         system_prompt_filename="system_prompt.j2",  # Relative path

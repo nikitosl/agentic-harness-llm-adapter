@@ -23,7 +23,7 @@ from urllib.parse import quote
 import pytest
 from pydantic import SecretStr
 
-from openhands.sdk import LLM, Agent, AgentContext
+from openhands.sdk import LLM, AgentContext
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.marketplace import MarketplaceRegistration
 from openhands.sdk.plugin import (
@@ -36,6 +36,7 @@ from openhands.sdk.plugin.strict_fetch import (
     _classify_git_error,
     _expand_source_and_ref,
 )
+from tests.fixtures.agents import FixtureAgent
 
 
 _GIT_ENV = {
@@ -285,7 +286,7 @@ def test_a_malformed_source_fails_as_invalid_source():
 def _conversation(tmp_path: Path, **kwargs: object) -> LocalConversation:
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)
-    agent = kwargs.pop("agent", None) or Agent(
+    agent = kwargs.pop("agent", None) or FixtureAgent(
         llm=LLM(model="test/model", api_key=SecretStr("test-key")), tools=[]
     )
     return LocalConversation(
@@ -338,7 +339,7 @@ def test_conversation_plugin_source_is_encoded_like_strict_fetch(tmp_path: Path)
 
 
 def test_conversation_marketplace_sources_are_encoded(tmp_path: Path):
-    agent = Agent(
+    agent = FixtureAgent(
         llm=LLM(model="test/model", api_key=SecretStr("test-key")),
         tools=[],
         agent_context=AgentContext(

@@ -141,6 +141,23 @@ def test_cli_failure_is_upstream_failed_without_session_id(client, conversation)
     assert SESSION_ID not in response.text
 
 
+def test_successful_summary_redacts_session_id(client, conversation):
+    conversation.get_state.return_value = _state(
+        "opencode", {"acp_session_id": SESSION_ID}
+    )
+
+    with patch.object(
+        agent_handoff.subprocess,
+        "run",
+        side_effect=_fake_cli(f"# Session Origin\nSession ID: {SESSION_ID}\n"),
+    ):
+        response = _get(client)
+
+    assert response.status_code == 200
+    assert SESSION_ID not in response.text
+    assert response.json() == {"markdown": "# Session Origin\nSession ID: [redacted]\n"}
+
+
 def test_cli_timeout_is_upstream_timeout(client, conversation):
     conversation.get_state.return_value = _state(
         "claude-code", {"acp_session_id": SESSION_ID}

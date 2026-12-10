@@ -1086,7 +1086,7 @@ async def fork_conversation(
         201: {"description": "Child conversation created"},
         **error_responses(
             {
-                NotFound: "Parent conversation not found",
+                NotFound: "Parent conversation or agent profile not found",
                 RateLimited: "Server conversation run capacity is full",
             }
         ),
@@ -1104,11 +1104,17 @@ async def start_child_conversation(
     isolated in a git worktree), is linked via ``parent_conversation_id`` and
     receives ``task`` as its first user message. This is the default launcher
     behind the ``start_child_conversation`` tool.
+
+    ``agent_profile_id`` launches the child with another agent profile;
+    ``notify_parent`` reports each ended run of the child to the parent as a
+    message that starts the parent's agent.
     """
     try:
         result = await conversation_service.start_child_conversation(
             conversation_id, request
         )
+    except (ProfileNotFound, AgentLaunchError, LaunchStoreError) as exc:
+        raise launch_error(exc) from exc
     except ValueError as exc:
         raise Unprocessable(str(exc)) from exc
     if result is None:

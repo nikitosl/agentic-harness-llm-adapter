@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from openhands.agent_server.api import add_domain_error_handler
+from openhands.agent_server.config import Config
 from openhands.agent_server.conversation_router import conversation_router
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import get_conversation_service
@@ -28,8 +29,11 @@ from openhands.agent_server.models import (
     StartChildConversationResponse,
     StartConversationRequest,
 )
+from openhands.agent_server.persistence import PersistedSettings, ServerStores
 from openhands.sdk import LLM, Message, TextContent
+from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.agent.base import AgentBase
+from openhands.sdk.conversation.request import ConversationWorktreeOptions
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
@@ -37,8 +41,12 @@ from openhands.sdk.conversation.state import (
 from openhands.sdk.event import MessageEvent
 from openhands.sdk.git.exceptions import GitCommandError
 from openhands.sdk.git.utils import run_git_command
+from openhands.sdk.launch import LaunchStores
+from openhands.sdk.profiles.agent_profile import ACPAgentProfile
+from openhands.sdk.profiles.resolver import ProfileNotFound
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import FixtureAgent
+from tests.sdk.launch import fakes
 
 
 def _start_request(
@@ -314,21 +322,40 @@ class _ChildLaunch:
 
 
 async def _launch_child(
-    tmp_path: Path, workspace_dir: Path, request: StartChildConversationRequest
+    tmp_path: Path,
+    workspace_dir: Path,
+    request: StartChildConversationRequest,
+    *,
+    launch_stores: LaunchStores | None = None,
 ) -> _ChildLaunch:
-    """Start a parent in *workspace_dir*, then launch a child from it."""
+    """Start a parent in *workspace_dir*, then launch a child from it.
+
+    *launch_stores* are the profile stores the server resolves
+    ``agent_profile_id`` with; without them the server has none.
+    """
     services: dict[UUID, Any] = {}
     worktree_root = tmp_path / "conversation-worktrees"
     parent_request = _start_request(workspace_dir).model_copy(
         update={"tags": {"source": "test"}}
     )
-    with patch(
-        "openhands.agent_server.conversation_service.EventService",
-        side_effect=_event_service_factory(services),
+    server_stores = None
+    if launch_stores is not None:
+        server_stores = ServerStores.from_config(Config())
+        server_stores.settings.save(PersistedSettings())
+    with (
+        patch(
+            "openhands.agent_server.conversation_service.EventService",
+            side_effect=_event_service_factory(services),
+        ),
+        patch(
+            "openhands.agent_server.conversation_service.server_launch_stores",
+            return_value=launch_stores,
+        ),
     ):
         async with ConversationService(
             conversations_dir=tmp_path / "conversations",
             conversation_worktree_root=worktree_root,
+            stores=server_stores,
         ) as service:
             parent_info, _ = await service.start_conversation(parent_request)
             result = await service.start_child_conversation(parent_info.id, request)
@@ -669,3 +696,350 @@ def test_router_maps_an_unknown_sender_to_422(tmp_path):
 
     assert response.status_code == 422
     assert response.json()["detail"] == "Sender conversation not found"
+
+
+# ---------------------------------------------------------------------------
+# Delegated children: another agent profile, a worktree from the parent's
+# HEAD, and a report back to the parent when the child's run ends
+# ---------------------------------------------------------------------------
+
+
+def _codex_profile() -> ACPAgentProfile:
+    return ACPAgentProfile(name="reviewer", revision=3, acp_server="codex")
+
+
+@pytest.mark.asyncio
+async def test_start_child_conversation_launches_requested_agent_profile(
+    tmp_path, workspace_dir
+):
+    profile = _codex_profile()
+    request = StartChildConversationRequest(
+        task="Review the change", isolation="shared", agent_profile_id=profile.id
+    )
+
+    launch = await _launch_child(
+        tmp_path, workspace_dir, request, launch_stores=fakes.stores(profile)
+    )
+
+    assert launch.result is not None
+    child_service = launch.services[launch.result.conversation_id]
+    child_agent = child_service.get_conversation().agent
+    assert isinstance(child_agent, ACPAgent)
+    assert child_agent.acp_server == "codex"
+    child_stored = child_service.stored
+    assert child_stored.launched_agent_profile is not None
+    assert child_stored.launched_agent_profile.agent_profile_id == profile.id
+    assert child_stored.launched_agent_profile.revision == 3
+    # Everything but the agent still comes from the parent.
+    assert child_stored.tags == {"source": "test"}
+    assert launch.result.workspace == str(workspace_dir)
+    assert launch.child is not None
+    assert launch.child.parent_conversation_id == launch.parent_id
+
+
+@pytest.mark.asyncio
+async def test_start_child_conversation_without_profile_keeps_parent_agent(
+    tmp_path, workspace_dir
+):
+    request = StartChildConversationRequest(task="Write the docs")
+
+    launch = await _launch_child(tmp_path, workspace_dir, request)
+
+    assert launch.result is not None
+    parent_agent = launch.services[launch.parent_id].get_conversation().agent
+    child_service = launch.services[launch.result.conversation_id]
+    assert type(child_service.get_conversation().agent) is type(parent_agent)
+    assert child_service.stored.launched_agent_profile is None
+
+
+@pytest.mark.asyncio
+async def test_start_child_conversation_unknown_agent_profile_persists_nothing(
+    tmp_path, workspace_dir
+):
+    services: dict[UUID, Any] = {}
+    worktree_root = tmp_path / "conversation-worktrees"
+    stores = ServerStores.from_config(Config())
+    stores.settings.save(PersistedSettings())
+    request = StartChildConversationRequest(task="Review", agent_profile_id=uuid4())
+
+    with (
+        patch(
+            "openhands.agent_server.conversation_service.EventService",
+            side_effect=_event_service_factory(services),
+        ),
+        patch(
+            "openhands.agent_server.conversation_service.server_launch_stores",
+            return_value=fakes.stores(_codex_profile()),
+        ),
+    ):
+        async with ConversationService(
+            conversations_dir=tmp_path / "conversations",
+            conversation_worktree_root=worktree_root,
+            stores=stores,
+        ) as service:
+            parent_info, _ = await service.start_conversation(
+                _start_request(workspace_dir)
+            )
+            with pytest.raises(ProfileNotFound):
+                await service.start_child_conversation(parent_info.id, request)
+            parent = await service.get_conversation(parent_info.id)
+
+    assert parent is not None
+    assert parent.sub_conversation_ids == []
+    assert set(services) == {parent_info.id}
+    assert not worktree_root.exists()
+
+
+def test_router_maps_unknown_child_agent_profile_to_404():
+    service = AsyncMock(spec=ConversationService)
+    service.start_child_conversation.side_effect = ProfileNotFound(
+        "Agent profile 'x' not found"
+    )
+
+    response = _child_client(service).post(
+        f"/api/conversations/{uuid4()}/children",
+        json={"task": "Review", "agent_profile_id": str(uuid4())},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Agent profile 'x' not found"
+
+
+def test_router_passes_delegation_options_to_the_service():
+    parent_id, child_id, profile_id = uuid4(), uuid4(), uuid4()
+    service = AsyncMock(spec=ConversationService)
+    service.start_child_conversation.return_value = StartChildConversationResponse(
+        conversation_id=child_id, parent_conversation_id=parent_id, status="idle"
+    )
+
+    response = _child_client(service).post(
+        f"/api/conversations/{parent_id}/children",
+        json={
+            "task": "Review",
+            "agent_profile_id": str(profile_id),
+            "worktree_options": {"base": "head"},
+            "notify_parent": True,
+        },
+    )
+
+    assert response.status_code == 201
+    service.start_child_conversation.assert_awaited_once_with(
+        parent_id,
+        StartChildConversationRequest(
+            task="Review",
+            agent_profile_id=profile_id,
+            worktree_options=ConversationWorktreeOptions(base="head"),
+            notify_parent=True,
+        ),
+    )
+
+
+def _commit_on_task_branch(repo_dir: Path) -> str:
+    """Check out a ``task`` branch one commit ahead of ``main``; return it."""
+    run_git_command(["git", "checkout", "-b", "task"], repo_dir)
+    (repo_dir / "feature.py").write_text("print('done')\n")
+    run_git_command(["git", "add", "feature.py"], repo_dir)
+    run_git_command(
+        [
+            "git",
+            "-c",
+            "user.name=OpenHands Test",
+            "-c",
+            "user.email=openhands@example.com",
+            "commit",
+            "-m",
+            "feature",
+        ],
+        repo_dir,
+    )
+    return run_git_command(["git", "rev-parse", "HEAD"], repo_dir)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("base", ["head", None])
+async def test_start_child_conversation_worktree_base(tmp_path, base):
+    repo_dir = tmp_path / "repo"
+    _init_git_repo(repo_dir)
+    main_head = run_git_command(["git", "rev-parse", "main"], repo_dir)
+    task_head = _commit_on_task_branch(repo_dir)
+    request = StartChildConversationRequest(
+        task="Review the task branch",
+        worktree_options=(
+            ConversationWorktreeOptions(base=base) if base is not None else None
+        ),
+    )
+
+    launch = await _launch_child(tmp_path, repo_dir, request)
+
+    assert launch.result is not None
+    assert launch.result.isolation == "worktree"
+    assert launch.result.workspace is not None
+    child_head = run_git_command(
+        ["git", "rev-parse", "HEAD"], Path(launch.result.workspace)
+    )
+    assert child_head == (task_head if base == "head" else main_head)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("notify_parent", [True, False])
+async def test_start_child_conversation_records_notify_parent(
+    tmp_path, workspace_dir, notify_parent
+):
+    request = StartChildConversationRequest(task="Write the docs")
+    if notify_parent:
+        request = request.model_copy(update={"notify_parent": True})
+
+    launch = await _launch_child(tmp_path, workspace_dir, request)
+
+    assert launch.result is not None
+    child_stored = launch.services[launch.result.conversation_id].stored
+    assert child_stored.notify_parent is notify_parent
+
+
+class _EchoAgent(FixtureAgent):
+    """Answers each turn with the latest user message, then finishes."""
+
+    async def astep(self, conversation, on_event, on_token=None):
+        last_user_message = [
+            event
+            for event in conversation.state.events
+            if isinstance(event, MessageEvent) and event.source == "user"
+        ][-1]
+        text = "".join(
+            part.text
+            for part in last_user_message.llm_message.content
+            if isinstance(part, TextContent)
+        )
+        on_event(
+            MessageEvent(
+                source="agent",
+                llm_message=Message(
+                    role="assistant", content=[TextContent(text=f"echo: {text}")]
+                ),
+            )
+        )
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "echoed")
+
+
+def _messages_from(service: EventService, sender_id: UUID) -> list[str]:
+    return [
+        "".join(
+            part.text
+            for part in event.llm_message.content
+            if isinstance(part, TextContent)
+        )
+        for event in service.get_conversation().state.events
+        if isinstance(event, MessageEvent)
+        and event.sender == f"conversation:{sender_id.hex}"
+    ]
+
+
+async def _start_echo_parent(service: ConversationService, workspace_dir: Path):
+    info, _ = await service.start_conversation(
+        StartConversationRequest(
+            agent=_EchoAgent(llm=LLM(model="gpt-4o", usage_id="echo"), tools=[]),
+            workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+            autotitle=False,
+        )
+    )
+    parent = await service.get_event_service(info.id)
+    assert parent is not None
+    return parent
+
+
+async def _settle(*services: EventService) -> None:
+    for event_service in services:
+        await event_service.wait_for_run_completion(10)
+
+
+@pytest.mark.asyncio
+async def test_child_reports_each_finished_run_to_its_parent(tmp_path, workspace_dir):
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir)
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(
+                task="Write the docs",
+                title="Docs",
+                isolation="shared",
+                notify_parent=True,
+            ),
+        )
+        assert result is not None
+        child_id = result.conversation_id
+        child = await service.get_event_service(child_id)
+        assert child is not None
+        await _settle(child, parent)
+
+        assert _messages_from(parent, child_id) == [
+            f'[subtask] {{"conversation_id": "{child_id}", "title": "Docs", '
+            '"agent": null, "status": "finished"}\n\necho: Write the docs'
+        ]
+        # The report starts the parent's agent.
+        assert (await parent.get_agent_final_response()).startswith("echo: [subtask] ")
+
+        # A later run of the child (e.g. review fixes) reports again.
+        await child.send_message(
+            Message(role="user", content=[TextContent(text="Fix the review")]),
+            True,
+        )
+        await _settle(child, parent)
+
+        reports = _messages_from(parent, child_id)
+        assert len(reports) == 2
+        assert reports[1].endswith("\n\necho: Fix the review")
+
+
+@pytest.mark.asyncio
+async def test_child_without_notify_parent_reports_nothing(tmp_path, workspace_dir):
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir)
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(task="Write the docs", isolation="shared"),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child, parent)
+
+        assert _messages_from(parent, result.conversation_id) == []
+        assert (
+            await child.get_state()
+        ).execution_status == ConversationExecutionStatus.FINISHED
+
+
+@pytest.mark.asyncio
+async def test_child_of_a_deleted_parent_still_finishes(tmp_path, workspace_dir):
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir)
+        parent_id = parent.stored.id
+        result = await service.start_child_conversation(
+            parent_id,
+            StartChildConversationRequest(
+                task="Write the docs", isolation="shared", notify_parent=True
+            ),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child, parent)
+        assert await service.delete_conversation(parent_id)
+
+        await child.send_message(
+            Message(role="user", content=[TextContent(text="One more thing")]),
+            True,
+        )
+        await _settle(child)
+
+        assert (
+            await child.get_state()
+        ).execution_status == ConversationExecutionStatus.FINISHED
+        assert await child.get_agent_final_response() == "echo: One more thing"
+        assert await service.get_conversation(parent_id) is None

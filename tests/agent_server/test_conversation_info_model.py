@@ -141,6 +141,59 @@ def test_a_stored_no_effort_hint_beats_the_configured_effort():
     assert info.current_effort is None
 
 
+def test_ultracode_is_lifted_from_acp_agent_then_persisted_hints():
+    agent = ACPAgent(acp_command=["echo", "test"])
+    agent._observe_config_options(
+        {
+            "config_options": [
+                {
+                    "id": "ultracode",
+                    "type": "select",
+                    "current_value": "on",
+                    "options": [{"value": "on"}, {"value": "off"}],
+                }
+            ]
+        }
+    )
+    state = _make_state(agent)
+
+    info = _compose_conversation_info(_make_stored(state), state)
+
+    assert info.acp_ultracode_supported is True
+    assert info.acp_current_ultracode is True
+
+    cold_agent = ACPAgent(acp_command=["echo", "test"], acp_ultracode=True)
+    cold_state = _make_state(cold_agent)
+    cold_state.agent_state = {
+        "acp_ultracode_supported": True,
+        "acp_current_ultracode": False,
+    }
+
+    cold = _compose_conversation_info(_make_stored(cold_state), cold_state)
+
+    assert cold.acp_ultracode_supported is True
+    assert cold.acp_current_ultracode is False
+
+
+def test_ultracode_falls_back_to_acp_ultracode_before_the_session_starts():
+    agent = ACPAgent(acp_command=["echo", "test"], acp_ultracode=True)
+    state = _make_state(agent)
+
+    info = _compose_conversation_info(_make_stored(state), state)
+
+    assert info.acp_ultracode_supported is False
+    assert info.acp_current_ultracode is True
+
+
+def test_ultracode_is_unreported_for_non_acp_agents():
+    state = _make_state(FixtureAgent(llm=LLM(model="gpt-4o", usage_id="x"), tools=[]))
+
+    info = _compose_conversation_info(_make_stored(state), state)
+
+    assert info.acp_ultracode_supported is False
+    assert info.acp_current_ultracode is None
+
+
 def test_current_model_id_is_none_when_acp_agent_has_no_model():
     """Older ACP servers don't surface the field — we propagate ``None``."""
     agent = ACPAgent(acp_command=["echo", "test"])

@@ -2489,6 +2489,15 @@ class EventService:
             raise ServiceInactive()
         await self.run_state_op(self._conversation.switch_acp_effort, effort)
 
+    async def switch_acp_ultracode(self, enabled: bool) -> None:
+        """Turn ultracode (dynamic workflows) on or off on an ACP conversation.
+
+        Same lifecycle as :meth:`switch_acp_effort`.
+        """
+        if self._conversation is None:
+            raise ServiceInactive()
+        await self.run_state_op(self._conversation.switch_acp_ultracode, enabled)
+
     async def close_connections(self, code: int, reason: str) -> None:
         """Close the client sockets subscribed to this conversation."""
         await self._pub_sub.close_connections(code, reason)

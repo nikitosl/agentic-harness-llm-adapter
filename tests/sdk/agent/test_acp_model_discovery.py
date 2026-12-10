@@ -31,6 +31,7 @@ def _clean_fake_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "FAKE_ACP_KEY",
         "FAKE_ACP_REQUIRE_KEY",
         "FAKE_ACP_EFFORT",
+        "FAKE_ACP_ULTRACODE",
     ):
         monkeypatch.delenv(var, raising=False)
 
@@ -234,3 +235,69 @@ def test_model_switch_keeps_the_pinned_effort(tmp_path: Path) -> None:
         assert agent.current_effort == "low"
     finally:
         agent.close()
+
+
+@pytest.fixture
+def with_ultracode_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_ULTRACODE", "off")
+
+
+@pytest.mark.usefixtures("with_ultracode_off")
+@pytest.mark.parametrize(("requested", "running"), [(True, True), (None, False)])
+def test_session_start_applies_the_requested_ultracode(
+    tmp_path: Path, requested: bool | None, running: bool
+) -> None:
+    agent = ACPAgent(acp_command=FAKE_COMMAND, acp_ultracode=requested)
+    try:
+        _start(agent, tmp_path)
+        assert agent.ultracode_supported is True
+        assert agent.current_ultracode is running
+    finally:
+        agent.close()
+
+
+@pytest.mark.usefixtures("with_ultracode_off")
+def test_ultracode_is_skipped_for_a_model_that_offers_none(tmp_path: Path) -> None:
+    agent = ACPAgent(acp_command=FAKE_COMMAND, acp_model="m2", acp_ultracode=True)
+    try:
+        _start(agent, tmp_path)
+        assert agent.current_model_id == "m2"
+        assert agent.ultracode_supported is False
+        assert agent.current_ultracode is None
+    finally:
+        agent.close()
+
+
+def test_ultracode_is_unsupported_without_the_option(tmp_path: Path) -> None:
+    agent = ACPAgent(acp_command=FAKE_COMMAND, acp_ultracode=False)
+    try:
+        _start(agent, tmp_path)
+        assert agent.ultracode_supported is False
+        with pytest.raises(ValueError, match="does not offer ultracode"):
+            agent.set_acp_ultracode(True)
+    finally:
+        agent.close()
+
+
+@pytest.mark.usefixtures("with_ultracode_off")
+def test_switches_ultracode_at_runtime(tmp_path: Path) -> None:
+    agent = ACPAgent(acp_command=FAKE_COMMAND)
+    try:
+        _start(agent, tmp_path)
+        agent.set_acp_ultracode(True)
+        assert agent.current_ultracode is True
+        agent.set_acp_ultracode(False)
+        assert agent.current_ultracode is False
+
+        agent.set_acp_model("m2")
+        assert agent.ultracode_supported is False
+        with pytest.raises(ValueError, match="does not offer ultracode"):
+            agent.set_acp_ultracode(True)
+    finally:
+        agent.close()
+
+
+def test_set_acp_ultracode_needs_a_live_session() -> None:
+    agent = ACPAgent(acp_command=FAKE_COMMAND)
+    with pytest.raises(RuntimeError, match="not initialized"):
+        agent.set_acp_ultracode(True)

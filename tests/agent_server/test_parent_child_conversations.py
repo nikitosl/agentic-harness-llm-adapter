@@ -330,6 +330,7 @@ async def _launch_child(
     request: StartChildConversationRequest,
     *,
     launch_stores: LaunchStores | None = None,
+    parent_tags: dict[str, str] | None = None,
 ) -> _ChildLaunch:
     """Start a parent in *workspace_dir*, then launch a child from it.
 
@@ -339,7 +340,7 @@ async def _launch_child(
     services: dict[UUID, Any] = {}
     worktree_root = tmp_path / "conversation-worktrees"
     parent_request = _start_request(workspace_dir).model_copy(
-        update={"tags": {"source": "test"}}
+        update={"tags": parent_tags or {"source": "test"}}
     )
     server_stores = None
     if launch_stores is not None:
@@ -733,11 +734,50 @@ async def test_start_child_conversation_launches_requested_agent_profile(
     assert child_stored.launched_agent_profile is not None
     assert child_stored.launched_agent_profile.agent_profile_id == profile.id
     assert child_stored.launched_agent_profile.revision == 3
-    # Everything but the agent still comes from the parent.
-    assert child_stored.tags == {"source": "test"}
+    # Everything but the agent (and its CLI label) still comes from the parent.
+    assert child_stored.tags == {"source": "test", "acpserver": "codex"}
     assert launch.result.workspace == str(workspace_dir)
     assert launch.child is not None
     assert launch.child.parent_conversation_id == launch.parent_id
+
+
+@pytest.mark.parametrize(
+    ("profile", "expected"),
+    [
+        (_codex_profile(), "codex"),
+        # OpenCode runs as a custom ACP server; its command names the CLI.
+        (
+            ACPAgentProfile(
+                name="oc",
+                acp_server="custom",
+                acp_command="/Users/me/.opencode/bin/opencode",
+                acp_args=["acp"],
+            ),
+            "opencode",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_child_of_another_agent_is_tagged_with_its_own_cli(
+    tmp_path, workspace_dir, profile, expected
+):
+    # Canvas labels a conversation by its ``acpserver`` tag; the child must not
+    # inherit the parent's.
+    request = StartChildConversationRequest(
+        task="Review the change", isolation="shared", agent_profile_id=profile.id
+    )
+
+    launch = await _launch_child(
+        tmp_path,
+        workspace_dir,
+        request,
+        launch_stores=fakes.stores(profile),
+        parent_tags={"source": "test", "acpserver": "claude-code"},
+    )
+
+    assert launch.result is not None
+    child_stored = launch.services[launch.result.conversation_id].stored
+    assert child_stored.tags == {"source": "test", "acpserver": expected}
 
 
 @pytest.mark.asyncio
@@ -1052,6 +1092,11 @@ async def test_child_of_a_deleted_parent_still_finishes(tmp_path, workspace_dir)
     ("agent", "agent_state", "expected"),
     [
         (ACPAgent(acp_command=["echo"], acp_server="codex"), {}, "codex"),
+        (
+            ACPAgent(acp_command=["/x/bin/opencode", "acp"], acp_server="custom"),
+            {},
+            "opencode",
+        ),
         # OpenCode runs as a custom ACP server; its runtime names the CLI.
         (
             ACPAgent(acp_command=["echo"], acp_server="custom"),

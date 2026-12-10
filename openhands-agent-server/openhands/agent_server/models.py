@@ -157,6 +157,13 @@ class StoredConversation(ConversationConfig):
             "with a question. Cleared by the person's next message."
         ),
     )
+    notify_parent: bool = Field(
+        default=False,
+        description=(
+            "Whether each ended run is reported to `parent_conversation_id` as "
+            "a message. Set by a child launch with `notify_parent`."
+        ),
+    )
 
 
 class _ConversationInfoBase(BaseModel):

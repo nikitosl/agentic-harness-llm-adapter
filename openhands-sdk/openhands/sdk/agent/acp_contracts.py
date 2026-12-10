@@ -24,6 +24,9 @@ from openhands.sdk.agent.acp_models import ACPEffortOption, ACPModelInfo
 
 _MODEL_CONFIG_OPTION_ID = "model"
 _THOUGHT_LEVEL_CATEGORY = "thought_level"
+# claude-agent-acp's dynamic-workflow toggle: an ``on``/``off`` select for
+# clients that don't advertise boolean config options (this one doesn't).
+ULTRACODE_CONFIG_ID = "ultracode"
 
 
 # ---------------------------------------------------------------------------
@@ -291,6 +294,36 @@ def extract_session_effort(response: Any) -> ACPSessionEffortState | None:
                 config_id=opt.id, current=opt.current_value, available=available
             )
     return ACPSessionEffortState(config_id=None)
+
+
+@dataclass(frozen=True)
+class ACPSessionUltracodeState:
+    """Ultracode (dynamic workflows) state off a session response.
+
+    ``supported`` is ``False`` when the session lists config options but no
+    ``ultracode`` toggle, i.e. the current model can't run it.
+    """
+
+    supported: bool
+    enabled: bool | None = None
+
+
+def extract_session_ultracode(response: Any) -> ACPSessionUltracodeState | None:
+    """Extract the ``ultracode`` toggle off a session response.
+
+    ``None`` when the response carries no config options, so the caller can tell
+    "unknown" apart from "this model offers no ultracode".
+    """
+    options = extract_select_options(response)
+    if options is None:
+        return None
+    for opt in options:
+        if opt.id == ULTRACODE_CONFIG_ID:
+            return ACPSessionUltracodeState(
+                supported=True,
+                enabled=opt.current_value == "on" if opt.current_value else None,
+            )
+    return ACPSessionUltracodeState(supported=False)
 
 
 def extract_session_models(

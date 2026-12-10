@@ -939,6 +939,41 @@ async def switch_conversation_acp_effort(
     return Success()
 
 
+@conversation_router.post(
+    "/{conversation_id}/switch_acp_ultracode",
+    responses=error_responses(
+        {
+            Invalid: "Agent is not ACP, or the model doesn't offer ultracode",
+            NotFound: "Conversation not found",
+            UpstreamTimeout: "ACP server did not answer the switch in time",
+        }
+    ),
+)
+async def switch_conversation_acp_ultracode(
+    conversation_id: UUID,
+    enabled: bool = Body(..., embed=True),
+    conversation_service: ConversationService = Depends(get_conversation_service),
+) -> Success:
+    """Turn ultracode (dynamic workflows) on or off for an ACP conversation.
+
+    For a conversation that has already started, sets the session's
+    ``ultracode`` option so subsequent turns use it without losing context. For
+    one created but not yet run, the value is persisted and applied when the
+    first session starts (returns ``200`` either way). A live switch needs
+    ``acp_ultracode_supported`` on the conversation.
+    """
+    event_service = await conversation_service.get_event_service(conversation_id)
+    if event_service is None:
+        raise NotFound()
+    try:
+        await event_service.switch_acp_ultracode(enabled)
+    except ValueError as e:
+        raise Invalid(str(e))
+    except TimeoutError as e:
+        raise UpstreamTimeout(str(e))
+    return Success()
+
+
 @conversation_router.patch(
     "/{conversation_id}", responses=error_responses({NotFound: "Item not found"})
 )

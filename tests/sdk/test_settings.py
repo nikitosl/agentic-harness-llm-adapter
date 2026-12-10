@@ -64,6 +64,7 @@ def test_acp_agent_settings_export_schema_has_acp_section() -> None:
         "acp_args",
         "acp_model",
         "acp_effort",
+        "acp_ultracode",
         "acp_session_mode",
         "acp_prompt_timeout",
         "acp_startup_timeout",
@@ -829,6 +830,14 @@ def test_acp_create_agent_uses_server_default_command(
     assert agent.acp_model == "claude-opus-4-6"
     # The authoritative provider key is carried onto the agent.
     assert agent.acp_server == "claude-code"
+
+
+@pytest.mark.parametrize("ultracode", [True, False, None])
+def test_acp_create_agent_carries_ultracode(ultracode: bool | None) -> None:
+    settings = ACPAgentSettings(acp_server="claude-code", acp_ultracode=ultracode)
+    agent = settings.create_agent()
+    assert isinstance(agent, ACPAgent)
+    assert agent.acp_ultracode is ultracode
 
 
 def test_acp_create_agent_carries_provider_key() -> None:

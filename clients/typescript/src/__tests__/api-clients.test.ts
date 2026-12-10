@@ -2060,6 +2060,27 @@ describe('Auxiliary API clients', () => {
     );
   });
 
+  it('RemoteConversation.switchAcpUltracode POSTs the toggle', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    ) as typeof fetch;
+    const agent = new Agent({ llm: { model: 'gpt-4o', api_key: 'k' } });
+    const workspace = new RemoteWorkspace({ host: 'http://example.com', workingDir: '/tmp' });
+    const conversation = new RemoteConversation(agent, workspace, {
+      conversationId: 'conv-123',
+    });
+
+    await conversation.switchAcpUltracode(true);
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'http://example.com/api/conversations/conv-123/switch_acp_ultracode',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ enabled: true }) })
+    );
+  });
+
   it('RemoteConversation.switchAcpEffort POSTs the effort', async () => {
     global.fetch = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ success: true }), {
@@ -2393,6 +2414,25 @@ describe('Auxiliary API clients', () => {
         method: 'POST',
         body: JSON.stringify({ profile_name: 'fast' }),
       })
+    );
+  });
+
+  it('ConversationClient.switchAcpUltracode posts the toggle', async () => {
+    global.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    ) as typeof fetch;
+
+    await new ConversationClient({ host: 'http://example.com' }).switchAcpUltracode(
+      'conversation-1',
+      false
+    );
+
+    expect(global.fetch).toHaveBeenCalledWith(
+      'http://example.com/api/conversations/conversation-1/switch_acp_ultracode',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ enabled: false }) })
     );
   });
 

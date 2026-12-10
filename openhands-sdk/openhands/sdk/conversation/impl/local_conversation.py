@@ -2361,7 +2361,7 @@ class LocalConversation(BaseConversation):
             # next resume. Write unconditionally: a successful switch is
             # authoritative even for an older/custom server that reported no
             # ``models`` at init (so the key may not exist yet). A model switch
-            # can also change which efforts the session offers.
+            # can also change which efforts and ultracode the session offers.
             hints: dict[str, object] = {
                 "acp_current_model_id": new_agent.current_model_id if live else model
             }
@@ -2370,6 +2370,8 @@ class LocalConversation(BaseConversation):
                 hints["acp_available_efforts"] = [
                     option.model_dump() for option in new_agent.available_efforts
                 ]
+                hints["acp_ultracode_supported"] = new_agent.ultracode_supported
+                hints["acp_current_ultracode"] = new_agent.current_ultracode
             self._state.agent_state = {**self._state.agent_state, **hints}
 
     def switch_acp_effort(self, effort: str) -> None:
@@ -2399,6 +2401,35 @@ class LocalConversation(BaseConversation):
             self._state.agent_state = {
                 **self._state.agent_state,
                 "acp_current_effort": new_agent.current_effort if live else effort,
+            }
+
+    def switch_acp_ultracode(self, enabled: bool) -> None:
+        """Turn ultracode (dynamic workflows) on or off for an ACP conversation.
+
+        Mirrors :meth:`switch_acp_effort`: with a live session the setting
+        applies to subsequent turns of the same session; before the first
+        ``run()`` it is only persisted, and session creation applies it.
+
+        Raises:
+            ValueError: If the conversation's agent is not an :class:`ACPAgent`,
+                or (for a live switch) the session does not offer ultracode for
+                its current model or the ACP server rejects the value.
+            TimeoutError: If a live switch exceeds ``acp_prompt_timeout`` seconds.
+        """
+        if not isinstance(self.agent, ACPAgent):
+            raise ValueError(
+                "switch_acp_ultracode is only supported for ACP conversations."
+            )
+        with self._state:
+            live = self.agent.has_live_acp_session
+            if live:
+                self.agent.set_acp_ultracode(enabled)
+            new_agent = self._replace_acp_agent({"acp_ultracode": enabled}, live=live)
+            self._state.agent_state = {
+                **self._state.agent_state,
+                "acp_current_ultracode": (
+                    new_agent.current_ultracode if live else enabled
+                ),
             }
 
     def _replace_acp_agent(self, update: dict[str, object], *, live: bool) -> ACPAgent:

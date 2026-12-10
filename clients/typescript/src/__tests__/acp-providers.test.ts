@@ -141,6 +141,10 @@ describe('ACP provider credential descriptors', () => {
       expect(ACP_SETTINGS_KEYS).toContain('acp_isolate_data_dir');
     });
 
+    it('forwards the ultracode toggle', () => {
+      expect(ACP_SETTINGS_KEYS).toContain('acp_ultracode');
+    });
+
     it('keeps the isolation flag when filtering a settings payload', () => {
       const settings = { acp_model: 'x', acp_isolate_data_dir: true };
       const forwarded = Object.fromEntries(

@@ -146,6 +146,7 @@ export const ACP_SETTINGS_KEYS: readonly string[] = [
   'acp_env',
   'acp_model',
   'acp_effort',
+  'acp_ultracode',
   'acp_session_mode',
   'acp_prompt_timeout',
   'acp_server',

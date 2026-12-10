@@ -407,6 +407,11 @@ export class RemoteConversation implements IConversation {
     await this.client.post(`/api/conversations/${this.id}/switch_acp_effort`, { effort });
   }
 
+  /** Turn ultracode on or off for this ACP conversation (see `ConversationClient.switchAcpUltracode`). */
+  async switchAcpUltracode(enabled: boolean): Promise<void> {
+    await this.client.post(`/api/conversations/${this.id}/switch_acp_ultracode`, { enabled });
+  }
+
   /**
    * Start a `/goal` loop inside this conversation: the agent pursues the
    * objective and is re-prompted after each run until a judge marks it done or

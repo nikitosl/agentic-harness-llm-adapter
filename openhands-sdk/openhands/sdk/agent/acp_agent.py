@@ -97,10 +97,13 @@ from pydantic import (
 )
 
 from openhands.sdk.agent.acp_contracts import (
+    ULTRACODE_CONFIG_ID,
     ACPLegacySessionModels,
     ACPSessionEffortState,
+    ACPSessionUltracodeState,
     extract_session_effort,
     extract_session_models,
+    extract_session_ultracode,
     is_model_dumpable,
     normalize_acp_error,
     normalize_auth_method,
@@ -605,6 +608,14 @@ def _effort_state_hints(state: ACPSessionEffortState | None) -> dict[str, Any]:
     }
 
 
+def _ultracode_state_hints(state: ACPSessionUltracodeState | None) -> dict[str, Any]:
+    """``agent_state`` hints that let cold reads surface the session's ultracode."""
+    return {
+        "acp_ultracode_supported": state.supported if state else False,
+        "acp_current_ultracode": state.enabled if state else None,
+    }
+
+
 def _split_effort_suffix(agent_name: str | None, model: str) -> tuple[str, str | None]:
     """Split a legacy ``<model>/<effort>`` id (see ``split_model_effort``)."""
     provider = detect_acp_provider_by_agent_name(agent_name or "")
@@ -670,6 +681,49 @@ async def _apply_acp_effort(
             agent_name,
             config_id,
             effort,
+            e,
+        )
+        return False
+    if on_config_options is not None:
+        on_config_options(response)
+    return True
+
+
+async def _apply_acp_ultracode(
+    conn: ClientSideConnection,
+    session_id: str,
+    enabled: bool,
+    *,
+    agent_name: str | None,
+    ultracode_state: ACPSessionUltracodeState | None,
+    on_config_options: Callable[[Any], None] | None = None,
+) -> bool:
+    """Turn ultracode (dynamic workflows) on or off through its config option.
+
+    Only sent when ``ultracode_state`` shows the session offers the toggle.
+    Returns ``False`` without failing when it doesn't or the server rejects the
+    value, so the session keeps its current setting.
+    """
+    if ultracode_state is None or not ultracode_state.supported:
+        logger.warning(
+            "ACP server %s offers no ultracode for the current model; "
+            "ignoring ultracode=%r",
+            agent_name,
+            enabled,
+        )
+        return False
+    try:
+        response = await conn.set_config_option(
+            config_id=ULTRACODE_CONFIG_ID,
+            value="on" if enabled else "off",
+            session_id=session_id,
+        )
+    except ACPRequestError as e:
+        logger.warning(
+            "ACP server %s rejected ultracode=%r (%s); the session keeps its "
+            "current setting",
+            agent_name,
+            enabled,
             e,
         )
         return False
@@ -2165,6 +2219,15 @@ class ACPAgent(AgentBase):
             "the server keeps its own."
         ),
     )
+    acp_ultracode: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the ACP server runs dynamic workflows (claude-agent-acp's "
+            "``ultracode`` config option), applied after the model and effort. "
+            "Ignored when the session offers no such option. If None, the "
+            "server keeps its own."
+        ),
+    )
     acp_resume_session_id: Annotated[str | None, SecretField()] = Field(
         default=None,
         description=(
@@ -2304,6 +2367,8 @@ class ACPAgent(AgentBase):
     _available_models: list[ACPModelInfo] | None = PrivateAttr(default=None)
     # Latest ``thought_level`` option the session advertised; ``None`` = unknown.
     _effort_state: ACPSessionEffortState | None = PrivateAttr(default=None)
+    # Latest ``ultracode`` toggle state the session advertised; ``None`` = unknown.
+    _ultracode_state: ACPSessionUltracodeState | None = PrivateAttr(default=None)
     # Whether the caller's ``acp_model`` was actually pushed to the server in
     # the most recent session init (via session ``_meta`` or ``set_session_model``).
     # ``False`` when there's no override, the provider can't apply it (unknown
@@ -2552,10 +2617,23 @@ class ACPAgent(AgentBase):
         """Whether the live session advertises config options, where effort lives."""
         return self._effort_state is not None
 
+    @property
+    def ultracode_supported(self) -> bool:
+        """Whether the live session offers ultracode for its current model."""
+        return self._ultracode_state.supported if self._ultracode_state else False
+
+    @property
+    def current_ultracode(self) -> bool | None:
+        """Whether ultracode is on in the live session; ``None`` when not offered."""
+        return self._ultracode_state.enabled if self._ultracode_state else None
+
     def _observe_config_options(self, response: Any) -> None:
         state = extract_session_effort(response)
         if state is not None:
             self._effort_state = state
+        ultracode = extract_session_ultracode(response)
+        if ultracode is not None:
+            self._ultracode_state = ultracode
 
     @property
     def available_models(self) -> list[ACPModelInfo]:
@@ -2795,6 +2873,8 @@ class ACPAgent(AgentBase):
             new_agent_state.pop("acp_available_models", None)
         if self._effort_state is not None or not truly_resumed:
             new_agent_state.update(_effort_state_hints(self._effort_state))
+        if self._ultracode_state is not None or not truly_resumed:
+            new_agent_state.update(_ultracode_state_hints(self._ultracode_state))
         state.agent_state = new_agent_state
 
         if self._installed_suffix:
@@ -3460,6 +3540,7 @@ class ACPAgent(AgentBase):
             list[ACPModelInfo] | None,
             bool,
             ACPSessionEffortState | None,
+            ACPSessionUltracodeState | None,
         ]:
             # Spawn the subprocess directly so we can install a
             # filtering reader that skips non-JSON-RPC lines some
@@ -3637,12 +3718,16 @@ class ACPAgent(AgentBase):
             reported_model_id: str | None = None
             available_models: list[ACPModelInfo] | None = None
             effort_state: ACPSessionEffortState | None = None
+            ultracode_state: ACPSessionUltracodeState | None = None
 
             def _observe_effort(response: Any) -> None:
-                nonlocal effort_state
+                nonlocal effort_state, ultracode_state
                 observed = extract_session_effort(response)
                 if observed is not None:
                     effort_state = observed
+                observed_ultracode = extract_session_ultracode(response)
+                if observed_ultracode is not None:
+                    ultracode_state = observed_ultracode
 
             if prior_session_id is not None:
                 try:
@@ -3654,6 +3739,7 @@ class ACPAgent(AgentBase):
                     )
                     session_id = prior_session_id
                     effort_state = extract_session_effort(load_response)
+                    ultracode_state = extract_session_ultracode(load_response)
                     # load_session often omits the model block; fall back to the
                     # mechanism detected at session creation (persisted alongside
                     # the session id) so a config-option session still reapplies
@@ -3712,6 +3798,7 @@ class ACPAgent(AgentBase):
                 )
                 session_id = response.session_id
                 effort_state = extract_session_effort(response)
+                ultracode_state = extract_session_ultracode(response)
                 # Detect the model-selection protocol the server advertised (in
                 # the same scan) so init and later runtime switches use the right
                 # call.
@@ -3770,6 +3857,16 @@ class ACPAgent(AgentBase):
                     effort_state=effort_state,
                     on_config_options=_observe_effort,
                 )
+            # After the model, which decides whether the toggle is offered.
+            if self.acp_ultracode is not None:
+                await _apply_acp_ultracode(
+                    conn,
+                    session_id,
+                    self.acp_ultracode,
+                    agent_name=agent_name,
+                    ultracode_state=ultracode_state,
+                    on_config_options=_observe_effort,
+                )
 
             override_applied = applied_model is not None
             current_model_id = applied_model or reported_model_id
@@ -3793,6 +3890,7 @@ class ACPAgent(AgentBase):
                 available_models,
                 override_applied,
                 effort_state,
+                ultracode_state,
             )
 
         # _conn / _process / _filtered_reader are assigned to the instance inside
@@ -3807,6 +3905,7 @@ class ACPAgent(AgentBase):
                 self._available_models,
                 self._model_override_applied,
                 self._effort_state,
+                self._ultracode_state,
             ) = self._executor.run_async(_init, timeout=self.acp_startup_timeout)
         except TimeoutError:
             # run_async's own TimeoutError carries no message (anyio.fail_after);
@@ -5196,6 +5295,55 @@ class ACPAgent(AgentBase):
         logger.info(
             "Switched ACP session reasoning effort to %s (session=%s)",
             effort,
+            _fingerprint_session_id(self._session_id),
+        )
+
+    def set_acp_ultracode(self, enabled: bool) -> None:
+        """Turn ultracode (dynamic workflows) on or off on the running session.
+
+        Low-level primitive; :meth:`LocalConversation.switch_acp_ultracode` also
+        holds the state lock and persists the value as ``acp_ultracode``.
+
+        Raises:
+            ValueError: If the session does not offer ultracode for its current
+                model, or the server rejects the value.
+            RuntimeError: If the ACP session has not been initialized yet.
+            TimeoutError: If the server does not answer within
+                ``acp_prompt_timeout`` seconds.
+        """
+        if not self.has_live_acp_session:
+            raise RuntimeError(
+                "ACP session is not initialized; ultracode can only be switched "
+                "after the conversation has started (first run())."
+            )
+        ultracode_state = self._ultracode_state
+        if ultracode_state is None or not ultracode_state.supported:
+            raise ValueError(
+                "The ACP session does not offer ultracode for the current model."
+            )
+        assert self._conn is not None
+        assert self._session_id is not None
+        applied = self._executor.run_async(
+            _apply_acp_ultracode(
+                self._conn,
+                self._session_id,
+                enabled,
+                agent_name=self._agent_name,
+                ultracode_state=ultracode_state,
+                on_config_options=self._observe_config_options,
+            ),
+            timeout=self.acp_prompt_timeout,
+        )
+        if not applied:
+            raise ValueError(f"ACP server rejected ultracode={enabled!r}.")
+        if self._ultracode_state is ultracode_state:
+            # The reply carried no config options; record what was applied.
+            self._ultracode_state = ACPSessionUltracodeState(
+                supported=True, enabled=enabled
+            )
+        logger.info(
+            "Switched ACP session ultracode %s (session=%s)",
+            "on" if enabled else "off",
             _fingerprint_session_id(self._session_id),
         )
 

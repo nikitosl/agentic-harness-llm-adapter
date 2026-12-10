@@ -1545,6 +1545,54 @@ def test_switch_acp_effort(
         client.app.dependency_overrides.clear()
 
 
+@pytest.mark.parametrize(
+    ("side_effect", "status_code"),
+    [(None, 200), (ValueError("not offered"), 400), (TimeoutError("slow"), 504)],
+)
+def test_switch_acp_ultracode(
+    client,
+    mock_conversation_service,
+    mock_event_service,
+    sample_conversation_id,
+    side_effect,
+    status_code,
+):
+    mock_conversation_service.get_event_service.return_value = mock_event_service
+    mock_event_service.switch_acp_ultracode.side_effect = side_effect
+
+    client.app.dependency_overrides[get_conversation_service] = lambda: (
+        mock_conversation_service
+    )
+    try:
+        response = client.post(
+            f"/api/conversations/{sample_conversation_id}/switch_acp_ultracode",
+            json={"enabled": True},
+        )
+        assert response.status_code == status_code
+        mock_event_service.switch_acp_ultracode.assert_awaited_once_with(True)
+    finally:
+        client.app.dependency_overrides.clear()
+
+
+def test_switch_acp_ultracode_requires_a_boolean(
+    client, mock_conversation_service, mock_event_service, sample_conversation_id
+):
+    mock_conversation_service.get_event_service.return_value = mock_event_service
+
+    client.app.dependency_overrides[get_conversation_service] = lambda: (
+        mock_conversation_service
+    )
+    try:
+        response = client.post(
+            f"/api/conversations/{sample_conversation_id}/switch_acp_ultracode",
+            json={},
+        )
+        assert response.status_code == 422
+        mock_event_service.switch_acp_ultracode.assert_not_awaited()
+    finally:
+        client.app.dependency_overrides.clear()
+
+
 def test_switch_acp_model_not_found(
     client, mock_conversation_service, sample_conversation_id
 ):

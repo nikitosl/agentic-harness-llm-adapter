@@ -123,6 +123,11 @@ describe('Agent Server generated contract aliases', () => {
     assertType<Equal<ConversationInfo['available_efforts'], ACPEffortOption[] | undefined>>(true);
   });
 
+  it('exposes typed conversation ultracode fields', () => {
+    assertType<Equal<ConversationInfo['acp_ultracode_supported'], boolean | undefined>>(true);
+    assertType<Equal<ConversationInfo['acp_current_ultracode'], boolean | null | undefined>>(true);
+  });
+
   it('statically checks settings client request and response types', () => {
     assertType<
       Equal<Awaited<ReturnType<SettingsClient['getAgentSchema']>>, AgentServerSettingsSchema>

@@ -314,6 +314,94 @@ def test_switch_acp_effort_rejects_non_acp_agent():
         _make_conversation().switch_acp_effort("high")
 
 
+def _ultracode_options(current: str) -> dict:
+    return {
+        "config_options": [
+            {
+                "id": "ultracode",
+                "type": "select",
+                "category": "model_config",
+                "current_value": current,
+                "options": [{"value": "on"}, {"value": "off"}],
+            }
+        ]
+    }
+
+
+def test_switch_acp_ultracode_before_session_persists(tmp_path):
+    conv, _ = _make_pre_session_acp_conversation(tmp_path)
+
+    conv.switch_acp_ultracode(True)
+
+    reloaded = ConversationState.model_validate(
+        json.loads(conv.state._fs.read(BASE_STATE))
+    )
+    assert isinstance(reloaded.agent, ACPAgent)
+    assert reloaded.agent.acp_ultracode is True
+    assert conv.state.agent_state["acp_current_ultracode"] is True
+
+
+def test_switch_acp_ultracode_live_applies_and_persists(tmp_path):
+    conv, agent = _make_acp_conversation(tmp_path)
+    agent._observe_config_options(_ultracode_options("off"))
+    conn = agent._conn
+    assert conn is not None
+    conn.set_config_option = AsyncMock(return_value=_ultracode_options("on"))
+
+    conv.switch_acp_ultracode(True)
+
+    conn.set_config_option.assert_awaited_once_with(
+        config_id="ultracode", value="on", session_id="sess-1"
+    )
+    switched = conv.agent
+    assert isinstance(switched, ACPAgent)
+    assert switched.acp_ultracode is True
+    assert switched.current_ultracode is True
+    assert switched._conn is conn
+    assert conv.state.agent_state["acp_current_ultracode"] is True
+
+
+def test_switch_acp_model_refreshes_the_ultracode_hints(tmp_path):
+    conv, agent = _make_acp_conversation(tmp_path)
+    agent._model_via_config_option = True
+    agent._observe_config_options(_ultracode_options("on"))
+    conn = agent._conn
+    assert conn is not None
+    conn.set_config_option = AsyncMock(
+        return_value={
+            "config_options": [
+                {
+                    "id": "model",
+                    "type": "select",
+                    "current_value": "model-b",
+                    "options": [{"value": "model-a"}, {"value": "model-b"}],
+                }
+            ]
+        }
+    )
+
+    conv.switch_acp_model("model-b")
+
+    assert conv.state.agent_state["acp_ultracode_supported"] is False
+    assert conv.state.agent_state["acp_current_ultracode"] is None
+
+
+def test_switch_acp_ultracode_unsupported_keeps_persisted_state(tmp_path):
+    conv, agent = _make_acp_conversation(tmp_path)
+
+    with pytest.raises(ValueError, match="does not offer ultracode"):
+        conv.switch_acp_ultracode(True)
+
+    assert conv.agent is agent
+    assert agent.acp_ultracode is None
+    assert "acp_current_ultracode" not in conv.state.agent_state
+
+
+def test_switch_acp_ultracode_rejects_non_acp_agent():
+    with pytest.raises(ValueError, match="only supported for ACP"):
+        _make_conversation().switch_acp_ultracode(True)
+
+
 def test_switch_acp_model_disarms_discarded_agent_finalizer(tmp_path):
     """The pre-switch agent must not tear down the shared live session.
 

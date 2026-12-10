@@ -590,6 +590,17 @@ export class ConversationClient {
     });
   }
 
+  /**
+   * Turn ultracode (dynamic workflows) on or off for an ACP conversation. Live
+   * for a started conversation; persisted and applied at session start
+   * otherwise. 400 when the current model doesn't offer ultracode.
+   */
+  async switchAcpUltracode(conversationId: string, enabled: boolean): Promise<void> {
+    await this.client.post<Success>(`/api/conversations/${conversationId}/switch_acp_ultracode`, {
+      enabled,
+    });
+  }
+
   async deleteConversation(conversationId: string): Promise<void> {
     await this.client.delete<Success>(`/api/conversations/${conversationId}`);
   }

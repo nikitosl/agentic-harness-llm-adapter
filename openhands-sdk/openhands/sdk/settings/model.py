@@ -1616,6 +1616,26 @@ class ACPAgentSettings(AgentSettingsBase):
             ).model_dump(),
         },
     )
+    acp_ultracode: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the ACP server runs dynamic workflows on every task "
+            "(claude-agent-acp's ``ultracode`` option), applied after the model "
+            "and effort. Ignored when the model doesn't offer it. Leave blank to "
+            "let the server keep its own setting."
+        ),
+        json_schema_extra={
+            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
+                label="ACP ultracode (dynamic workflows)",
+                prominence=SettingProminence.MAJOR,
+            ).model_dump(),
+            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
+                key="acp",
+                label="ACP (Agent Client Protocol)",
+                variant="acp",
+            ).model_dump(),
+        },
+    )
     acp_session_mode: str | None = Field(
         default=None,
         description=(
@@ -1899,6 +1919,7 @@ class ACPAgentSettings(AgentSettingsBase):
             acp_args=list(self.acp_args),
             acp_model=self.acp_model,
             acp_effort=self.acp_effort,
+            acp_ultracode=self.acp_ultracode,
             acp_session_mode=self.acp_session_mode,
             acp_prompt_timeout=self.acp_prompt_timeout,
             acp_startup_timeout=self.acp_startup_timeout,

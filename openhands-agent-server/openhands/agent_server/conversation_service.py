@@ -425,6 +425,17 @@ def _compose_conversation_info(
         or agent_state.get("acp_available_efforts")
         or []
     )
+    # Ultracode: same live → persisted hint → configured fallback as effort.
+    acp_ultracode_supported = bool(
+        getattr(agent, "ultracode_supported", False)
+        or agent_state.get("acp_ultracode_supported", False)
+    )
+    acp_current_ultracode = getattr(agent, "current_ultracode", None)
+    if acp_current_ultracode is None:
+        if "acp_current_ultracode" in agent_state:
+            acp_current_ultracode = agent_state["acp_current_ultracode"]
+        elif not agent_initialized:
+            acp_current_ultracode = getattr(agent, "acp_ultracode", None)
     # Static provider capability. Unlike the fields above it has no
     # meaningful live-vs-persisted distinction — it's derived from the stable
     # provider identity and written once at session init — so we read the
@@ -452,6 +463,8 @@ def _compose_conversation_info(
         available_models=available_models,
         current_effort=current_effort,
         available_efforts=available_efforts,
+        acp_ultracode_supported=acp_ultracode_supported,
+        acp_current_ultracode=acp_current_ultracode,
         supports_runtime_model_switch=supports_runtime_model_switch,
         client_tools=stored.client_tools,
         tool_module_qualnames=dict(stored.tool_module_qualnames),

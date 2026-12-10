@@ -211,6 +211,13 @@ class ACPAgentProfile(AgentProfileBase):
             "let the server pick its default."
         ),
     )
+    acp_ultracode: bool | None = Field(
+        default=None,
+        description=(
+            "Whether the ACP server runs dynamic workflows (ultracode). Leave "
+            "blank to let the server keep its own setting."
+        ),
+    )
     acp_session_mode: str | None = Field(
         default=None,
         description=(

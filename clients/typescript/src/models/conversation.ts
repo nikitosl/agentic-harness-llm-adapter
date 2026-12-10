@@ -49,6 +49,8 @@ export interface ConversationInfo {
   execution_status: ConversationExecutionStatus;
   current_effort?: string | null;
   available_efforts?: ACPEffortOption[];
+  acp_ultracode_supported?: boolean;
+  acp_current_ultracode?: boolean | null;
   /**
    * @deprecated Use execution_status instead. This field is kept for backward compatibility.
    */

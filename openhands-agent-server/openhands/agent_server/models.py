@@ -356,6 +356,23 @@ class _ConversationInfoBase(BaseModel):
             "``switch_acp_effort``. Empty when the model offers none."
         ),
     )
+    acp_ultracode_supported: bool = Field(
+        default=False,
+        description=(
+            "Whether the ACP session offers ultracode (dynamic workflows) for "
+            "its current model, i.e. whether ``switch_acp_ultracode`` can apply "
+            "it live. ``False`` before the session starts and for non-ACP agents."
+        ),
+    )
+    acp_current_ultracode: bool | None = Field(
+        default=None,
+        description=(
+            "Whether ultracode is on in the ACP session (the requested "
+            "``acp_ultracode`` before the session starts). ``None`` when the "
+            "model offers no ultracode, nothing was requested, or the agent is "
+            "not ACP."
+        ),
+    )
     supports_runtime_model_switch: bool = Field(
         default=False,
         description=(

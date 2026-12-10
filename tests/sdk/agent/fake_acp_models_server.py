@@ -5,7 +5,9 @@ configOptions select) or ``legacy`` (the UNSTABLE ``models`` block). A
 ``FAKE_ACP_KEY`` in the environment unlocks a ``premium`` model; with
 ``FAKE_ACP_REQUIRE_KEY`` set, ``session/new`` fails without it. With
 ``FAKE_ACP_EFFORT`` set, ``m1`` also offers a ``thought_level`` select (id
-``thinking``) that a model switch resets; ``m2`` offers no effort.
+``thinking``) that a model switch resets; ``m2`` offers no effort. With
+``FAKE_ACP_ULTRACODE`` set, ``m1`` also offers the ``ultracode`` on/off select,
+starting at that value; ``m2`` offers none.
 """
 
 import json
@@ -17,7 +19,12 @@ from typing import Any
 MODELS = ["m1", "m2"] + (["premium"] if os.environ.get("FAKE_ACP_KEY") else [])
 EFFORTS = {"m1": ["low", "high"]}
 DEFAULT_EFFORT = "high"
-session = {"model": "m1", "effort": DEFAULT_EFFORT}
+ULTRACODE_MODELS = ["m1"]
+session = {
+    "model": "m1",
+    "effort": DEFAULT_EFFORT,
+    "ultracode": os.environ.get("FAKE_ACP_ULTRACODE", "off"),
+}
 
 
 def respond(request_id, result=None, error=None):
@@ -54,6 +61,20 @@ def config_options() -> list[dict[str, Any]]:
                 "options": [{"value": e, "name": e.title()} for e in levels],
             }
         )
+    if os.environ.get("FAKE_ACP_ULTRACODE") and session["model"] in ULTRACODE_MODELS:
+        options.append(
+            {
+                "id": "ultracode",
+                "name": "Ultracode",
+                "type": "select",
+                "category": "model_config",
+                "currentValue": session["ultracode"],
+                "options": [
+                    {"value": "on", "name": "On"},
+                    {"value": "off", "name": "Off"},
+                ],
+            }
+        )
     return options
 
 
@@ -63,6 +84,12 @@ def set_config_option(params: dict[str, Any]):
         session.update(model=value, effort=DEFAULT_EFFORT)
     elif config_id == "thinking" and value in EFFORTS.get(session["model"], []):
         session["effort"] = value
+    elif (
+        config_id == "ultracode"
+        and value in ("on", "off")
+        and any(o["id"] == "ultracode" for o in config_options())
+    ):
+        session["ultracode"] = value
     else:
         return None, {"code": -32602, "message": f"Unknown {config_id} {value}"}
     return {"configOptions": config_options()}, None

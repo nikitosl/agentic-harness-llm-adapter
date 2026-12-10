@@ -4,7 +4,7 @@ import importlib
 import json
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
@@ -18,6 +18,7 @@ from weakref import WeakValueDictionary
 import httpx
 from pydantic import BaseModel
 
+from openhands.agent_server.agent_handoff import resolve_acp_server
 from openhands.agent_server.auth import primary_session_api_key
 from openhands.agent_server.config import ACPSkillSourcing, Config, WebhookSpec
 from openhands.agent_server.conversation_lease import (
@@ -98,7 +99,10 @@ from openhands.sdk.conversation.reply_suggestions import (
     ReplySuggestion,
     generate_reply_suggestions_with_acp_cli,
 )
-from openhands.sdk.conversation.request import ConversationWorktreeOptions
+from openhands.sdk.conversation.request import (
+    AgentLaunchAdditions,
+    ConversationWorktreeOptions,
+)
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
@@ -121,12 +125,21 @@ from openhands.sdk.event import ActionEvent, MessageEvent
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.git.exceptions import GitCommandError, GitRepositoryError
 from openhands.sdk.git.utils import run_git_command, validate_git_repository
-from openhands.sdk.launch import LaunchedAgent, LaunchStoreError, LaunchStores, finalize
+from openhands.sdk.launch import (
+    LaunchedAgent,
+    LaunchSource,
+    LaunchStoreError,
+    LaunchStores,
+    finalize,
+    resolve,
+)
 from openhands.sdk.llm.call_context import LLMCallContext
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.marketplace import MarketplaceRegistration
 from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.observability import OPERATION_METADATA_KEY, observe
+from openhands.sdk.secret import SecretSource
+from openhands.sdk.tool import Tool
 from openhands.sdk.tool.builtins.finish import FinishAction
 from openhands.sdk.tool.client_tool import register_client_tools
 from openhands.sdk.tool.registry import get_tool_module_qualnames, is_tool_available
@@ -145,6 +158,13 @@ _AUTOMATION_TAG_KEYS = ("automationtrigger", "automationid", "automationrunid")
 # before the sandbox freezes.
 CONVERSATION_DELETED_WS_CLOSE = (4004, "Conversation deleted")
 SERVER_SHUTDOWN_WS_CLOSE = (1012, "Server shutting down")
+
+
+def subtask_agent_name(agent: object, agent_state: dict) -> str | None:
+    """The CLI behind a child's ACP agent, as named in its ``[subtask]`` report."""
+    if not isinstance(agent, ACPAgent):
+        return None
+    return resolve_acp_server(agent.acp_server, agent_state)
 
 
 def _build_worktree_guidance(
@@ -1733,28 +1753,12 @@ class ConversationService:
         )
 
         settings = await self._load_settings()
-        # ``ACPAgentSettings.agent_context`` is nullable, hence the guard.
-        stored_context = settings.agent_settings.agent_context
-        load_memory = bool(stored_context and stored_context.load_memory)
-        # In a Docker runtime the user's switches live on the host.
-        host_features = host_experimental_features()
-        experimental_features = (
-            settings.experimental_features if host_features is None else host_features
-        )
-
         source = await asyncio.to_thread(
             launch_source,
             request,
             lambda: self._launch_stores(settings),
             self.cipher,
         )
-        secrets = scoped_secrets(request.secrets, source)
-        managed_codex_credential = is_codex_source(source) and (
-            CODEX_AUTH_SECRET_NAME in self._credential_bindings.get(conversation_id, {})
-            or await self._has_local_codex_credential()
-        )
-        if managed_codex_credential:
-            secrets.pop(CODEX_AUTH_SECRET_NAME, None)
 
         # Dynamically register tools from client's registry
         unimportable_tools: dict[str, str] = {}
@@ -1800,24 +1804,14 @@ class ConversationService:
             if request.worktree
             else None
         )
-        launched = await asyncio.to_thread(
-            lambda: finalize(
-                source,
-                live_launch_runtime(
-                    self.acp_skill_sourcing, enable_browser=self.enable_browser
-                ),
-                additions=request.agent_launch_additions,
-                extra_suffixes=[worktree.guidance] if worktree else (),
-                client_tools=client_tools,
-                experimental_feature_tools=experimental_feature_tools(
-                    experimental_features
-                ),
-                acp_elicitation=is_enabled(experimental_features, ACP_QUESTIONS.key),
-                load_memory=load_memory,
-                managed_secrets=(
-                    [CODEX_AUTH_SECRET_NAME] if managed_codex_credential else ()
-                ),
-            )
+        launched, secrets = await self._finalize_source(
+            source,
+            conversation_id,
+            settings,
+            request.secrets,
+            additions=request.agent_launch_additions,
+            extra_suffixes=[worktree.guidance] if worktree else (),
+            client_tools=client_tools,
         )
         # Building the agent would raise KeyError on the first message, so
         # reject the create while the caller can still act on it.
@@ -1905,6 +1899,55 @@ class ConversationService:
             reuse_request=request,
             max_budget_per_run=request.max_budget_per_run,
         )
+
+    async def _finalize_source(
+        self,
+        source: LaunchSource,
+        conversation_id: UUID,
+        settings: PersistedSettings,
+        secrets: Mapping[str, SecretSource],
+        *,
+        additions: AgentLaunchAdditions | None = None,
+        extra_suffixes: Sequence[str] = (),
+        client_tools: Sequence[Tool] = (),
+    ) -> tuple[LaunchedAgent, dict[str, SecretSource]]:
+        """Build a new conversation's agent from ``source`` with this server's
+        preferences, and narrow ``secrets`` to those the launch may use."""
+        # ``ACPAgentSettings.agent_context`` is nullable, hence the guard.
+        stored_context = settings.agent_settings.agent_context
+        load_memory = bool(stored_context and stored_context.load_memory)
+        # In a Docker runtime the user's switches live on the host.
+        host_features = host_experimental_features()
+        experimental_features = (
+            settings.experimental_features if host_features is None else host_features
+        )
+        launch_secrets = scoped_secrets(secrets, source)
+        managed_codex_credential = is_codex_source(source) and (
+            CODEX_AUTH_SECRET_NAME in self._credential_bindings.get(conversation_id, {})
+            or await self._has_local_codex_credential()
+        )
+        if managed_codex_credential:
+            launch_secrets.pop(CODEX_AUTH_SECRET_NAME, None)
+        launched = await asyncio.to_thread(
+            lambda: finalize(
+                source,
+                live_launch_runtime(
+                    self.acp_skill_sourcing, enable_browser=self.enable_browser
+                ),
+                additions=additions,
+                extra_suffixes=extra_suffixes,
+                client_tools=client_tools,
+                experimental_feature_tools=experimental_feature_tools(
+                    experimental_features
+                ),
+                acp_elicitation=is_enabled(experimental_features, ACP_QUESTIONS.key),
+                load_memory=load_memory,
+                managed_secrets=(
+                    [CODEX_AUTH_SECRET_NAME] if managed_codex_credential else ()
+                ),
+            )
+        )
+        return launched, launch_secrets
 
     async def _launch_prepared_conversation(
         self,
@@ -2324,6 +2367,8 @@ class ConversationService:
                 "updated_at": utc_now(),
                 "forked_from_conversation_id": source_id,
                 "forked_from_event_id": from_event_id,
+                # A fork is not the delegated subtask its parent waits for.
+                "notify_parent": False,
             }
             if reset_metrics:
                 fork_overrides["metrics"] = None
@@ -2353,7 +2398,8 @@ class ConversationService:
         Like :meth:`fork_conversation`, the child inherits the parent's stored
         configuration (secrets, client tools, plugins, hooks, tags, ...) and its
         resolved agent, but it starts with a fresh event history: ``task`` is
-        delivered as the child's first user message. With
+        delivered as the child's first user message. ``agent_profile_id``
+        launches the child with that profile's agent instead. With
         ``isolation="worktree"`` the child runs in a git worktree carved from
         the parent's workspace when that workspace is a git repository with
         a usable base commit; otherwise (or with ``isolation="shared"``) it
@@ -2365,6 +2411,8 @@ class ConversationService:
         Raises:
             ConversationRunLimitExceeded: If all server run slots are occupied.
                 Nothing is persisted in that case.
+            ProfileNotFound, AgentLaunchError, LaunchStoreError: If
+                ``agent_profile_id`` cannot be launched. Nothing is persisted.
         """
         if self._event_services is None:
             raise ServiceInactive()
@@ -2381,6 +2429,15 @@ class ConversationService:
             # A child spends under the same cap as its parent.
             max_budget_per_run = parent_service.get_conversation().max_budget_per_run
             child_id = uuid4()
+            profile_launch: tuple[PersistedSettings, LaunchSource] | None = None
+            if request.agent_profile_id is not None:
+                settings = await self._load_settings()
+                profile_launch = (
+                    settings,
+                    await asyncio.to_thread(
+                        resolve, request.agent_profile_id, self._launch_stores(settings)
+                    ),
+                )
 
             # Reuse the worktree machinery of a regular start: a worktree is
             # planned (and its guidance appended to the child's agent) only when
@@ -2392,20 +2449,35 @@ class ConversationService:
                     parent_stored.workspace,
                     child_id,
                     self.conversation_worktree_root,
-                    None,
+                    request.worktree_options,
                 )
                 if request.isolation == "worktree"
                 else None
             )
-            launched = await asyncio.to_thread(
-                lambda: finalize(
-                    parent_agent,
-                    live_launch_runtime(
-                        self.acp_skill_sourcing, enable_browser=self.enable_browser
-                    ),
-                    extra_suffixes=[worktree.guidance] if worktree else (),
+            extra_suffixes = [worktree.guidance] if worktree else []
+            secrets = parent_stored.secrets
+            launched_agent_profile = parent_stored.launched_agent_profile
+            if profile_launch is None:
+                launched = await asyncio.to_thread(
+                    lambda: finalize(
+                        parent_agent,
+                        live_launch_runtime(
+                            self.acp_skill_sourcing, enable_browser=self.enable_browser
+                        ),
+                        extra_suffixes=extra_suffixes,
+                    )
                 )
-            )
+            else:
+                settings, profile_source = profile_launch
+                launched, secrets = await self._finalize_source(
+                    profile_source,
+                    child_id,
+                    settings,
+                    parent_stored.secrets,
+                    extra_suffixes=extra_suffixes,
+                    client_tools=register_client_tools(parent_stored.client_tools),
+                )
+                launched_agent_profile = launched.profile
             workspace = (
                 await self._run_worktree_git(_create_conversation_worktree, worktree)
                 if worktree is not None
@@ -2417,6 +2489,10 @@ class ConversationService:
                     "id": child_id,
                     "workspace": workspace,
                     "worktree": request.isolation == "worktree",
+                    "worktree_options": request.worktree_options,
+                    "secrets": secrets,
+                    "launched_agent_profile": launched_agent_profile,
+                    "notify_parent": request.notify_parent,
                     "title": request.title,
                     "metrics": None,
                     "created_at": now,
@@ -2446,6 +2522,64 @@ class ConversationService:
             workspace=str(workspace.working_dir),
             isolation="worktree" if worktree is not None else "shared",
         )
+
+    async def _report_run_to_parent(
+        self, child: EventService, status: ConversationExecutionStatus
+    ) -> None:
+        """Send the parent a ``[subtask]`` report of the child's ended run.
+
+        The report starts the parent's agent. A parent that is gone or cannot
+        take the message is logged and skipped: the child's run already ended.
+        """
+        child_id = child.stored.id
+        parent_id = child.stored.parent_conversation_id
+        try:
+            parent = (
+                await self._get_or_load_event_service(parent_id)
+                if parent_id is not None
+                else None
+            )
+            if parent is None:
+                logger.info(
+                    "Parent of conversation %s not found; run end not reported",
+                    child_id,
+                )
+                return
+            if parent._active_gateway_runs:
+                logger.warning(
+                    "Parent %s is in a gateway run; run end of %s not reported",
+                    parent_id,
+                    child_id,
+                )
+                return
+            state = await child.get_state()
+            summary = json.dumps(
+                {
+                    "conversation_id": str(child_id),
+                    "title": child.stored.title,
+                    "agent": subtask_agent_name(
+                        child.get_conversation().agent, dict(state.agent_state or {})
+                    ),
+                    "status": status.value,
+                },
+                ensure_ascii=False,
+            )
+            final_response = await child.get_agent_final_response()
+            message = Message(
+                role="user",
+                content=[TextContent(text=f"[subtask] {summary}\n\n{final_response}")],
+            )
+            async with parent._gateway_run_lock:
+                await parent.send_message(
+                    message, True, sender=conversation_sender(child_id)
+                )
+        except Exception as exc:
+            logger.warning(
+                "Could not report the run end of conversation %s to parent %s: %s",
+                child_id,
+                parent_id,
+                exc,
+            )
 
     async def navigate_conversation(
         self, conversation_id: UUID, *, event_id: str | None = None
@@ -2739,6 +2873,11 @@ class ConversationService:
             credential_bindings=credential_bindings,
             owner_instance_id=self.owner_instance_id,
             lease_ttl_seconds=self.lease_ttl_seconds,
+            run_end_callback=(
+                self._report_run_to_parent
+                if stored.notify_parent and stored.parent_conversation_id
+                else None
+            ),
         )
         # Lease renewal is handled by the centralized
         # _renew_all_leases_loop task on ConversationService.

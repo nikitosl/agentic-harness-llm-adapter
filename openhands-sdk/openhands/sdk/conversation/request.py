@@ -90,6 +90,31 @@ class StartChildConversationRequest(BaseModel):
             "Backends that manage workspaces themselves may ignore this."
         ),
     )
+    worktree_options: ConversationWorktreeOptions | None = Field(
+        default=None,
+        description=(
+            "How the child's worktree is created (`isolation='worktree'`); "
+            "`base='head'` branches it from the parent workspace's current "
+            "HEAD. Unset: defaults."
+        ),
+    )
+    agent_profile_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Stored Agent Profile to launch the child with instead of the "
+            "parent's agent. The rest of the configuration is still inherited "
+            "from the parent."
+        ),
+    )
+    notify_parent: bool = Field(
+        default=False,
+        description=(
+            "Send the parent a message, which starts its agent, each time a run "
+            "of the child ends. It opens with a `[subtask] ` line of JSON "
+            "(`conversation_id`, `title`, `agent`, `status`), then a blank line "
+            "and the child's final response."
+        ),
+    )
 
 
 class StartChildConversationResponse(BaseModel):

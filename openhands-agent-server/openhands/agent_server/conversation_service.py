@@ -18,6 +18,7 @@ from weakref import WeakValueDictionary
 import httpx
 from pydantic import BaseModel
 
+from openhands.agent_server.agent_handoff import resolve_acp_server
 from openhands.agent_server.auth import primary_session_api_key
 from openhands.agent_server.config import ACPSkillSourcing, Config, WebhookSpec
 from openhands.agent_server.conversation_lease import (
@@ -157,6 +158,13 @@ _AUTOMATION_TAG_KEYS = ("automationtrigger", "automationid", "automationrunid")
 # before the sandbox freezes.
 CONVERSATION_DELETED_WS_CLOSE = (4004, "Conversation deleted")
 SERVER_SHUTDOWN_WS_CLOSE = (1012, "Server shutting down")
+
+
+def subtask_agent_name(agent: object, agent_state: dict) -> str | None:
+    """The CLI behind a child's ACP agent, as named in its ``[subtask]`` report."""
+    if not isinstance(agent, ACPAgent):
+        return None
+    return resolve_acp_server(agent.acp_server, agent_state)
 
 
 def _build_worktree_guidance(
@@ -2544,12 +2552,14 @@ class ConversationService:
                     child_id,
                 )
                 return
-            agent = child.get_conversation().agent
+            state = await child.get_state()
             summary = json.dumps(
                 {
                     "conversation_id": str(child_id),
                     "title": child.stored.title,
-                    "agent": agent.acp_server if isinstance(agent, ACPAgent) else None,
+                    "agent": subtask_agent_name(
+                        child.get_conversation().agent, dict(state.agent_state or {})
+                    ),
                     "status": status.value,
                 },
                 ensure_ascii=False,

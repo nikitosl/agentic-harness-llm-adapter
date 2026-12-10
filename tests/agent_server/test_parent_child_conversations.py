@@ -14,7 +14,10 @@ from fastapi.testclient import TestClient
 from openhands.agent_server.api import add_domain_error_handler
 from openhands.agent_server.config import Config
 from openhands.agent_server.conversation_router import conversation_router
-from openhands.agent_server.conversation_service import ConversationService
+from openhands.agent_server.conversation_service import (
+    ConversationService,
+    subtask_agent_name,
+)
 from openhands.agent_server.dependencies import get_conversation_service
 from openhands.agent_server.event_service import EventService, RunSlot
 from openhands.agent_server.exceptions import (
@@ -1043,3 +1046,20 @@ async def test_child_of_a_deleted_parent_still_finishes(tmp_path, workspace_dir)
         ).execution_status == ConversationExecutionStatus.FINISHED
         assert await child.get_agent_final_response() == "echo: One more thing"
         assert await service.get_conversation(parent_id) is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "agent_state", "expected"),
+    [
+        (ACPAgent(acp_command=["echo"], acp_server="codex"), {}, "codex"),
+        # OpenCode runs as a custom ACP server; its runtime names the CLI.
+        (
+            ACPAgent(acp_command=["echo"], acp_server="custom"),
+            {"acp_agent_name": "OpenCode"},
+            "opencode",
+        ),
+        (_EchoAgent(llm=LLM(model="gpt-4o", usage_id="echo"), tools=[]), {}, None),
+    ],
+)
+def test_subtask_report_names_the_childs_cli(agent, agent_state, expected):
+    assert subtask_agent_name(agent, agent_state) == expected

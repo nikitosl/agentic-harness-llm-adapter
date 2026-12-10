@@ -154,6 +154,7 @@ logger = get_logger(__name__)
 ACP_LAST_PROMPT_USER_MESSAGE_ID = "acp_last_prompt_user_message_id"
 ACP_INFLIGHT_PROMPT_USER_MESSAGE_ID = "acp_inflight_prompt_user_message_id"
 ACP_SUPERSEDE_INFLIGHT_PROMPT = "acp_supersede_inflight_prompt"
+ACP_INTERRUPTED_PROMPT_USER_MESSAGE_ID = "acp_interrupted_prompt_user_message_id"
 _RUNTIME_MCP_TIMEOUT_SECS = 30
 
 ACP_STOP_HOOK_FEEDBACK_PREFIX = "[Stop hook feedback]"
@@ -857,6 +858,29 @@ class LocalConversation(BaseConversation):
             if _is_acp_prompt_message(event)
         ]
         return acp_prompt_messages[-1].id if acp_prompt_messages else None
+
+    def _settle_interrupted_acp_prompt(self) -> None:
+        """Decide whether an interrupted ACP prompt is sent again.
+
+        The ACP session already received the interrupted prompt. A plain
+        resume retries it; once the person has written a newer message, that
+        message is what the next turn must get, so the interrupted prompt
+        counts as delivered instead of being replayed ahead of it.
+        """
+        updated_agent_state = dict(self._state.agent_state)
+        interrupted_id = updated_agent_state.pop(
+            ACP_INTERRUPTED_PROMPT_USER_MESSAGE_ID, None
+        )
+        if interrupted_id is None:
+            return
+        prompt_ids = [
+            event.id
+            for event in self._state.active_branch()
+            if _is_acp_prompt_message(event)
+        ]
+        if interrupted_id in prompt_ids and prompt_ids[-1] != interrupted_id:
+            updated_agent_state[ACP_LAST_PROMPT_USER_MESSAGE_ID] = interrupted_id
+        self._state.agent_state = updated_agent_state
 
     def _budget_exceeded_detail(self) -> str | None:
         """Error detail if the run has hit its cost budget, else None.
@@ -2947,6 +2971,8 @@ class LocalConversation(BaseConversation):
                     )
                     updated_agent_state.pop(ACP_INFLIGHT_PROMPT_USER_MESSAGE_ID, None)
                     self._state.agent_state = updated_agent_state
+            if isinstance(self.agent, ACPAgent):
+                self._settle_interrupted_acp_prompt()
 
             started = self._start_running(pause_requests_at_call)
             last_acp_prompt_user_message_id = self._state.agent_state.get(
@@ -3369,6 +3395,12 @@ class LocalConversation(BaseConversation):
                     superseded_by_new_message or completed_cancelled_prompt
                 ) and inflight_prompt_user_message_id is not None:
                     updated_agent_state[ACP_LAST_PROMPT_USER_MESSAGE_ID] = (
+                        inflight_prompt_user_message_id
+                    )
+                elif inflight_prompt_user_message_id is not None:
+                    # Left retryable for a plain resume; the next run decides
+                    # (see _settle_interrupted_acp_prompt).
+                    updated_agent_state[ACP_INTERRUPTED_PROMPT_USER_MESSAGE_ID] = (
                         inflight_prompt_user_message_id
                     )
                 self._state.agent_state = updated_agent_state

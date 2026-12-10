@@ -11,6 +11,7 @@ from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.impl.local_conversation import (
     ACP_INFLIGHT_PROMPT_USER_MESSAGE_ID,
     ACP_LAST_PROMPT_USER_MESSAGE_ID,
+    ACP_SUPERSEDE_INFLIGHT_PROMPT,
 )
 from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
@@ -756,6 +757,72 @@ async def test_acp_arun_sends_new_message_after_pause_during_prompt(tmp_path):
     )
 
     assert prompts == ["cancel me", "new request"]
+
+
+@pytest.mark.asyncio
+async def test_acp_arun_stays_in_step_after_interrupt_then_superseding_message(
+    tmp_path,
+):
+    """Stop a turn, write a new message, then write another while that turn
+    waits (the agent-server supersedes it): every turn gets the newest message
+    instead of lagging one message behind."""
+
+    agent = ACPAgent(acp_command=["echo", "test"])
+    conversation = LocalConversation(
+        agent=agent,
+        workspace=str(tmp_path),
+        max_iteration_per_run=4,
+        stuck_detection=False,
+    )
+    prompt_started = asyncio.Event()
+    prompts_seen: list[str] = []
+
+    async def waiting_astep(
+        self,  # noqa: ARG001
+        conv: LocalConversation,
+        on_event: ConversationCallbackType,  # noqa: ARG001
+        on_token: ConversationTokenCallbackType | None = None,  # noqa: ARG001
+        prompt_message: MessageEvent | None = None,
+    ) -> None:
+        assert prompt_message is not None
+        content = prompt_message.llm_message.content[0]
+        assert isinstance(content, TextContent)
+        prompts_seen.append(content.text)
+        if content.text == "third":
+            conv.state.execution_status = ConversationExecutionStatus.FINISHED
+            return
+        prompt_started.set()
+        await asyncio.Event().wait()  # e.g. a question waiting for an answer
+
+    async def run_until_waiting() -> asyncio.Task:
+        prompt_started.clear()
+        task = asyncio.create_task(conversation.arun())
+        await asyncio.wait_for(prompt_started.wait(), timeout=1.0)
+        return task
+
+    with (
+        patch.object(ACPAgent, "init_state", autospec=True),
+        patch.object(ACPAgent, "astep", new=waiting_astep),
+    ):
+        conversation.send_message("first")
+        task = await run_until_waiting()
+        conversation.pause()
+        conversation.interrupt()  # the person presses stop
+        await asyncio.wait_for(task, timeout=1.0)
+
+        conversation.send_message("second")
+        task = await run_until_waiting()
+        # The agent-server's reaction to a message sent mid-turn.
+        conversation.send_message("third")
+        conversation.state.agent_state = {
+            **conversation.state.agent_state,
+            ACP_SUPERSEDE_INFLIGHT_PROMPT: True,
+        }
+        conversation.interrupt()
+        await asyncio.wait_for(task, timeout=1.0)
+        await asyncio.wait_for(conversation.arun(), timeout=1.0)
+
+    assert prompts_seen == ["first", "second", "third"]
 
 
 @pytest.mark.asyncio

@@ -18,7 +18,10 @@ from weakref import WeakValueDictionary
 import httpx
 from pydantic import BaseModel
 
-from openhands.agent_server.agent_handoff import resolve_acp_server
+from openhands.agent_server.agent_handoff import (
+    SUPPORTED_ACP_SERVERS,
+    resolve_acp_server,
+)
 from openhands.agent_server.auth import primary_session_api_key
 from openhands.agent_server.config import ACPSkillSourcing, Config, WebhookSpec
 from openhands.agent_server.conversation_lease import (
@@ -160,11 +163,22 @@ CONVERSATION_DELETED_WS_CLOSE = (4004, "Conversation deleted")
 SERVER_SHUTDOWN_WS_CLOSE = (1012, "Server shutting down")
 
 
+# Canvas labels a conversation with the CLI in this tag.
+ACP_SERVER_TAG = "acpserver"
+
+
 def subtask_agent_name(agent: object, agent_state: dict) -> str | None:
-    """The CLI behind a child's ACP agent, as named in its ``[subtask]`` report."""
+    """The CLI behind a child's ACP agent, as named in its ``[subtask]`` report.
+
+    A custom ACP server is named by its runtime, or else by its command.
+    """
     if not isinstance(agent, ACPAgent):
         return None
-    return resolve_acp_server(agent.acp_server, agent_state)
+    name = resolve_acp_server(agent.acp_server, agent_state)
+    if name is None and agent.acp_command:
+        command = Path(agent.acp_command[0]).name
+        name = command if command in SUPPORTED_ACP_SERVERS else None
+    return name
 
 
 def _build_worktree_guidance(
@@ -2457,6 +2471,7 @@ class ConversationService:
             extra_suffixes = [worktree.guidance] if worktree else []
             secrets = parent_stored.secrets
             launched_agent_profile = parent_stored.launched_agent_profile
+            tags = parent_stored.tags
             if profile_launch is None:
                 launched = await asyncio.to_thread(
                     lambda: finalize(
@@ -2478,6 +2493,14 @@ class ConversationService:
                     client_tools=register_client_tools(parent_stored.client_tools),
                 )
                 launched_agent_profile = launched.profile
+                # The parent's CLI label would name the wrong agent.
+                tags = {
+                    key: value
+                    for key, value in parent_stored.tags.items()
+                    if key != ACP_SERVER_TAG
+                }
+                if cli := subtask_agent_name(launched.agent, {}):
+                    tags[ACP_SERVER_TAG] = cli
             workspace = (
                 await self._run_worktree_git(_create_conversation_worktree, worktree)
                 if worktree is not None
@@ -2492,6 +2515,7 @@ class ConversationService:
                     "worktree_options": request.worktree_options,
                     "secrets": secrets,
                     "launched_agent_profile": launched_agent_profile,
+                    "tags": tags,
                     "notify_parent": request.notify_parent,
                     "title": request.title,
                     "metrics": None,

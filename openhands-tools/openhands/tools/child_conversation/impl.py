@@ -108,9 +108,11 @@ class StartChildConversationExecutor(
     ) -> StartChildConversationObservation:
         url = self.launch_url or default_launch_url(self.parent_conversation_id)
         try:
+            # Only the fields the tool sets: an equivalent launcher of another
+            # backend need not know the agent-server's later options.
             payload = StartChildConversationRequest(
                 task=action.task, title=action.title, isolation=action.isolation
-            ).model_dump(mode="json")
+            ).model_dump(mode="json", exclude_unset=True)
         except ValidationError as exc:
             return self._error(f"Invalid child conversation request: {exc}")
 

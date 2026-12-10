@@ -3,7 +3,7 @@ import contextvars
 import threading
 import time
 import traceback
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext, suppress
 from dataclasses import dataclass, field
@@ -284,6 +284,11 @@ class EventService:
     credential_bindings: dict[str, VersionedCredentialBinding] = field(
         default_factory=dict
     )
+    # Awaited once each time a run (with any run chained onto it) ends, with
+    # the status it ended in. Must not raise.
+    run_end_callback: (
+        Callable[["EventService", ConversationExecutionStatus], Awaitable[None]] | None
+    ) = field(default=None, kw_only=True)
     bash_event_service: BashEventService | None = field(default=None, init=False)
     owner_instance_id: str = field(default_factory=lambda: uuid4().hex)
     lease_ttl_seconds: float = DEFAULT_LEASE_TTL_SECONDS
@@ -1906,6 +1911,18 @@ class EventService:
                                 self._acp_internal_rerun_requested = (
                                     acp_internal_rerun_requested
                                 )
+
+                    # A successor run (re-arm, ACP supersede, /goal round) ends
+                    # this one's work; only the last of the chain reports.
+                    if (
+                        self.run_end_callback is not None
+                        and self._run_task is None
+                        and self._run_session_pins == 0
+                        and not self._closing
+                    ):
+                        await self.run_end_callback(
+                            self, await self._get_execution_status()
+                        )
 
             # Create task but don't await it - runs in background
             self._run_task = asyncio.create_task(_run_and_publish())

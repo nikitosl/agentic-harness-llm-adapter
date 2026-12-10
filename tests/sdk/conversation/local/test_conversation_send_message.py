@@ -670,6 +670,94 @@ async def test_acp_arun_does_not_commit_cursor_on_explicit_interrupt(tmp_path):
     assert ACP_INFLIGHT_PROMPT_USER_MESSAGE_ID not in conversation.state.agent_state
 
 
+async def _interrupt_first_prompt_then_resume(
+    tmp_path, *, pause_only: bool, follow_up: str | None
+) -> list[str]:
+    """Interrupt (or pause) the first ACP prompt, maybe send a follow-up,
+    resume, and return the prompts the agent received."""
+
+    agent = ACPAgent(acp_command=["echo", "test"])
+    conversation = LocalConversation(
+        agent=agent,
+        workspace=str(tmp_path),
+        max_iteration_per_run=4,
+        stuck_detection=False,
+    )
+    conversation.send_message("cancel me")
+    prompt_started = asyncio.Event()
+    release_prompt = asyncio.Event()
+    prompts_seen: list[str] = []
+
+    async def astep(
+        self,  # noqa: ARG001
+        conv: LocalConversation,
+        on_event: ConversationCallbackType,  # noqa: ARG001
+        on_token: ConversationTokenCallbackType | None = None,  # noqa: ARG001
+        prompt_message: MessageEvent | None = None,
+    ) -> None:
+        assert prompt_message is not None
+        content = prompt_message.llm_message.content[0]
+        assert isinstance(content, TextContent)
+        prompts_seen.append(content.text)
+        if len(prompts_seen) == 1:
+            prompt_started.set()
+            await release_prompt.wait()
+        conv.state.execution_status = ConversationExecutionStatus.FINISHED
+
+    with (
+        patch.object(ACPAgent, "init_state", autospec=True),
+        patch.object(ACPAgent, "astep", new=astep),
+    ):
+        task = asyncio.create_task(conversation.arun())
+        await asyncio.wait_for(prompt_started.wait(), timeout=1.0)
+        if pause_only:
+            conversation.pause()
+            release_prompt.set()
+        else:
+            conversation.interrupt()
+        await asyncio.wait_for(task, timeout=1.0)
+        assert conversation.state.execution_status == ConversationExecutionStatus.PAUSED
+        if follow_up is not None:
+            conversation.send_message(follow_up)
+        await asyncio.wait_for(conversation.arun(), timeout=1.0)
+
+    return prompts_seen
+
+
+@pytest.mark.asyncio
+async def test_acp_arun_resume_replays_interrupted_prompt(tmp_path):
+    """Resuming without a new message retries the interrupted ACP prompt."""
+
+    prompts = await _interrupt_first_prompt_then_resume(
+        tmp_path, pause_only=False, follow_up=None
+    )
+
+    assert prompts == ["cancel me", "cancel me"]
+
+
+@pytest.mark.asyncio
+async def test_acp_arun_sends_new_message_after_interrupt(tmp_path):
+    """A message sent after an interrupt is the next prompt, not a replay of
+    the interrupted one (the ACP session already received that one)."""
+
+    prompts = await _interrupt_first_prompt_then_resume(
+        tmp_path, pause_only=False, follow_up="new request"
+    )
+
+    assert prompts == ["cancel me", "new request"]
+
+
+@pytest.mark.asyncio
+async def test_acp_arun_sends_new_message_after_pause_during_prompt(tmp_path):
+    """A pause that lands mid-prompt must not make the next run replay it."""
+
+    prompts = await _interrupt_first_prompt_then_resume(
+        tmp_path, pause_only=True, follow_up="new request"
+    )
+
+    assert prompts == ["cancel me", "new request"]
+
+
 @pytest.mark.asyncio
 async def test_acp_arun_commits_cursor_when_cancelled_prompt_completed(tmp_path):
     """Completed ACP prompts should not be replayed after cancellation."""

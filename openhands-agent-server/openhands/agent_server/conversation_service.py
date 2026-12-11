@@ -3241,6 +3241,8 @@ class ReplySuggestionsSubscriber(Subscriber):
     # Same seam as AutoTitleSubscriber.acp_title_cli, so tests can stub it.
     acp_reply_cli: TitleCLIRunner = field(default_factory=lambda: run_title_cli)
     _last_agent_text: str | None = field(default=None, init=False)
+    # What the person asked for, so the replies fit the agent's offer to it.
+    _last_user_text: str | None = field(default=None, init=False)
     # Bumped by every user message: replies generated for an earlier turn
     # are dropped instead of overwriting the person's answer.
     _turn: int = field(default=0, init=False)
@@ -3249,6 +3251,7 @@ class ReplySuggestionsSubscriber(Subscriber):
         if isinstance(event, MessageEvent) and event.source == "user":
             self._turn += 1
             self._last_agent_text = None
+            self._last_user_text = extract_message_text(event)
             if self.service.stored.reply_suggestions:
                 await self._save([])
         elif isinstance(event, MessageEvent) and event.source == "agent":
@@ -3272,6 +3275,7 @@ class ReplySuggestionsSubscriber(Subscriber):
                     generate_reply_suggestions_with_acp_cli,
                     self._last_agent_text,
                     conversation.agent.acp_command,
+                    request=self._last_user_text,
                     run_cli=self.acp_reply_cli,
                 )
                 asyncio.create_task(self._generate_and_save(generate, self._turn))

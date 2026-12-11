@@ -70,6 +70,41 @@ def test_the_prompt_carries_the_agent_message_and_the_claude_reply_role():
     assert "Если макет устраивает, напишите «согласовано»." in prompt
 
 
+def test_the_prompt_carries_the_persons_request():
+    prompts: list[str] = []
+
+    def cli(command: list[str], prompt: str, timeout: float) -> str:
+        prompts.append(prompt)
+        return "[]"
+
+    generate_reply_suggestions_with_acp_cli(
+        "Могу проверять цели каждый день. Напиши, как часто проверять.",
+        CLAUDE_ACP,
+        request="Мониторь эти 2 цели",
+        run_cli=cli,
+    )
+
+    assert "Мониторь эти 2 цели" in prompts[0]
+
+
+def test_the_prompt_asks_for_actions_on_the_offer_and_a_way_to_stop():
+    prompts: list[str] = []
+
+    def cli(command: list[str], prompt: str, timeout: float) -> str:
+        prompts.append(prompt)
+        return "[]"
+
+    generate_reply_suggestions_with_acp_cli("Делать?", CLAUDE_ACP, run_cli=cli)
+
+    for phrase in (
+        "what the agent actually offered",
+        "understandable on its own",
+        "not a bare word",
+        "always end with a reply that stops",
+    ):
+        assert phrase in " ".join(prompts[0].split())
+
+
 def test_no_cli_call_for_an_unknown_acp_server():
     def cli(*_):
         raise AssertionError("must not run")

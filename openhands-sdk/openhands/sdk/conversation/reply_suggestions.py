@@ -33,23 +33,31 @@ _SYSTEM_PROMPT: Final[str] = (
 )
 
 _PROMPT: Final[str] = """\
-Below is the last message an AI coding agent wrote to the person it works for.
+Below is the last message an AI coding agent wrote to the person it works for,
+and the person's last request to the agent.
 
 If the message waits for the person's decision or answer (a question, a request
 to approve, to choose, or to write a given word), suggest 2-4 short replies the
-person would most likely send, in the language of the message. Each reply
+person would most likely send, in the language of the message. Base them on
+what the agent actually offered and on what the person asked for. Each reply
 leads to a different outcome (for example: agree, agree with changes, decline);
-never offer synonyms of the same answer. Write each reply as the person would
-type it in a chat, starting with a capital letter. Each reply is
+never offer synonyms of the same answer. Make each reply understandable on its
+own, as an instruction to the agent, not a bare word: "Check every day", not
+"Daily". Write each reply as the person would type it in a chat, starting with
+a capital letter. Put the most likely reply first, and always end with a reply
+that stops here, such as "Nothing for now" or "Let's do it later". Each reply is
 an object {{"text": ..., "send": ...}}. "send" is true when the text is a
 complete answer, and false when the person would go on typing details after it
-(then end the text with ": "). Put the most likely reply first.
+(then end the text with ": ").
 
 If the message does not wait for the person, return [].
 
 Return only the JSON array, with no other text.
 
-Message:
+The person's last request:
+{request}
+
+The agent's message:
 {message}"""
 
 _JSON_ARRAY = re.compile(r"\[.*\]", re.DOTALL)
@@ -97,9 +105,10 @@ def generate_reply_suggestions_with_acp_cli(
     message: str,
     acp_command: Sequence[str],
     *,
+    request: str | None = None,
     run_cli: TitleCLIRunner = run_title_cli,
 ) -> list[ReplySuggestion]:
-    """Replies to ``message`` from one call of the ACP agent's CLI.
+    """Replies to ``message``, the answer to ``request``, from one CLI call.
 
     Gives none for an ACP server without a known CLI, or when the CLI is
     missing, fails, times out or answers nothing usable.
@@ -109,7 +118,9 @@ def generate_reply_suggestions_with_acp_cli(
         return []
     try:
         output = run_cli(
-            command, _PROMPT.format(message=message), TITLE_CLI_TIMEOUT_SECONDS
+            command,
+            _PROMPT.format(message=message, request=request or "(unknown)"),
+            TITLE_CLI_TIMEOUT_SECONDS,
         )
     except Exception as e:
         logger.warning(f"Reply suggestions CLI {command[0]!r} failed: {e}")

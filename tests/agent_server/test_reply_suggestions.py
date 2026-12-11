@@ -118,6 +118,7 @@ async def test_a_turn_ending_with_a_question_offers_replies():
 
     assert service.stored.reply_suggestions == REPLIES
     assert "напишите «согласовано»" in prompts[0]
+    assert "Сделай макет" in prompts[0]
     assert _published(service) == [[r.model_dump() for r in REPLIES]]
 
 

@@ -29,6 +29,7 @@ from openhands.sdk.workspace import LocalWorkspace
 REPLIES = [
     ReplySuggestion(text="Согласовано"),
     ReplySuggestion(text="Есть правки: ", send=False),
+    ReplySuggestion(text="Пока не нужно"),
 ]
 
 
@@ -105,7 +106,8 @@ async def test_a_turn_ending_with_a_question_offers_replies():
         prompts.append(prompt)
         return (
             '[{"text": "Согласовано", "send": true},'
-            ' {"text": "Есть правки: ", "send": false}]'
+            ' {"text": "Есть правки: ", "send": false},'
+            ' {"text": "Пока не нужно", "send": true, "stop": true}]'
         )
 
     subscriber = ReplySuggestionsSubscriber(service=service, acp_reply_cli=cli)
@@ -118,6 +120,7 @@ async def test_a_turn_ending_with_a_question_offers_replies():
 
     assert service.stored.reply_suggestions == REPLIES
     assert "напишите «согласовано»" in prompts[0]
+    assert "Сделай макет" in prompts[0]
     assert _published(service) == [[r.model_dump() for r in REPLIES]]
 
 
@@ -128,7 +131,10 @@ async def test_a_question_after_tool_calls_offers_replies():
 
     def cli(command, prompt, timeout):
         prompts.append(prompt)
-        return '[{"text": "Поставил, проверяй", "send": true}]'
+        return (
+            '[{"text": "Поставил, проверяй", "send": true},'
+            ' {"text": "Позже", "send": true, "stop": true}]'
+        )
 
     subscriber = ReplySuggestionsSubscriber(service=service, acp_reply_cli=cli)
     await subscriber(_message("agent", "Проверяю настройки."))
@@ -138,7 +144,8 @@ async def test_a_question_after_tool_calls_offers_replies():
 
     assert "Поставьте расширение" in prompts[0]
     assert service.stored.reply_suggestions == [
-        ReplySuggestion(text="Поставил, проверяй")
+        ReplySuggestion(text="Поставил, проверяй"),
+        ReplySuggestion(text="Позже"),
     ]
 
 

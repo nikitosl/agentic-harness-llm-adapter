@@ -19,20 +19,41 @@ def _generate(output: str, message: str = "Делать по этой схеме
 
 def test_a_question_gets_the_replies_the_model_wrote():
     output = (
-        '[{"text": "Делай", "send": true},'
+        '[{"text": "Пока не нужно", "send": true, "stop": true},'
+        ' {"text": "Делай", "send": true},'
         ' {"text": "Нет, есть уточнения: ", "send": false}]'
     )
 
     assert _generate(output) == [
         ReplySuggestion(text="Делай", send=True),
         ReplySuggestion(text="Нет, есть уточнения: ", send=False),
+        ReplySuggestion(text="Пока не нужно", send=True),
     ]
+
+
+def test_a_way_to_stop_is_added_when_the_model_forgot_it():
+    output = '[{"text": "Проверяй каждый день", "send": true}]'
+
+    assert _generate(output) == [
+        ReplySuggestion(text="Проверяй каждый день"),
+        ReplySuggestion(text="Пока ничего не делать"),
+    ]
+
+
+def test_the_added_way_to_stop_follows_the_message_language():
+    replies = generate_reply_suggestions_with_acp_cli(
+        "Shall I open a PR?",
+        CLAUDE_ACP,
+        run_cli=lambda *_: '[{"text": "Open it", "send": true}]',
+    )
+
+    assert replies[-1] == ReplySuggestion(text="Nothing for now")
 
 
 def test_replies_are_found_inside_a_code_fence():
     output = '```json\n[{"text": "Согласовано", "send": true}]\n```'
 
-    assert _generate(output) == [ReplySuggestion(text="Согласовано", send=True)]
+    assert _generate(output)[0] == ReplySuggestion(text="Согласовано", send=True)
 
 
 @pytest.mark.parametrize("output", ["[]", "", "no idea", '{"text": "x"}', "[1, 2]"])
@@ -48,7 +69,7 @@ def test_at_most_four_replies_without_blank_ones():
         "Вариант 0",
         "Вариант 1",
         "Вариант 2",
-        "Вариант 3",
+        "Пока ничего не делать",
     ]
 
 
@@ -68,6 +89,42 @@ def test_the_prompt_carries_the_agent_message_and_the_claude_reply_role():
     system_prompt = command[command.index("--system-prompt") + 1]
     assert "title" not in system_prompt.lower()
     assert "Если макет устраивает, напишите «согласовано»." in prompt
+
+
+def test_the_prompt_carries_the_persons_request():
+    prompts: list[str] = []
+
+    def cli(command: list[str], prompt: str, timeout: float) -> str:
+        prompts.append(prompt)
+        return "[]"
+
+    generate_reply_suggestions_with_acp_cli(
+        "Могу проверять цели каждый день. Напиши, как часто проверять.",
+        CLAUDE_ACP,
+        request="Мониторь эти 2 цели",
+        run_cli=cli,
+    )
+
+    assert "Мониторь эти 2 цели" in prompts[0]
+
+
+def test_the_prompt_asks_for_actions_on_the_offer_and_a_way_to_stop():
+    prompts: list[str] = []
+
+    def cli(command: list[str], prompt: str, timeout: float) -> str:
+        prompts.append(prompt)
+        return "[]"
+
+    generate_reply_suggestions_with_acp_cli("Делать?", CLAUDE_ACP, run_cli=cli)
+
+    for phrase in (
+        "what the agent actually offered",
+        "understandable on its own",
+        "not a bare word",
+        "offers optional next steps",
+        '"stop": true',
+    ):
+        assert phrase in " ".join(prompts[0].split())
 
 
 def test_no_cli_call_for_an_unknown_acp_server():

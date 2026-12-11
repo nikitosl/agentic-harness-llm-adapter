@@ -727,6 +727,18 @@ def test_run_title_cli_feeds_prompt_on_stdin_and_drops_nesting_marker(monkeypatc
     assert kwargs["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
 
 
+def test_run_title_cli_turns_extended_thinking_off(monkeypatch):
+    # With thinking on, Haiku spent ~6k tokens (~57 s) reasoning before a
+    # four-item reply list, past the 60 s timeout; without it the call takes ~2 s.
+    monkeypatch.setenv("MAX_THINKING_TOKENS", "32000")
+    with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
+        run.return_value = MagicMock(returncode=0, stdout="[]", stderr="")
+
+        run_title_cli(["claude", "-p"], "p", 60)
+
+    assert run.call_args.kwargs["env"]["MAX_THINKING_TOKENS"] == "0"
+
+
 def test_run_title_cli_raises_on_nonzero_exit():
     with patch("openhands.sdk.conversation.title_utils.subprocess.run") as run:
         run.return_value = MagicMock(returncode=1, stdout="", stderr="not logged in")

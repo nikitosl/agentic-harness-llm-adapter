@@ -366,10 +366,13 @@ def run_title_cli(command: list[str], prompt: str, timeout: float) -> str:
     ``CLAUDECODE`` is dropped from the environment: Claude Code refuses to
     start while it is set, and it leaks in when the server itself was
     started from a Claude Code session. Non-essential traffic (telemetry,
-    update checks) is turned off so the one-shot call starts faster.
+    update checks) is turned off so the one-shot call starts faster, and so
+    is extended thinking: Haiku otherwise reasons for thousands of tokens
+    (close to a minute) before a title or a few short replies.
     """
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
     env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
+    env["MAX_THINKING_TOKENS"] = "0"
     with tempfile.TemporaryDirectory(prefix="oh-title-") as cwd:
         result = subprocess.run(
             [_resolve_cli(command[0]), *command[1:]],

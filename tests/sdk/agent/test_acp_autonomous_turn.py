@@ -17,6 +17,7 @@ from acp.schema import (
     AgentMessageChunk,
     ElicitationFormSessionMode,
     TextContentBlock,
+    ToolCallProgress,
     ToolCallStart,
 )
 
@@ -95,6 +96,43 @@ async def test_activity_between_turns_is_kept_and_reported_once():
     bridge.on_event = events.append
     await bridge.adopt_backlog()
     assert "".join(bridge.accumulated_text) == "Tests pass. Committing."
+
+
+@pytest.mark.asyncio
+async def test_tool_call_finishing_between_turns_reaches_the_conversation():
+    """A background tool call that started in a turn and ends after it."""
+    reported: list[int] = []
+    bridge = _OpenHandsACPBridge()
+    bridge.on_autonomous_activity = lambda: reported.append(1)
+    bridge.on_event = lambda _event: None
+    await bridge.session_update(
+        "sess-1",
+        ToolCallStart(
+            session_update="tool_call",
+            tool_call_id="tc-bg",
+            title="npx vitest run",
+            kind="execute",
+            status="in_progress",
+        ),
+    )
+    bridge.on_event = None
+
+    await bridge.session_update(
+        "sess-1",
+        ToolCallProgress(
+            session_update="tool_call_update", tool_call_id="tc-bg", status="completed"
+        ),
+    )
+
+    assert reported == [1]
+    events: list = []
+    bridge.reset()
+    bridge.on_event = events.append
+    await bridge.adopt_backlog()
+    finished = [e for e in events if isinstance(e, ACPToolCallEvent)]
+    assert [(e.tool_call_id, e.title, e.status) for e in finished] == [
+        ("tc-bg", "npx vitest run", "completed")
+    ]
 
 
 @pytest.mark.asyncio

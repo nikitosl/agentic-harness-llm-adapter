@@ -1560,6 +1560,7 @@ class _OpenHandsACPBridge:
         # through ``on_autonomous_activity``. Not cleared by ``reset``.
         self.on_autonomous_activity: Callable[[], None] | None = None
         self._backlog: list[tuple[str, Any]] | None = None
+        self._carried_tool_calls: list[dict[str, Any]] = []
 
     def reset(self) -> None:
         self.accumulated_text.clear()
@@ -1698,9 +1699,20 @@ class _OpenHandsACPBridge:
             self.on_event is None
             and self.on_autonomous_activity is not None
             and isinstance(
-                update, AgentMessageChunk | AgentThoughtChunk | ToolCallStart
+                update,
+                AgentMessageChunk
+                | AgentThoughtChunk
+                | ToolCallStart
+                | ToolCallProgress,
             )
         ):
+            # A tool call the last turn left running (a background command)
+            # can end now; the turn that adopts the backlog needs its entry.
+            self._carried_tool_calls = [
+                call
+                for call in self.accumulated_tool_calls
+                if call.get("status") not in _TERMINAL_TOOL_CALL_STATUSES
+            ]
             self._backlog = [(session_id, update)]
             self._report_autonomous_activity()
             return
@@ -1821,6 +1833,8 @@ class _OpenHandsACPBridge:
     async def adopt_backlog(self) -> None:
         """Replay the work kept since the last turn, now that a turn is wired."""
         backlog, self._backlog = self._backlog or [], None
+        carried, self._carried_tool_calls = self._carried_tool_calls, []
+        self.accumulated_tool_calls.extend(carried)
         for session_id, update in backlog:
             await self.session_update(session_id, update)
 

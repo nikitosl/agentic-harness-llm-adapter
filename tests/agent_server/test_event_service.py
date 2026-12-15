@@ -33,7 +33,12 @@ from openhands.agent_server.event_service import (
     RunSlot,
     _log_emit_failure,
 )
-from openhands.agent_server.exceptions import CondensationUnavailable, ServiceInactive
+from openhands.agent_server.exceptions import (
+    CondensationUnavailable,
+    ConversationAlreadyRunning,
+    ConversationRunLimitExceeded,
+    ServiceInactive,
+)
 from openhands.agent_server.file_router import _create_zip_from_directory
 from openhands.agent_server.models import (
     ConfirmationResponseRequest,
@@ -4498,3 +4503,95 @@ class TestEmitEventFromThreadFailures:
         )
         scheduled = mock_loop.call_soon_threadsafe.call_args.args
         assert scheduled[0] == finished.add_done_callback
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_starts_a_run(event_service):
+    """Claude Code going on by itself after a background task gets a run."""
+    agent = ACPAgent(acp_command=["echo", "test"])
+    runs: list[int | None] = []
+
+    async def fake_run(**kwargs):
+        runs.append(kwargs.get("acp_internal_rerun_generation"))
+
+    event_service.run = fake_run
+    event_service._setup_acp_autonomous_turns(agent)
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(50):
+        if runs:
+            break
+        await asyncio.sleep(0.01)
+
+    assert runs == [event_service._explicit_interrupt_generation]
+    assert agent.autonomous_turn_pending
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_reruns_after_a_live_run(event_service):
+    agent = ACPAgent(acp_command=["echo", "test"])
+
+    async def busy_run(**kwargs):  # noqa: ARG001
+        raise ConversationAlreadyRunning()
+
+    event_service.run = busy_run
+    event_service._setup_acp_autonomous_turns(agent)
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(50):
+        if event_service._rerun_requested:
+            break
+        await asyncio.sleep(0.01)
+
+    assert event_service._rerun_requested
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_waits_for_a_free_run_slot(
+    event_service, monkeypatch
+):
+    """All run slots taken: the run starts once one frees up."""
+    monkeypatch.setattr(event_service_module, "_ACP_AUTONOMOUS_RUN_RETRY_SECONDS", 0.01)
+    agent = ACPAgent(acp_command=["echo", "test"])
+    attempts: list[int] = []
+
+    async def full_then_free(**kwargs):  # noqa: ARG001
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise ConversationRunLimitExceeded()
+
+    event_service.run = full_then_free
+    event_service._setup_acp_autonomous_turns(agent)
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(200):
+        if len(attempts) >= 3:
+            break
+        await asyncio.sleep(0.01)
+
+    assert len(attempts) == 3
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_stops_waiting_after_an_interrupt(
+    event_service, monkeypatch
+):
+    """A stop while the run waits for a free slot cancels that run."""
+    monkeypatch.setattr(event_service_module, "_ACP_AUTONOMOUS_RUN_RETRY_SECONDS", 0.01)
+    agent = ACPAgent(acp_command=["echo", "test"])
+    generations: list[int | None] = []
+
+    async def full_then_stopped(**kwargs):
+        generations.append(kwargs.get("acp_internal_rerun_generation"))
+        event_service._explicit_interrupt_generation += 1
+        raise ConversationRunLimitExceeded()
+
+    event_service.run = full_then_stopped
+    event_service._setup_acp_autonomous_turns(agent)
+    start = event_service._explicit_interrupt_generation
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+    assert generations == [start]

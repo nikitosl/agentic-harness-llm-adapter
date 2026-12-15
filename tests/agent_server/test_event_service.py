@@ -4570,3 +4570,28 @@ async def test_acp_work_between_turns_waits_for_a_free_run_slot(
         await asyncio.sleep(0.01)
 
     assert len(attempts) == 3
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_stops_waiting_after_an_interrupt(
+    event_service, monkeypatch
+):
+    """A stop while the run waits for a free slot cancels that run."""
+    monkeypatch.setattr(event_service_module, "_ACP_AUTONOMOUS_RUN_RETRY_SECONDS", 0.01)
+    agent = ACPAgent(acp_command=["echo", "test"])
+    generations: list[int | None] = []
+
+    async def full_then_stopped(**kwargs):
+        generations.append(kwargs.get("acp_internal_rerun_generation"))
+        event_service._explicit_interrupt_generation += 1
+        raise ConversationRunLimitExceeded()
+
+    event_service.run = full_then_stopped
+    event_service._setup_acp_autonomous_turns(agent)
+    start = event_service._explicit_interrupt_generation
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+    assert generations == [start]

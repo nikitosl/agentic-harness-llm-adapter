@@ -1262,11 +1262,11 @@ class EventService:
         agent.set_autonomous_turn_handler(start_turn)
 
     async def _run_acp_autonomous_turn(self) -> None:
-        while not self._closing:
+        # A stop that comes while the run waits for a slot cancels it.
+        generation = self._explicit_interrupt_generation
+        while not self._closing and generation == self._explicit_interrupt_generation:
             try:
-                await self.run(
-                    acp_internal_rerun_generation=self._explicit_interrupt_generation
-                )
+                await self.run(acp_internal_rerun_generation=generation)
             except ConversationAlreadyRunning:
                 # The live run takes the work up, or re-arms once it wraps up.
                 self._rerun_requested = True

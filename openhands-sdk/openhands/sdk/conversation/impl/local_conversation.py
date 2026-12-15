@@ -2973,6 +2973,15 @@ class LocalConversation(BaseConversation):
                     self._state.agent_state = updated_agent_state
             if isinstance(self.agent, ACPAgent):
                 self._settle_interrupted_acp_prompt()
+                if (
+                    self.agent.autonomous_turn_pending
+                    and self._state.execution_status
+                    == ConversationExecutionStatus.FINISHED
+                ):
+                    self._state.transition(
+                        ConversationExecutionStatus.IDLE,
+                        "ACP server works on its own",
+                    )
 
             started = self._start_running(pause_requests_at_call)
             last_acp_prompt_user_message_id = self._state.agent_state.get(
@@ -2986,6 +2995,7 @@ class LocalConversation(BaseConversation):
                 logger.debug(f"Conversation arun iteration {iteration}")
                 acp_step_user_message_id: str | None = None
                 acp_step_user_message: MessageEvent | None = None
+                acp_adopting = False
                 with self._state:
                     if not started or self._state.execution_status in [
                         ConversationExecutionStatus.PAUSED,
@@ -3081,6 +3091,12 @@ class LocalConversation(BaseConversation):
                             if acp_step_user_message is not None
                             else None
                         )
+                        # Work the server did on its own goes first, as a
+                        # step without a prompt; the queued message follows.
+                        if self.agent.autonomous_turn_pending:
+                            acp_adopting = True
+                            acp_step_user_message = None
+                            acp_step_user_message_id = None
                     else:
                         # The state lock is held across this await. Mutations
                         # performed inside astep() (including native async
@@ -3208,7 +3224,7 @@ class LocalConversation(BaseConversation):
                 # lock free while awaiting them so incoming user messages can
                 # be persisted immediately; event callbacks take the lock only
                 # for each individual mutation.
-                if acp_step_user_message is None:
+                if acp_step_user_message is None and not acp_adopting:
                     with self._state:
                         latest_acp_prompt_message_id = (
                             self._latest_acp_prompt_message_id()

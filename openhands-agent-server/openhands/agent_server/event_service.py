@@ -1240,6 +1240,35 @@ class EventService:
         if isinstance(agent, ACPAgent):
             agent._on_activity = update_last_execution_time
 
+    def _setup_acp_autonomous_turns(self, agent: AgentBase) -> None:
+        """Run a step when an ACP server works on its own between turns.
+
+        Claude Code goes on by itself after a background task finishes. The
+        step shows that work as a turn; without it the work never reaches
+        the conversation and its questions are declined.
+        """
+        if not isinstance(agent, ACPAgent):
+            return
+        loop = asyncio.get_running_loop()
+
+        def start_turn() -> None:
+            loop.call_soon_threadsafe(
+                lambda: asyncio.ensure_future(self._run_acp_autonomous_turn())
+            )
+
+        agent.set_autonomous_turn_handler(start_turn)
+
+    async def _run_acp_autonomous_turn(self) -> None:
+        try:
+            await self.run(
+                acp_internal_rerun_generation=self._explicit_interrupt_generation
+            )
+        except ConversationAlreadyRunning:
+            # The live run takes the work up, or re-arms once it wraps up.
+            self._rerun_requested = True
+        except (ValueError, ConversationRunLimitExceeded):
+            logger.warning("Could not start a run for ACP work", exc_info=True)
+
     def _signal_stream_activity(self) -> None:
         """Refresh the runtime idle timer while a completion streams.
 
@@ -1533,6 +1562,7 @@ class EventService:
         # agent-server's idle timer and prevent runtime-api from killing
         # the pod during long conn.prompt() calls.
         self._setup_acp_activity_heartbeat(self._conversation.agent)
+        self._setup_acp_autonomous_turns(self._conversation.agent)
 
         # Any conversation loaded from disk with RUNNING status is stale. Active
         # split-brain resumes are prevented earlier by the lease claim itself, so if
@@ -1883,6 +1913,10 @@ class EventService:
                         )
                         should_restart = rerun_generation_still_valid and (
                             status == ConversationExecutionStatus.IDLE
+                            or (
+                                isinstance(conversation.agent, ACPAgent)
+                                and conversation.agent.autonomous_turn_pending
+                            )
                             or (
                                 acp_internal_rerun_still_valid
                                 and status == ConversationExecutionStatus.PAUSED

@@ -41,8 +41,8 @@ to approve, to choose, or to write a given word) or offers optional next steps,
 suggest 2-4 short replies the person would most likely send, in the language
 of the message. Base them on what the agent actually offered and on what the
 person asked for. If the message ends with a list of options for the person,
-they are usually good: prefer them and keep their wording, but decide yourself
-which replies the person needs.
+they are usually good: prefer them and copy each one you use word for word.
+You may still skip some of them or add replies of your own.
 Each reply leads to a different outcome (for example: agree, agree with
 changes, decline); never offer synonyms of the same answer, and only
 one reply stops here. Make each reply understandable on its

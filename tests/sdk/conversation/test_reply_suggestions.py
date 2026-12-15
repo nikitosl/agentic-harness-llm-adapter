@@ -155,7 +155,8 @@ def test_the_prompt_prefers_the_options_the_agent_listed():
 
     prompt = " ".join(prompts[0].split())
     assert "ends with a list of options" in prompt
-    assert "prefer them and keep their wording" in prompt
+    assert "copy each one you use word for word" in prompt
+    assert "skip some of them or add replies of your own" in prompt
 
 
 def test_no_cli_call_for_an_unknown_acp_server():

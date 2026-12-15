@@ -36,6 +36,7 @@ from openhands.agent_server.event_service import (
 from openhands.agent_server.exceptions import (
     CondensationUnavailable,
     ConversationAlreadyRunning,
+    ConversationRunLimitExceeded,
     ServiceInactive,
 )
 from openhands.agent_server.file_router import _create_zip_from_directory
@@ -4543,3 +4544,29 @@ async def test_acp_work_between_turns_reruns_after_a_live_run(event_service):
         await asyncio.sleep(0.01)
 
     assert event_service._rerun_requested
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_waits_for_a_free_run_slot(
+    event_service, monkeypatch
+):
+    """All run slots taken: the run starts once one frees up."""
+    monkeypatch.setattr(event_service_module, "_ACP_AUTONOMOUS_RUN_RETRY_SECONDS", 0.01)
+    agent = ACPAgent(acp_command=["echo", "test"])
+    attempts: list[int] = []
+
+    async def full_then_free(**kwargs):  # noqa: ARG001
+        attempts.append(1)
+        if len(attempts) < 3:
+            raise ConversationRunLimitExceeded()
+
+    event_service.run = full_then_free
+    event_service._setup_acp_autonomous_turns(agent)
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(200):
+        if len(attempts) >= 3:
+            break
+        await asyncio.sleep(0.01)
+
+    assert len(attempts) == 3

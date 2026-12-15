@@ -122,6 +122,9 @@ INITIAL_STATE_PUSH_TIMEOUT_SECONDS = 0.5
 # How long a conversation start waits for MCP servers; slower servers' tools
 # join the agent once they are ready.
 MCP_STARTUP_BUDGET_SECONDS = 1.0
+# Pause between attempts to start a run for ACP work done between turns
+# while every run slot is taken.
+_ACP_AUTONOMOUS_RUN_RETRY_SECONDS = 2.0
 
 
 logger = get_logger(__name__)
@@ -1259,15 +1262,22 @@ class EventService:
         agent.set_autonomous_turn_handler(start_turn)
 
     async def _run_acp_autonomous_turn(self) -> None:
-        try:
-            await self.run(
-                acp_internal_rerun_generation=self._explicit_interrupt_generation
-            )
-        except ConversationAlreadyRunning:
-            # The live run takes the work up, or re-arms once it wraps up.
-            self._rerun_requested = True
-        except (ValueError, ConversationRunLimitExceeded):
-            logger.warning("Could not start a run for ACP work", exc_info=True)
+        while not self._closing:
+            try:
+                await self.run(
+                    acp_internal_rerun_generation=self._explicit_interrupt_generation
+                )
+            except ConversationAlreadyRunning:
+                # The live run takes the work up, or re-arms once it wraps up.
+                self._rerun_requested = True
+            except ConversationRunLimitExceeded:
+                # Every run slot is taken; try again once one may have freed
+                # up. The kept work and any question wait for this run.
+                await asyncio.sleep(_ACP_AUTONOMOUS_RUN_RETRY_SECONDS)
+                continue
+            except ValueError:
+                logger.warning("Could not start a run for ACP work", exc_info=True)
+            return
 
     def _signal_stream_activity(self) -> None:
         """Refresh the runtime idle timer while a completion streams.

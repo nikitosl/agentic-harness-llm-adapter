@@ -40,8 +40,11 @@ If the message waits for the person's decision or answer (a question, a request
 to approve, to choose, or to write a given word) or offers optional next steps,
 suggest 2-4 short replies the person would most likely send, in the language
 of the message. Base them on what the agent actually offered and on what the
-person asked for. Each reply leads to a different outcome (for example: agree,
-agree with changes, decline); never offer synonyms of the same answer, and only
+person asked for. If the message ends with a list of options for the person,
+they are usually good: prefer them and copy each one you use word for word.
+You may still skip some of them or add replies of your own.
+Each reply leads to a different outcome (for example: agree, agree with
+changes, decline); never offer synonyms of the same answer, and only
 one reply stops here. Make each reply understandable on its
 own, as an instruction to the agent, not a bare word: "Check every day", not
 "Daily". Write each reply as the person would type it in a chat, starting with
@@ -74,10 +77,16 @@ class ReplySuggestion(BaseModel):
 
 
 def acp_reply_cli_command(acp_command: Sequence[str]) -> list[str] | None:
-    """The titling CLI command of this ACP server, with the reply role."""
+    """The titling CLI command of this ACP server, with the reply role.
+
+    Claude answers on Sonnet: Haiku, fine for a title, mixes up languages and
+    rewrites the agent's own options into worse ones.
+    """
     command = acp_title_cli_command(acp_command)
     if command is not None and "--system-prompt" in command:
         command[command.index("--system-prompt") + 1] = _SYSTEM_PROMPT
+    if command is not None and "--model" in command:
+        command[command.index("--model") + 1] = "sonnet"
     return command
 
 

@@ -6,6 +6,7 @@ from openhands.sdk.conversation.reply_suggestions import (
     ReplySuggestion,
     generate_reply_suggestions_with_acp_cli,
 )
+from openhands.sdk.conversation.title_utils import acp_title_cli_command
 
 
 CLAUDE_ACP = ["npx", "-y", "@agentclientprotocol/claude-agent-acp"]
@@ -125,6 +126,37 @@ def test_the_prompt_asks_for_actions_on_the_offer_and_a_way_to_stop():
         '"stop": true',
     ):
         assert phrase in " ".join(prompts[0].split())
+
+
+def test_claude_replies_come_from_sonnet_while_titles_stay_on_haiku():
+    commands: list[list[str]] = []
+
+    def cli(command: list[str], prompt: str, timeout: float) -> str:
+        commands.append(command)
+        return "[]"
+
+    generate_reply_suggestions_with_acp_cli("Делать?", CLAUDE_ACP, run_cli=cli)
+
+    [command] = commands
+    assert command[command.index("--model") + 1] == "sonnet"
+    title_command = acp_title_cli_command(CLAUDE_ACP)
+    assert title_command is not None
+    assert title_command[title_command.index("--model") + 1] == "haiku"
+
+
+def test_the_prompt_prefers_the_options_the_agent_listed():
+    prompts: list[str] = []
+
+    def cli(command: list[str], prompt: str, timeout: float) -> str:
+        prompts.append(prompt)
+        return "[]"
+
+    generate_reply_suggestions_with_acp_cli("Делать?", CLAUDE_ACP, run_cli=cli)
+
+    prompt = " ".join(prompts[0].split())
+    assert "ends with a list of options" in prompt
+    assert "copy each one you use word for word" in prompt
+    assert "skip some of them or add replies of your own" in prompt
 
 
 def test_no_cli_call_for_an_unknown_acp_server():

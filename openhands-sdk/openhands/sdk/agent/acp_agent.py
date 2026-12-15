@@ -293,6 +293,14 @@ ACTIVITY_SIGNAL_INTERVAL: Final[float] = 30.0
 # emitted event on state.events will otherwise be orphaned forever.
 _TERMINAL_TOOL_CALL_STATUSES: frozenset[str] = frozenset({"completed", "failed"})
 
+# Claude Code goes on by itself after a background task finishes, with no
+# prompt in flight. Such a stretch is shown as a turn of its own, which ends
+# once the server has been quiet this long.
+_ACP_AUTONOMOUS_TURN_QUIET_SECONDS: float = 10.0
+# How long a question asked between turns waits for that turn to start
+# before it is declined.
+_ACP_AUTONOMOUS_TURN_WAIT_SECONDS: float = 60.0
+
 
 class _PromptDrainResult(NamedTuple):
     drained: bool
@@ -1547,6 +1555,11 @@ class _OpenHandsACPBridge:
             str,
             tuple[asyncio.AbstractEventLoop, asyncio.Future[CreateElicitationResponse]],
         ] = {}
+        # Work the server does on its own between turns: kept here until a
+        # turn adopts it (``adopt_backlog``), and reported once per stretch
+        # through ``on_autonomous_activity``. Not cleared by ``reset``.
+        self.on_autonomous_activity: Callable[[], None] | None = None
+        self._backlog: list[tuple[str, Any]] | None = None
 
     def reset(self) -> None:
         self.accumulated_text.clear()
@@ -1678,6 +1691,20 @@ class _OpenHandsACPBridge:
                 self._store_usage_update(session_id, update)
             return
 
+        if self._backlog is not None:
+            self._backlog.append((session_id, update))
+            return
+        if (
+            self.on_event is None
+            and self.on_autonomous_activity is not None
+            and isinstance(
+                update, AgentMessageChunk | AgentThoughtChunk | ToolCallStart
+            )
+        ):
+            self._backlog = [(session_id, update)]
+            self._report_autonomous_activity()
+            return
+
         if isinstance(update, AgentMessageChunk):
             if isinstance(update.content, TextContentBlock):
                 # Mask once, then use the masked chunk for both the persisted
@@ -1783,6 +1810,34 @@ class _OpenHandsACPBridge:
         event = self._usage_received.get(session_id)
         if event is not None:
             event.set()
+
+    def _report_autonomous_activity(self) -> None:
+        try:
+            if self.on_autonomous_activity is not None:
+                self.on_autonomous_activity()
+        except Exception:
+            logger.warning("on_autonomous_activity callback failed", exc_info=True)
+
+    async def adopt_backlog(self) -> None:
+        """Replay the work kept since the last turn, now that a turn is wired."""
+        backlog, self._backlog = self._backlog or [], None
+        for session_id, update in backlog:
+            await self.session_update(session_id, update)
+
+    async def _wait_for_autonomous_turn(self) -> ConversationCallbackType | None:
+        """Start a turn for a question asked between turns and wait for it.
+
+        Returns the turn's ``on_event``, or ``None`` if no turn came in time.
+        """
+        if self._backlog is None:
+            self._backlog = []
+            self._report_autonomous_activity()
+        deadline = time.monotonic() + _ACP_AUTONOMOUS_TURN_WAIT_SECONDS
+        while self.on_event is None or self._backlog is not None:
+            if time.monotonic() > deadline:
+                return None
+            await asyncio.sleep(0.05)
+        return self.on_event
 
     def segment_text(self) -> str:
         """Text said since the last emitted segment (the whole turn if none)."""
@@ -1917,8 +1972,9 @@ class _OpenHandsACPBridge:
     ) -> CreateElicitationResponse:
         """Ask the person a form question and wait for the answer.
 
-        With ``elicitation_enabled`` off, outside a turn, or for a URL
-        elicitation, decline as a headless bridge must. Otherwise record an
+        With ``elicitation_enabled`` off, outside a turn that nobody starts
+        for it (see ``_wait_for_autonomous_turn``), or for a URL elicitation,
+        decline as a headless bridge must. Otherwise record an
         :class:`ACPElicitationRequestEvent`, wait for
         :meth:`respond_elicitation` (or a cancel), and record the
         :class:`ACPElicitationResponseEvent` before returning it to the server.
@@ -1929,6 +1985,13 @@ class _OpenHandsACPBridge:
         is_form = isinstance(
             mode, ElicitationFormSessionMode | ElicitationFormRequestMode
         )
+        if (
+            on_event is None
+            and self.elicitation_enabled
+            and is_form
+            and self.on_autonomous_activity is not None
+        ):
+            on_event = await self._wait_for_autonomous_turn()
         if not self.elicitation_enabled or on_event is None or not is_form:
             return DeclineElicitationResponse(action="decline")
         request = ACPElicitationRequestEvent(
@@ -2392,6 +2455,12 @@ class ACPAgent(AgentBase):
     _skills_root: Path | None = PrivateAttr(default=None)
     _additional_directories_supported: bool = PrivateAttr(default=False)
     _restart_session_on_next_turn: bool = PrivateAttr(default=False)
+    # The server works on its own between turns (see
+    # ``_OpenHandsACPBridge.on_autonomous_activity``); the next step adopts
+    # that work instead of sending a prompt. The handler, set by the agent
+    # server, starts that step.
+    _autonomous_turn_pending: bool = PrivateAttr(default=False)
+    _autonomous_turn_handler: Any = PrivateAttr(default=None)
     # Stream identity for the turn in flight; see stream_context.py. Held on
     # the agent rather than threaded through the finalizers because the ACP
     # turn already resolves through four of them.
@@ -3414,6 +3483,15 @@ class ACPAgent(AgentBase):
         # client and may fire while no step()/astep() turn is active.
         client.mask = state.secret_registry.mask_secrets_in_output
         client.elicitation_enabled = self.acp_elicitation
+        agent_ref = weakref.ref(self)
+
+        def on_autonomous_activity() -> None:
+            # Weak, like before_mask: the client must not keep the agent alive.
+            agent = agent_ref()
+            if agent is not None:
+                agent._on_autonomous_activity()
+
+        client.on_autonomous_activity = on_autonomous_activity
         self._bind_file_credential_masking()
 
         # Build the subprocess environment. Precedence, highest first:
@@ -4394,6 +4472,7 @@ class ACPAgent(AgentBase):
         elapsed: float,
         state: ConversationState,
         on_event: ConversationCallbackType,
+        no_response_text: str = "(No response from ACP server)",
     ) -> None:
         """Post-prompt bookkeeping + FinishAction/Observation emission."""
         self._client._raise_masking_error()
@@ -4430,7 +4509,7 @@ class ACPAgent(AgentBase):
         response_text = mask(self._client.segment_text())
         thought_text = mask(self._client.segment_thoughts())
         if not response_text and not self._client.text_segments_emitted:
-            response_text = "(No response from ACP server)"
+            response_text = no_response_text
 
         self._client.trace.finish_turn(
             mask("".join(self._client.accumulated_text)) or response_text,
@@ -4601,6 +4680,97 @@ class ACPAgent(AgentBase):
         if prompt_future is not None:
             self._restart_session_on_next_turn = True
 
+    @property
+    def autonomous_turn_pending(self) -> bool:
+        """Whether the server did work on its own that no step has shown yet."""
+        return self._autonomous_turn_pending
+
+    def set_autonomous_turn_handler(self, handler: Callable[[], None] | None) -> None:
+        """Set what starts a step when the server works on its own.
+
+        Called on the portal thread, so it must only schedule the step.
+        """
+        self._autonomous_turn_handler = handler
+
+    def _on_autonomous_activity(self) -> None:
+        self._autonomous_turn_pending = True
+        handler = self._autonomous_turn_handler
+        if handler is None:
+            return
+        try:
+            handler()
+        except Exception:
+            logger.warning("autonomous turn handler failed", exc_info=True)
+
+    async def _await_autonomous_quiet(self) -> None:
+        """Wait until the work the server started on its own goes quiet.
+
+        A tool call still running keeps the turn open, up to the prompt idle
+        timeout.
+        """
+        client = self._client
+        while True:
+            idle = client.seconds_since_last_activity()
+            in_flight = any(
+                call.get("status") not in _TERMINAL_TOOL_CALL_STATUSES
+                for call in client.accumulated_tool_calls
+            )
+            if idle >= _ACP_AUTONOMOUS_TURN_QUIET_SECONDS and (
+                not in_flight or idle >= self.acp_prompt_timeout
+            ):
+                return
+            await asyncio.sleep(min(0.2, _ACP_AUTONOMOUS_TURN_QUIET_SECONDS / 2))
+
+    def _adopt_autonomous_turn(
+        self,
+        state: ConversationState,
+        on_event: ConversationCallbackType,
+        on_token: ConversationTokenCallbackType | None,
+    ) -> None:
+        """Show the work the server did on its own as a turn, without a prompt."""
+        self._autonomous_turn_pending = False
+        self._reset_client_for_turn(
+            on_token, on_event, None, state.secret_registry.mask_secrets_in_output
+        )
+        t0 = time.monotonic()
+        try:
+            self._executor.run_async(self._client.adopt_backlog)
+            self._executor.run_async(self._await_autonomous_quiet)
+            self._finalize_successful_turn(
+                None, time.monotonic() - t0, state, on_event, no_response_text=""
+            )
+        finally:
+            self._clear_turn_callbacks()
+
+    async def _aadopt_autonomous_turn(
+        self,
+        state: ConversationState,
+        on_event: ConversationCallbackType,
+        on_token: ConversationTokenCallbackType | None,
+    ) -> None:
+        """Async :meth:`_adopt_autonomous_turn`; a stop cancels the server's work."""
+        self._autonomous_turn_pending = False
+        self._reset_client_for_turn(
+            on_token, on_event, None, state.secret_registry.mask_secrets_in_output
+        )
+        t0 = time.monotonic()
+        try:
+            await asyncio.wrap_future(
+                self._executor.portal.start_task_soon(self._client.adopt_backlog)
+            )
+            await self._await_autonomous_quiet()
+            with state:
+                self._finalize_successful_turn(
+                    None, time.monotonic() - t0, state, on_event, no_response_text=""
+                )
+        except asyncio.CancelledError:
+            await self._arequest_session_cancel()
+            with state:
+                self._cancel_inflight_tool_calls()
+            raise
+        finally:
+            self._clear_turn_callbacks()
+
     def _clear_turn_callbacks(self) -> None:
         """Unwire per-turn bridge callbacks so trailing ``session_update``
         between turns is a no-op (fires on the portal thread with no
@@ -4648,6 +4818,10 @@ class ACPAgent(AgentBase):
             # If restart initialization fails, let the conversation transition
             # to ERROR rather than reusing an ambiguous ACP session.
             self._restart_session_after_drain_timeout(state, on_event)
+
+        if self._autonomous_turn_pending:
+            self._adopt_autonomous_turn(state, on_event, on_token)
+            return
 
         # Conversation implementations already attach per-turn AgentContext
         # extensions to MessageEvent.extended_content; MessageEvent.to_llm_message()
@@ -4828,6 +5002,10 @@ class ACPAgent(AgentBase):
             # If restart initialization fails, let the conversation transition
             # to ERROR rather than reusing an ambiguous ACP session.
             await self._arestart_session_after_drain_timeout(state, on_event)
+
+        if self._autonomous_turn_pending and prompt_message is None:
+            await self._aadopt_autonomous_turn(state, on_event, on_token)
+            return
 
         prompt_blocks: list[Any] | None = None
         if prompt_message is not None:

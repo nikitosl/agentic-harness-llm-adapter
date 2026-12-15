@@ -33,7 +33,11 @@ from openhands.agent_server.event_service import (
     RunSlot,
     _log_emit_failure,
 )
-from openhands.agent_server.exceptions import CondensationUnavailable, ServiceInactive
+from openhands.agent_server.exceptions import (
+    CondensationUnavailable,
+    ConversationAlreadyRunning,
+    ServiceInactive,
+)
 from openhands.agent_server.file_router import _create_zip_from_directory
 from openhands.agent_server.models import (
     ConfirmationResponseRequest,
@@ -4498,3 +4502,44 @@ class TestEmitEventFromThreadFailures:
         )
         scheduled = mock_loop.call_soon_threadsafe.call_args.args
         assert scheduled[0] == finished.add_done_callback
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_starts_a_run(event_service):
+    """Claude Code going on by itself after a background task gets a run."""
+    agent = ACPAgent(acp_command=["echo", "test"])
+    runs: list[int | None] = []
+
+    async def fake_run(**kwargs):
+        runs.append(kwargs.get("acp_internal_rerun_generation"))
+
+    event_service.run = fake_run
+    event_service._setup_acp_autonomous_turns(agent)
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(50):
+        if runs:
+            break
+        await asyncio.sleep(0.01)
+
+    assert runs == [event_service._explicit_interrupt_generation]
+    assert agent.autonomous_turn_pending
+
+
+@pytest.mark.asyncio
+async def test_acp_work_between_turns_reruns_after_a_live_run(event_service):
+    agent = ACPAgent(acp_command=["echo", "test"])
+
+    async def busy_run(**kwargs):  # noqa: ARG001
+        raise ConversationAlreadyRunning()
+
+    event_service.run = busy_run
+    event_service._setup_acp_autonomous_turns(agent)
+
+    await asyncio.to_thread(agent._on_autonomous_activity)
+    for _ in range(50):
+        if event_service._rerun_requested:
+            break
+        await asyncio.sleep(0.01)
+
+    assert event_service._rerun_requested

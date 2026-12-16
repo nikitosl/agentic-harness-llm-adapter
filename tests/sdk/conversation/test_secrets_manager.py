@@ -513,6 +513,20 @@ def test_compile_stream_mask_masks_a_value_split_across_chunks():
     assert "".join(released) == "leak: <secret-hidden> done"
 
 
+def test_compile_stream_mask_holds_back_only_a_possible_start_of_a_secret():
+    """Text that cannot start a secret streams at once, not a chunk later."""
+    secret_registry = SecretRegistry()
+    secret_registry.update_secrets({"TOKEN": "hunter2-very-long-value"})
+    secret_registry.get_secrets_as_env_vars("echo $TOKEN")
+
+    masker = secret_registry.compile_stream_mask()
+
+    assert masker.feed("Сейчас посмотрю") == "Сейчас посмотрю"
+    assert masker.feed(" и hun") == " и "
+    assert masker.feed("ch done") == "hunch done"
+    assert masker.flush() == ""
+
+
 def test_compile_stream_mask_releases_text_when_nothing_is_registered():
     masker = SecretRegistry().compile_stream_mask()
 

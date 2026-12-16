@@ -4,7 +4,6 @@ See https://github.com/OpenHands/software-agent-sdk/issues/4682.
 """
 
 import asyncio
-import re
 import uuid
 
 import pytest
@@ -20,14 +19,11 @@ from openhands.sdk.conversation.secret_registry import StreamOutputMask
 
 
 def _no_secrets() -> StreamOutputMask:
-    return StreamOutputMask(None, 0)
+    return StreamOutputMask(())
 
 
 def _masking(*values: str) -> StreamOutputMask:
-    pattern = re.compile(
-        "|".join(re.escape(v) for v in sorted(values, key=len, reverse=True))
-    )
-    return StreamOutputMask(pattern, max(len(v) for v in values))
+    return StreamOutputMask(values)
 
 
 def _chunk(

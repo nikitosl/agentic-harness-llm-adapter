@@ -1562,7 +1562,8 @@ class _OpenHandsACPBridge:
         self._backlog: list[tuple[str, Any]] | None = None
         self._carried_tool_calls: list[dict[str, Any]] = []
         # While a session loads, the server resends its history; that is old
-        # work, not work done between turns. Cleared when the next turn starts.
+        # work, not work done between turns. ACP finishes the replay before it
+        # answers ``load_session``, so the flag drops with that answer.
         self.replaying_history = False
 
     def reset(self) -> None:
@@ -1579,7 +1580,6 @@ class _OpenHandsACPBridge:
         self._turn_usage_updates.clear()
         self._usage_received.clear()
         self._masking_error = None
-        self.replaying_history = False
         # Note: telemetry state (_last_cost, _context_window, _last_activity_signal,
         # etc.) is intentionally NOT cleared — it accumulates across turns.
 
@@ -3828,13 +3828,18 @@ class ACPAgent(AgentBase):
 
             if prior_session_id is not None:
                 try:
+                    # The server resends the history before it answers, and
+                    # each update runs ahead of the answer (see ``replaying_history``).
                     client.replaying_history = True
-                    load_response = await conn.load_session(
-                        cwd=working_dir,
-                        session_id=prior_session_id,
-                        additional_directories=self._skill_directories(),
-                        mcp_servers=acp_mcp_servers,
-                    )
+                    try:
+                        load_response = await conn.load_session(
+                            cwd=working_dir,
+                            session_id=prior_session_id,
+                            additional_directories=self._skill_directories(),
+                            mcp_servers=acp_mcp_servers,
+                        )
+                    finally:
+                        client.replaying_history = False
                     session_id = prior_session_id
                     effort_state = extract_session_effort(load_response)
                     ultracode_state = extract_session_ultracode(load_response)

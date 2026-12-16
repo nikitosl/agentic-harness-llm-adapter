@@ -2,7 +2,7 @@
 
 import re
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from enum import Enum
 from threading import RLock
 from typing import Any, Final
@@ -118,13 +118,19 @@ class StreamOutputMask:
     """Masks text that arrives in pieces.
 
     A per-chunk masker cannot see a secret split across chunk boundaries, so
-    this holds back the shortest suffix that could still grow into one: the
-    longest registered value minus one character.
+    this holds back the longest suffix that is the start of a registered
+    value: only text that could still grow into a secret waits for more.
     """
 
-    def __init__(self, pattern: re.Pattern[str] | None, max_len: int) -> None:
-        self._pattern = pattern
-        self._max_len = max_len
+    def __init__(self, values: Iterable[str]) -> None:
+        # Longest first so an overlapping shorter value cannot mask half of a
+        # longer one and leave the rest in cleartext.
+        ordered = sorted({v for v in values if v}, key=len, reverse=True)
+        self._pattern = (
+            re.compile("|".join(re.escape(v) for v in ordered)) if ordered else None
+        )
+        self._values = ordered
+        self._max_len = len(ordered[0]) if ordered else 0
         self._held = ""
 
     def feed(self, text: str) -> str:
@@ -133,7 +139,14 @@ class StreamOutputMask:
         if pattern is None:
             return text
         self._held += text
-        return self._release(pattern, max(len(self._held) - self._max_len + 1, 0))
+        held = self._held
+        cut = len(held)
+        for start in range(max(len(held) - self._max_len + 1, 0), len(held)):
+            tail = held[start:]
+            if any(len(v) > len(tail) and v.startswith(tail) for v in self._values):
+                cut = start
+                break
+        return self._release(pattern, cut)
 
     def flush(self) -> str:
         """Return what is still held back; no more input is coming."""
@@ -147,8 +160,8 @@ class StreamOutputMask:
         pos = 0
         end = cut
         for match in pattern.finditer(self._held):
-            # A match starting before the cut is already maximal: the cut
-            # leaves max_len-1 characters of lookahead behind it.
+            # A match starting before the cut is already maximal: text that
+            # could still grow into a longer value is held behind the cut.
             if match.start() >= cut:
                 break
             out.append(self._held[pos : match.start()])
@@ -341,14 +354,7 @@ class SecretRegistry(OpenHandsModel):
         """
         with self._exported_values_lock:
             values = {value for value in self._exported_values.values() if value}
-        if not values:
-            return StreamOutputMask(None, 0)
-        # Longest first so an overlapping shorter value cannot mask half of a
-        # longer one and leave the rest in cleartext.
-        pattern = re.compile(
-            "|".join(re.escape(v) for v in sorted(values, key=len, reverse=True))
-        )
-        return StreamOutputMask(pattern, max(len(v) for v in values))
+        return StreamOutputMask(values)
 
     def mask_secrets_in_model[ModelT: BaseModel](self, model: ModelT) -> ModelT:
         """Return ``model`` with secret values masked in every nested string.

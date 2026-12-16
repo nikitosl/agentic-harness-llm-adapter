@@ -1561,6 +1561,9 @@ class _OpenHandsACPBridge:
         self.on_autonomous_activity: Callable[[], None] | None = None
         self._backlog: list[tuple[str, Any]] | None = None
         self._carried_tool_calls: list[dict[str, Any]] = []
+        # While a session loads, the server resends its history; that is old
+        # work, not work done between turns. Cleared when the next turn starts.
+        self.replaying_history = False
 
     def reset(self) -> None:
         self.accumulated_text.clear()
@@ -1576,6 +1579,7 @@ class _OpenHandsACPBridge:
         self._turn_usage_updates.clear()
         self._usage_received.clear()
         self._masking_error = None
+        self.replaying_history = False
         # Note: telemetry state (_last_cost, _context_window, _last_activity_signal,
         # etc.) is intentionally NOT cleared — it accumulates across turns.
 
@@ -1698,6 +1702,7 @@ class _OpenHandsACPBridge:
         if (
             self.on_event is None
             and self.on_autonomous_activity is not None
+            and not self.replaying_history
             and isinstance(
                 update,
                 AgentMessageChunk
@@ -3823,6 +3828,7 @@ class ACPAgent(AgentBase):
 
             if prior_session_id is not None:
                 try:
+                    client.replaying_history = True
                     load_response = await conn.load_session(
                         cwd=working_dir,
                         session_id=prior_session_id,

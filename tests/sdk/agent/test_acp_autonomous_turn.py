@@ -99,6 +99,22 @@ async def test_activity_between_turns_is_kept_and_reported_once():
 
 
 @pytest.mark.asyncio
+async def test_history_replay_is_not_kept_but_later_work_is():
+    reported: list[int] = []
+    bridge = _OpenHandsACPBridge()
+    bridge.on_autonomous_activity = lambda: reported.append(1)
+
+    bridge.replaying_history = True
+    await bridge.session_update("sess-1", _chunk("old answer"))
+    assert reported == []
+
+    # The session has loaded; the server then works on its own.
+    bridge.replaying_history = False
+    await bridge.session_update("sess-1", _chunk("Tests pass."))
+    assert reported == [1]
+
+
+@pytest.mark.asyncio
 async def test_tool_call_finishing_between_turns_reaches_the_conversation():
     """A background tool call that started in a turn and ends after it."""
     reported: list[int] = []

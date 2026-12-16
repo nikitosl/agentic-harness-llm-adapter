@@ -6,7 +6,6 @@ import gzip
 import hashlib
 import os
 import platform
-import re
 import shutil
 import signal
 import socket
@@ -677,17 +676,9 @@ class CanvasExtensionBackendManager:
     ) -> None:
         if stream is None:
             return
-        values = sorted(
-            (value.decode("utf-8") for value in runtime.secret_values),
-            key=len,
-            reverse=True,
+        masker = StreamOutputMask(
+            value.decode("utf-8") for value in runtime.secret_values
         )
-        pattern = (
-            re.compile("|".join(re.escape(value) for value in values))
-            if values
-            else None
-        )
-        masker = StreamOutputMask(pattern, max(map(len, values), default=0))
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         while True:
             chunk = await stream.read(8192)

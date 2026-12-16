@@ -6696,21 +6696,33 @@ class TestACPSessionIdPersistence:
         state.agent_state = {**state.agent_state, "acp_session_id": "stored-sess"}
         conn = self._make_conn()
 
-        async def _replaying_load(**_kwargs):
-            await agent._client.session_update(
-                "stored-sess",
-                AgentMessageChunk(
-                    session_update="agent_message_chunk",
-                    content=TextContentBlock(type="text", text="old answer"),
-                ),
+        def _chunk(text: str) -> AgentMessageChunk:
+            return AgentMessageChunk(
+                session_update="agent_message_chunk",
+                content=TextContentBlock(type="text", text=text),
             )
-            return MagicMock()
+
+        async def _replaying_load(**_kwargs):
+            # Like the ACP connection: each notification runs as its own task,
+            # queued before the response that resolves the request.
+            loop = asyncio.get_running_loop()
+            loop.create_task(agent._client.session_update("stored-sess", _chunk("old")))
+            response: asyncio.Future[Any] = loop.create_future()
+            loop.call_soon(response.set_result, MagicMock())
+            return await response
 
         conn.load_session = AsyncMock(side_effect=_replaying_load)
 
         self._patched_start_acp_server(agent, state, conn=conn)
 
         assert agent.autonomous_turn_pending is False
+
+        # Work the server does on its own once the session has loaded still
+        # counts, even before the next turn starts.
+        agent._executor.run_async(
+            agent._client.session_update, "stored-sess", _chunk("new work")
+        )
+        assert agent.autonomous_turn_pending is True
 
     def test_cancel_drain_restart_preserves_session_id_for_resume(self, tmp_path):
         """A cancelled-prompt drain timeout restarts the subprocess, but should

@@ -108,8 +108,8 @@ async def test_history_replay_is_not_kept_but_later_work_is():
     await bridge.session_update("sess-1", _chunk("old answer"))
     assert reported == []
 
-    # The next turn starts, then the server works on its own after it.
-    bridge.reset()
+    # The session has loaded; the server then works on its own.
+    bridge.replaying_history = False
     await bridge.session_update("sess-1", _chunk("Tests pass."))
     assert reported == [1]
 

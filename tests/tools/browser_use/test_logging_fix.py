@@ -100,3 +100,51 @@ def test_shimmed_decorators_support_browser_use_server_construction():
 
     server = CustomBrowserUseServer(session_timeout_minutes=1)
     assert server is not None
+
+
+_APPKIT_PROBE = """
+import sys
+from types import SimpleNamespace
+
+calls = []
+
+def main_screen():
+    calls.append("NSScreen.mainScreen")
+    size = SimpleNamespace(width=1440, height=900)
+    return SimpleNamespace(frame=lambda: SimpleNamespace(size=size))
+
+screen_api = SimpleNamespace(mainScreen=main_screen)
+sys.modules["AppKit"] = SimpleNamespace(NSScreen=screen_api)
+
+import openhands.tools.browser_use.server
+from browser_use.browser.profile import BrowserProfile
+
+assert calls == [], "importing the browser tools queried the screen"
+
+screen = BrowserProfile(headless=True).screen
+assert calls == [], "a headless profile queried the screen"
+assert (screen.width, screen.height) == (1920, 1080), screen
+
+window = BrowserProfile(headless=False).window_size
+assert calls == ["NSScreen.mainScreen"], calls
+assert (window.width, window.height) == (1440, 900), window
+"""
+
+
+def test_only_headful_browser_queries_screen_through_appkit():
+    """Asking AppKit for the screen size gives the Python process a Dock icon
+    on macOS. browser_use asks on import and for every BrowserProfile. Only a
+    headful browser needs the real screen size, so only it may ask. Runs in a
+    fresh process because the first ask happens while browser_use is being
+    imported."""
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-c", _APPKIT_PROBE],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr

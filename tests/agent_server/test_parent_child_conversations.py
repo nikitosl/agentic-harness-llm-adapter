@@ -43,12 +43,14 @@ from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
 )
-from openhands.sdk.event import MessageEvent
+from openhands.sdk.event import ActionEvent, MessageEvent
 from openhands.sdk.git.exceptions import GitCommandError
 from openhands.sdk.git.utils import run_git_command
 from openhands.sdk.launch import LaunchStores
+from openhands.sdk.llm import MessageToolCall
 from openhands.sdk.profiles.agent_profile import ACPAgentProfile
 from openhands.sdk.profiles.resolver import ProfileNotFound
+from openhands.sdk.tool.builtins import FinishAction
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import FixtureAgent
 from tests.sdk.launch import fakes
@@ -1057,6 +1059,97 @@ async def test_child_reports_each_finished_run_to_its_parent(tmp_path, workspace
         reports = _messages_from(parent, child_id)
         assert len(reports) == 2
         assert reports[1].endswith("\n\necho: Fix the review")
+
+
+class _SilentAgent(FixtureAgent):
+    """Finishes every turn without saying anything."""
+
+    async def astep(self, conversation, on_event, on_token=None):
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "quiet")
+
+
+class _EmptyFinishAgent(FixtureAgent):
+    """Ends every turn with an empty finish, as an ACP turn that showed nothing."""
+
+    async def astep(self, conversation, on_event, on_token=None):
+        on_event(
+            ActionEvent(
+                source="agent",
+                thought=[],
+                action=FinishAction(message=""),
+                tool_name="finish",
+                tool_call_id="finish",
+                tool_call=MessageToolCall(
+                    id="finish", name="finish", arguments="{}", origin="completion"
+                ),
+                llm_response_id="finish",
+            )
+        )
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "quiet")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("quiet_agent", [_SilentAgent, _EmptyFinishAgent])
+async def test_run_without_new_input_or_answer_is_not_reported(
+    tmp_path, workspace_dir, quiet_agent
+):
+    # An ACP server's chatter between turns starts a run that shows nothing;
+    # it must not wake the lead with an empty report.
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir)
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(
+                task="Review the PR", isolation="shared", notify_parent=True
+            ),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child, parent)
+        assert len(_messages_from(parent, result.conversation_id)) == 1
+
+        child.get_conversation().agent = quiet_agent(
+            llm=LLM(model="gpt-4o", usage_id="quiet"), tools=[]
+        )
+        for _ in range(2):
+            await child.run()
+            await _settle(child, parent)
+
+        assert len(_messages_from(parent, result.conversation_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_run_for_a_new_message_is_reported_even_without_an_answer(
+    tmp_path, workspace_dir
+):
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir)
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(
+                task="Review the PR", isolation="shared", notify_parent=True
+            ),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child, parent)
+
+        child.get_conversation().agent = _SilentAgent(
+            llm=LLM(model="gpt-4o", usage_id="silent"), tools=[]
+        )
+        await child.send_message(
+            Message(role="user", content=[TextContent(text="Check abc123")]), True
+        )
+        await _settle(child, parent)
+
+        # The lead learns the run it asked for has ended.
+        assert len(_messages_from(parent, result.conversation_id)) == 2
 
 
 @pytest.mark.asyncio

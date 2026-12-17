@@ -686,6 +686,10 @@ class ConversationService:
     _lease_renewal_task: asyncio.Task | None = field(default=None, init=False)
     _eviction_task: asyncio.Task | None = field(default=None, init=False)
     _report_tasks: set[asyncio.Task] = field(default_factory=set, init=False)
+    # Per child: the last user message and response its report carried.
+    _last_reports: dict[UUID, tuple[str | None, str]] = field(
+        default_factory=dict, init=False
+    )
     _run_executor: ThreadPoolExecutor | None = field(default=None, init=False)
     _run_semaphore: asyncio.Semaphore | None = field(default=None, init=False)
     _credential_bindings: dict[UUID, dict[str, VersionedCredentialBinding]] = field(
@@ -2590,6 +2594,18 @@ class ConversationService:
                 ensure_ascii=False,
             )
             final_response = await child.get_agent_final_response()
+            last_report = (state.last_user_message_id, final_response)
+            previous = self._last_reports.get(child_id)
+            if (
+                status == ConversationExecutionStatus.FINISHED
+                and previous is not None
+                and previous[0] == last_report[0]
+                and final_response in ("", previous[1])
+            ):
+                # A run nobody asked for that said nothing new, such as an ACP
+                # server's chatter between turns, must not wake the parent.
+                return
+            self._last_reports[child_id] = last_report
             message = Message(
                 role="user",
                 content=[TextContent(text=f"[subtask] {summary}\n\n{final_response}")],

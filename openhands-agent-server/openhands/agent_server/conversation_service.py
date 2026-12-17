@@ -685,6 +685,7 @@ class ConversationService:
     )
     _lease_renewal_task: asyncio.Task | None = field(default=None, init=False)
     _eviction_task: asyncio.Task | None = field(default=None, init=False)
+    _report_tasks: set[asyncio.Task] = field(default_factory=set, init=False)
     _run_executor: ThreadPoolExecutor | None = field(default=None, init=False)
     _run_semaphore: asyncio.Semaphore | None = field(default=None, init=False)
     _credential_bindings: dict[UUID, dict[str, VersionedCredentialBinding]] = field(
@@ -2593,15 +2594,43 @@ class ConversationService:
                 role="user",
                 content=[TextContent(text=f"[subtask] {summary}\n\n{final_response}")],
             )
-            async with parent._gateway_run_lock:
-                await parent.send_message(
-                    message, True, sender=conversation_sender(child_id)
-                )
+            delivery = self._deliver_report(parent, message, child_id)
+            run_task = parent._run_task
+            if run_task is None or run_task.done():
+                await delivery
+            else:
+                # A message into a running ACP turn cancels the parent's tool
+                # call, which its CLI reports as the user declining it.
+                task = asyncio.create_task(delivery)
+                self._report_tasks.add(task)
+                task.add_done_callback(self._report_tasks.discard)
         except Exception as exc:
             logger.warning(
                 "Could not report the run end of conversation %s to parent %s: %s",
                 child_id,
                 parent_id,
+                exc,
+            )
+
+    async def _deliver_report(
+        self, parent: EventService, message: Message, child_id: UUID
+    ) -> None:
+        """Send the parent a ``[subtask]`` report once it has no run going."""
+        try:
+            while True:
+                async with parent._gateway_run_lock:
+                    run_task = parent._run_task
+                    if run_task is None or run_task.done():
+                        await parent.send_message(
+                            message, True, sender=conversation_sender(child_id)
+                        )
+                        return
+                await parent.wait_for_run_completion()
+        except Exception as exc:
+            logger.warning(
+                "Could not report the run end of conversation %s to parent %s: %s",
+                child_id,
+                parent.stored.id,
                 exc,
             )
 
@@ -2764,6 +2793,10 @@ class ConversationService:
                         pending.setdefault(secret_name, binding)
 
     async def __aexit__(self, exc_type, exc_value, traceback):
+        for task in tuple(self._report_tasks):
+            task.cancel()
+        await asyncio.gather(*self._report_tasks, return_exceptions=True)
+
         if self._eviction_task is not None:
             self._eviction_task.cancel()
             with suppress(asyncio.CancelledError):

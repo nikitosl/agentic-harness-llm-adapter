@@ -2619,6 +2619,9 @@ class ConversationService:
         try:
             while True:
                 async with parent._gateway_run_lock:
+                    if parent._closing:
+                        # Deleted or shut down while the report waited.
+                        return
                     run_task = parent._run_task
                     if run_task is None or run_task.done():
                         await parent.send_message(
@@ -2793,10 +2796,6 @@ class ConversationService:
                         pending.setdefault(secret_name, binding)
 
     async def __aexit__(self, exc_type, exc_value, traceback):
-        for task in tuple(self._report_tasks):
-            task.cancel()
-        await asyncio.gather(*self._report_tasks, return_exceptions=True)
-
         if self._eviction_task is not None:
             self._eviction_task.cancel()
             with suppress(asyncio.CancelledError):
@@ -2829,6 +2828,11 @@ class ConversationService:
                 ],
                 return_exceptions=True,
             )
+            # After the conversations closed, so a run they ended cannot
+            # queue a report that outlives the service.
+            for task in tuple(self._report_tasks):
+                task.cancel()
+            await asyncio.gather(*self._report_tasks, return_exceptions=True)
             failed_ids = {
                 conversation_id
                 for (conversation_id, _), result in zip(services, results, strict=True)

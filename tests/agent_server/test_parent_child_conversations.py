@@ -1087,13 +1087,47 @@ async def test_report_waits_for_the_parents_run_to_end(tmp_path, workspace_dir):
 
         _long_command_may_end.set()
         async with asyncio.timeout(10):
-            while not _messages_from(parent, result.conversation_id):
+            while not (await parent.get_agent_final_response()).startswith(
+                "echo: [subtask] "
+            ):
                 await asyncio.sleep(0.05)
-        await _settle(parent)
 
         assert await parent.get_agent_final_response() == (
             _messages_from(parent, result.conversation_id)[0].join(["echo: ", ""])
         )
+
+
+@pytest.mark.asyncio
+async def test_waiting_report_skips_a_deleted_parent(tmp_path, workspace_dir, caplog):
+    _long_command_may_end.clear()
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir, _LongCommandAgent)
+        await parent.send_message(
+            Message(role="user", content=[TextContent(text=_LONG_COMMAND)]), True
+        )
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(
+                task="Write the docs", isolation="shared", notify_parent=True
+            ),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child)
+        report_tasks = tuple(service._report_tasks)
+        assert report_tasks
+
+        deletion = asyncio.create_task(service.delete_conversation(parent.stored.id))
+        await asyncio.sleep(0.2)
+        _long_command_may_end.set()
+        assert await deletion
+        await asyncio.gather(*report_tasks)
+
+        assert not (tmp_path / "conversations" / parent.stored.id.hex).exists()
+        assert "Could not report" not in caplog.text
 
 
 @pytest.mark.asyncio

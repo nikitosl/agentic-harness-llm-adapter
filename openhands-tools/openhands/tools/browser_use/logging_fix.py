@@ -8,6 +8,7 @@ In the meantime, using this script rather than a direct import means that
 logging will still work in the agent server."""
 
 import logging
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from openhands.sdk.utils.deprecation import warn_cleanup
@@ -135,10 +136,34 @@ try:
 
     # Every BrowserProfile, including the default one browser_use creates on
     # import, asks AppKit for the screen size. On macOS that turns a framework
-    # Python (Python.app) into a Dock app with its own icon. The browser runs
-    # headless, so report no display and let browser_use fall back to 1920x1080.
-    profile.get_display_size = _noop
-    from browser_use.mcp import server  # noqa: E402
+    # Python (Python.app) into a Dock app with its own icon. Only a headful
+    # browser needs the real screen; for the rest report no display, and
+    # browser_use falls back to a 1920x1080 screen.
+    _skip_display_query = ContextVar("_skip_display_query", default=False)
+    _get_display_size = profile.get_display_size
+    _detect_display_configuration = profile.BrowserProfile.detect_display_configuration
+
+    def _display_size_unless_skipped():
+        return None if _skip_display_query.get() else _get_display_size()
+
+    def _detect_display_configuration_unless_headless(self) -> None:
+        token = _skip_display_query.set(
+            _skip_display_query.get() or self.headless is True
+        )
+        try:
+            _detect_display_configuration(self)
+        finally:
+            _skip_display_query.reset(token)
+
+    profile.get_display_size = _display_size_unless_skipped
+    profile.BrowserProfile.detect_display_configuration = (
+        _detect_display_configuration_unless_headless
+    )
+    _skip_import_display_query = _skip_display_query.set(True)
+    try:
+        from browser_use.mcp import server  # noqa: E402
+    finally:
+        _skip_display_query.reset(_skip_import_display_query)
 finally:
     # Restore logging after import
     logging.disable = _orig_disable

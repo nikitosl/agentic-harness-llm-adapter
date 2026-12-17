@@ -110,7 +110,8 @@ calls = []
 
 def main_screen():
     calls.append("NSScreen.mainScreen")
-    raise RuntimeError("no screen in this test")
+    size = SimpleNamespace(width=1440, height=900)
+    return SimpleNamespace(frame=lambda: SimpleNamespace(size=size))
 
 screen_api = SimpleNamespace(mainScreen=main_screen)
 sys.modules["AppKit"] = SimpleNamespace(NSScreen=screen_api)
@@ -118,17 +119,24 @@ sys.modules["AppKit"] = SimpleNamespace(NSScreen=screen_api)
 import openhands.tools.browser_use.server
 from browser_use.browser.profile import BrowserProfile
 
+assert calls == [], "importing the browser tools queried the screen"
+
 screen = BrowserProfile(headless=True).screen
-assert calls == [], calls
+assert calls == [], "a headless profile queried the screen"
 assert (screen.width, screen.height) == (1920, 1080), screen
+
+window = BrowserProfile(headless=False).window_size
+assert calls == ["NSScreen.mainScreen"], calls
+assert (window.width, window.height) == (1440, 900), window
 """
 
 
-def test_browser_does_not_query_screen_through_appkit():
+def test_only_headful_browser_queries_screen_through_appkit():
     """Asking AppKit for the screen size gives the Python process a Dock icon
-    on macOS. browser_use asks on import and for every BrowserProfile; the
-    browser is always headless, so neither may ask. Runs in a fresh process
-    because the first ask happens while browser_use is being imported."""
+    on macOS. browser_use asks on import and for every BrowserProfile. Only a
+    headful browser needs the real screen size, so only it may ask. Runs in a
+    fresh process because the first ask happens while browser_use is being
+    imported."""
     import subprocess
     import sys
 

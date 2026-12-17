@@ -131,6 +131,13 @@ logging.disable = _noop
 logging.basicConfig = _noop
 logging.root = _MockRoot()
 try:
+    from browser_use.browser import profile  # noqa: E402
+
+    # Every BrowserProfile, including the default one browser_use creates on
+    # import, asks AppKit for the screen size. On macOS that turns a framework
+    # Python (Python.app) into a Dock app with its own icon. The browser runs
+    # headless, so report no display and let browser_use fall back to 1920x1080.
+    profile.get_display_size = _noop
     from browser_use.mcp import server  # noqa: E402
 finally:
     # Restore logging after import

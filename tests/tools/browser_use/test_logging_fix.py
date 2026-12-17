@@ -100,3 +100,43 @@ def test_shimmed_decorators_support_browser_use_server_construction():
 
     server = CustomBrowserUseServer(session_timeout_minutes=1)
     assert server is not None
+
+
+_APPKIT_PROBE = """
+import sys
+from types import SimpleNamespace
+
+calls = []
+
+def main_screen():
+    calls.append("NSScreen.mainScreen")
+    raise RuntimeError("no screen in this test")
+
+screen_api = SimpleNamespace(mainScreen=main_screen)
+sys.modules["AppKit"] = SimpleNamespace(NSScreen=screen_api)
+
+import openhands.tools.browser_use.server
+from browser_use.browser.profile import BrowserProfile
+
+screen = BrowserProfile(headless=True).screen
+assert calls == [], calls
+assert (screen.width, screen.height) == (1920, 1080), screen
+"""
+
+
+def test_browser_does_not_query_screen_through_appkit():
+    """Asking AppKit for the screen size gives the Python process a Dock icon
+    on macOS. browser_use asks on import and for every BrowserProfile; the
+    browser is always headless, so neither may ask. Runs in a fresh process
+    because the first ask happens while browser_use is being imported."""
+    import subprocess
+    import sys
+
+    result = subprocess.run(
+        [sys.executable, "-c", _APPKIT_PROBE],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr

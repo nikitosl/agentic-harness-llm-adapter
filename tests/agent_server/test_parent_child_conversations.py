@@ -1122,6 +1122,43 @@ async def test_run_without_new_input_or_answer_is_not_reported(
 
 
 @pytest.mark.asyncio
+async def test_report_that_failed_to_arrive_is_sent_by_the_next_run(
+    tmp_path, workspace_dir
+):
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir)
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(
+                task="Review the PR", isolation="shared", notify_parent=True
+            ),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child, parent)
+
+        with patch.object(
+            parent, "send_message", AsyncMock(side_effect=RuntimeError("down"))
+        ):
+            await child.send_message(
+                Message(role="user", content=[TextContent(text="Check abc123")]),
+                True,
+            )
+            await _settle(child, parent)
+        assert len(_messages_from(parent, result.conversation_id)) == 1
+
+        await child.run()
+        await _settle(child, parent)
+
+        reports = _messages_from(parent, result.conversation_id)
+        assert len(reports) == 2
+        assert reports[1].endswith("\n\necho: Check abc123")
+
+
+@pytest.mark.asyncio
 async def test_run_for_a_new_message_is_reported_even_without_an_answer(
     tmp_path, workspace_dir
 ):

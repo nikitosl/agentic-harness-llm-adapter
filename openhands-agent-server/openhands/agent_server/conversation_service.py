@@ -2605,12 +2605,13 @@ class ConversationService:
                 # A run nobody asked for that said nothing new, such as an ACP
                 # server's chatter between turns, must not wake the parent.
                 return
+            # Held while the report waits, so a quiet run then is not reported.
             self._last_reports[child_id] = last_report
             message = Message(
                 role="user",
                 content=[TextContent(text=f"[subtask] {summary}\n\n{final_response}")],
             )
-            delivery = self._deliver_report(parent, message, child_id)
+            delivery = self._deliver_report(parent, message, child_id, last_report)
             run_task = parent._run_task
             if run_task is None or run_task.done():
                 await delivery
@@ -2629,9 +2630,16 @@ class ConversationService:
             )
 
     async def _deliver_report(
-        self, parent: EventService, message: Message, child_id: UUID
+        self,
+        parent: EventService,
+        message: Message,
+        child_id: UUID,
+        report: tuple[str | None, str],
     ) -> None:
-        """Send the parent a ``[subtask]`` report once it has no run going."""
+        """Send the parent a ``[subtask]`` report once it has no run going.
+
+        A report that does not arrive is forgotten, so the next run sends it.
+        """
         try:
             while True:
                 async with parent._gateway_run_lock:
@@ -2646,6 +2654,8 @@ class ConversationService:
                         return
                 await parent.wait_for_run_completion()
         except Exception as exc:
+            if self._last_reports.get(child_id) is report:
+                del self._last_reports[child_id]
             logger.warning(
                 "Could not report the run end of conversation %s to parent %s: %s",
                 child_id,

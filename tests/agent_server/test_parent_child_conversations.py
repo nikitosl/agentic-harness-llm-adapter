@@ -1,5 +1,7 @@
 """Tests for parent/child conversation relationships."""
 
+import asyncio
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from types import SimpleNamespace
@@ -977,10 +979,32 @@ def _messages_from(service: EventService, sender_id: UUID) -> list[str]:
     ]
 
 
-async def _start_echo_parent(service: ConversationService, workspace_dir: Path):
+_LONG_COMMAND = "Run the long command"
+_long_command_may_end = threading.Event()
+
+
+class _LongCommandAgent(_EchoAgent):
+    """Echoes like _EchoAgent, but holds the long command's turn until released."""
+
+    async def astep(self, conversation, on_event, on_token=None):
+        user_messages = [
+            event
+            for event in conversation.state.events
+            if isinstance(event, MessageEvent) and event.source == "user"
+        ]
+        if _LONG_COMMAND in str(user_messages[-1].llm_message.content):
+            await asyncio.to_thread(_long_command_may_end.wait, 10)
+        await super().astep(conversation, on_event, on_token)
+
+
+async def _start_echo_parent(
+    service: ConversationService,
+    workspace_dir: Path,
+    agent_cls: type[_EchoAgent] = _EchoAgent,
+):
     info, _ = await service.start_conversation(
         StartConversationRequest(
-            agent=_EchoAgent(llm=LLM(model="gpt-4o", usage_id="echo"), tools=[]),
+            agent=agent_cls(llm=LLM(model="gpt-4o", usage_id="echo"), tools=[]),
             workspace=LocalWorkspace(working_dir=str(workspace_dir)),
             autotitle=False,
         )
@@ -1033,6 +1057,43 @@ async def test_child_reports_each_finished_run_to_its_parent(tmp_path, workspace
         reports = _messages_from(parent, child_id)
         assert len(reports) == 2
         assert reports[1].endswith("\n\necho: Fix the review")
+
+
+@pytest.mark.asyncio
+async def test_report_waits_for_the_parents_run_to_end(tmp_path, workspace_dir):
+    # A report sent into a running ACP turn would cancel the lead's tool call,
+    # which its CLI then shows as the user declining it.
+    _long_command_may_end.clear()
+    async with ConversationService(
+        conversations_dir=tmp_path / "conversations"
+    ) as service:
+        parent = await _start_echo_parent(service, workspace_dir, _LongCommandAgent)
+        await parent.send_message(
+            Message(role="user", content=[TextContent(text=_LONG_COMMAND)]), True
+        )
+        result = await service.start_child_conversation(
+            parent.stored.id,
+            StartChildConversationRequest(
+                task="Write the docs", isolation="shared", notify_parent=True
+            ),
+        )
+        assert result is not None
+        child = await service.get_event_service(result.conversation_id)
+        assert child is not None
+        await _settle(child)
+        await asyncio.sleep(0.2)
+
+        assert _messages_from(parent, result.conversation_id) == []
+
+        _long_command_may_end.set()
+        async with asyncio.timeout(10):
+            while not _messages_from(parent, result.conversation_id):
+                await asyncio.sleep(0.05)
+        await _settle(parent)
+
+        assert await parent.get_agent_final_response() == (
+            _messages_from(parent, result.conversation_id)[0].join(["echo: ", ""])
+        )
 
 
 @pytest.mark.asyncio

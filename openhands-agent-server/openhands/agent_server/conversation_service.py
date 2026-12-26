@@ -42,7 +42,6 @@ from openhands.agent_server.exceptions import (
 )
 from openhands.agent_server.experimental_features import (
     ACP_QUESTIONS,
-    experimental_feature_tools,
     host_experimental_features,
     is_enabled,
 )
@@ -1956,9 +1955,6 @@ class ConversationService:
                 additions=additions,
                 extra_suffixes=extra_suffixes,
                 client_tools=client_tools,
-                experimental_feature_tools=experimental_feature_tools(
-                    experimental_features
-                ),
                 acp_elicitation=is_enabled(experimental_features, ACP_QUESTIONS.key),
                 load_memory=load_memory,
                 managed_secrets=(

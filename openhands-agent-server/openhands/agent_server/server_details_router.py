@@ -8,18 +8,12 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 
-from openhands.agent_server.launch import configured_browser_available
 from openhands.agent_server.server_context import (
     ServerContext,
     get_server_context,
 )
 from openhands.sdk.settings.model import ConversationRuntime
-from openhands.sdk.tool import BROWSER_TOOL_NAME
-from openhands.sdk.tool.registry import list_registered_tools, list_usable_tools
-from openhands.tools.terminal.timeout_policy import (
-    get_max_foreground_timeout_seconds,
-    get_runtime_idle_timeout_seconds,
-)
+from openhands.sdk.tool.registry import list_usable_tools
 
 
 server_details_router = APIRouter(prefix="", tags=["Server Details"])
@@ -48,9 +42,6 @@ class ServerInfo(BaseModel):
         default_factory=lambda: _package_version("openhands-agent-server")
     )
     sdk_version: str = Field(default_factory=lambda: _package_version("openhands-sdk"))
-    tools_version: str = Field(
-        default_factory=lambda: _package_version("openhands-tools")
-    )
     workspace_version: str = Field(
         default_factory=lambda: _package_version("openhands-workspace")
     )
@@ -63,9 +54,6 @@ class ServerInfo(BaseModel):
     )
     python_version: str = Field(default_factory=lambda: sys.version)
     usable_tools: list[str] = Field(default_factory=lambda: list_usable_tools())
-    runtime_idle_timeout_seconds: float | None = Field(
-        default_factory=lambda: get_runtime_idle_timeout_seconds()
-    )
     conversation_runtime: Literal["local", "docker"] = "local"
     available_conversation_runtimes: list[ConversationRuntime] = Field(
         default_factory=list,
@@ -101,9 +89,6 @@ class ServerInfo(BaseModel):
         description=(
             "Separate browser origin for authenticated Canvas App backend sessions"
         ),
-    )
-    max_foreground_terminal_timeout_seconds: float | None = Field(
-        default_factory=lambda: get_max_foreground_timeout_seconds()
     )
 
     docs: str = "/docs"
@@ -151,25 +136,12 @@ async def ready(response: Response) -> dict[str, str]:
         return {"status": "initializing", "message": "Server is still initializing"}
 
 
-def _usable_tools(browser_available: bool | None) -> list[str]:
-    """Usable tools, with the browser fixed by config as the tool catalog does."""
-    tools = list_usable_tools()
-    if browser_available is None:
-        return tools
-    if not browser_available:
-        return [name for name in tools if name != BROWSER_TOOL_NAME]
-    if BROWSER_TOOL_NAME not in tools and BROWSER_TOOL_NAME in list_registered_tools():
-        tools.append(BROWSER_TOOL_NAME)
-    return tools
-
-
 def build_server_info(
     conversation_runtime: Literal["local", "docker"] = "local",
     app_backend_ingress_url: str | None = None,
     conversation_runtime_selectable: bool = False,
-    browser_available: bool | None = None,
 ) -> ServerInfo:
-    """Build the server info; ``browser_available`` None probes this process."""
+    """Build the server info."""
     now = time.time()
     info = ServerInfo(
         uptime=int(now - _start_time),
@@ -179,7 +151,6 @@ def build_server_info(
             ["local", "docker"] if conversation_runtime_selectable else []
         ),
         app_backend_ingress_url=app_backend_ingress_url,
-        usable_tools=_usable_tools(browser_available),
     )
     info.capabilities.append("canvas_app_backend_secret_grants_v1")
     info.capabilities.append("canvas_app_backend_enable_lifecycle_v1")
@@ -197,5 +168,4 @@ async def get_server_info(
         config.conversation_runtime,
         app_backend_ingress_url=config.app_backend_public_url,
         conversation_runtime_selectable=config.conversation_runtime_selectable,
-        browser_available=configured_browser_available(config),
     )

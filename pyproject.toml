@@ -1,6 +1,6 @@
 # UV workspace configuration
 [tool.uv.workspace]
-members = ["openhands-sdk", "openhands-tools", "openhands-agent-server"]
+members = ["openhands-sdk", "openhands-agent-server"]
 
 # Security: Apply workspace-wide dependency guardrails.
 [tool.uv]
@@ -25,7 +25,6 @@ constraint-dependencies = [
 # Workspace sources for intra-repo dependencies
 [tool.uv.sources]
 openhands-sdk = { workspace = true }
-openhands-tools = { workspace = true }
 openhands-agent-server = { workspace = true }
 
 [dependency-groups]
@@ -118,7 +117,6 @@ markers = [
 [tool.pyright]
 include = [
     "openhands-sdk",
-    "openhands-tools",
     "openhands-agent-server",
     "examples",
     "tests",
@@ -126,7 +124,6 @@ include = [
 ]
 extraPaths = [
     "openhands-sdk",
-    "openhands-tools",
     "openhands-agent-server"
 ]
 venvPath = "."

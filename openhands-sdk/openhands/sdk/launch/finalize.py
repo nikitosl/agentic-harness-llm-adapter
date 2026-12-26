@@ -67,7 +67,6 @@ def finalize(
     additions: AgentLaunchAdditions | None = None,
     extra_suffixes: Sequence[str] = (),
     client_tools: Sequence[Tool] = (),
-    experimental_feature_tools: Sequence[Tool] = (),
     acp_elicitation: bool = False,
     load_memory: bool = False,
     managed_secrets: Collection[str] = (),
@@ -79,10 +78,6 @@ def finalize(
     runtime can run it), ``current_datetime``, ``load_memory``, ACP skill
     sourcing, launch additions, client tools and credentials the runtime
     manages itself.
-
-    ``experimental_feature_tools`` are tools the user turned on through a feature flag.
-    Only an OpenHands :class:`~openhands.sdk.agent.Agent` gets them: an ACP
-    agent runs its own tools, so it is left as it is.
 
     ``acp_elicitation`` lets an ACP agent ask the person questions through
     form elicitations; an OpenHands agent ignores it.
@@ -119,8 +114,6 @@ def finalize(
         agent = _without_context_secrets(agent, managed_secrets)
     if client_tools:
         agent = _with_client_tools(agent, client_tools)
-    if experimental_feature_tools and not isinstance(agent, ACPAgent):
-        agent = _with_client_tools(agent, experimental_feature_tools)
     if acp_elicitation and isinstance(agent, ACPAgent):
         agent = agent.model_copy(update={"acp_elicitation": True})
     return LaunchedAgent(agent=agent, profile=profile, _token=_FINALIZE_TOKEN)

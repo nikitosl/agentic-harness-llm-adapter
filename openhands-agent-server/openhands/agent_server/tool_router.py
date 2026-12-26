@@ -5,27 +5,9 @@ import asyncio
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
-# Same for ask_user, which the ask_user feature gives to new conversations.
-import openhands.tools.ask_user  # noqa: E402, F401
-
-# Registered only in the agent-server: the tool needs a server to create the
-# child on, so it is deliberately absent from get_default_tools().
-import openhands.tools.child_conversation  # noqa: E402, F401
-
-# Mention tools read this server's conversations, so they live here too.
-import openhands.tools.conversation_mentions  # noqa: E402, F401
-
-# Reactions and message edits work in any conversation; registering them here
-# makes them available to agents this server runs.
-import openhands.tools.message_edit  # noqa: E402, F401
-import openhands.tools.reaction  # noqa: E402, F401
 from openhands.agent_server.config import Config
 from openhands.agent_server.dependencies import get_config
-from openhands.agent_server.launch import (
-    can_probe_tools,
-    configured_browser_available,
-)
-from openhands.sdk.tool import BROWSER_TOOL_NAME
+from openhands.agent_server.launch import can_probe_tools
 from openhands.sdk.tool.registry import (
     ToolCatalogEntry,
     list_registered_tools,
@@ -60,12 +42,4 @@ async def get_tool_catalog(
     entries = await asyncio.to_thread(
         list_tool_catalog, check_usable=can_probe_tools(config)
     )
-    browser = configured_browser_available(config)
-    if browser is not None:
-        entries = [
-            entry.model_copy(update={"usable": browser})
-            if entry.name == BROWSER_TOOL_NAME
-            else entry
-            for entry in entries
-        ]
     return ToolCatalogResponse(tools=entries)

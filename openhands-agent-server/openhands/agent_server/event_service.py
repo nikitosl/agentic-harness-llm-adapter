@@ -606,7 +606,6 @@ class EventService:
         """Open append-only history without starting a conversation runtime."""
         # Import wire schemas for retired tools before reading their discriminators.
         from openhands.agent_server import historical_events  # noqa: F401
-        from openhands.tools import delegate, task, workflow  # noqa: F401
 
         service = cls(stored=stored, conversations_dir=conversations_dir)
         conversation_dir = conversations_dir / stored.id.hex

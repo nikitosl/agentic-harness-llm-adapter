@@ -1,4 +1,4 @@
-"""Service which preloads chromium."""
+"""Service which preloads tool classes and first-conversation imports."""
 
 from __future__ import annotations
 
@@ -54,20 +54,13 @@ class ToolPreloadService:
             daemon=True,
         ).start()
         try:
-            from openhands.tools.browser_use.impl import BrowserToolExecutor
-
-            # Creating an instance here to preload chomium
-            BrowserToolExecutor()
-
             # Pre-creating all these classes prevents processing which costs
             # significant time per tool on the first conversation invocation.
             for action_type in get_known_concrete_subclasses(Action):
                 create_action_type_with_risk(action_type)
-
-            _logger.debug(f"Loaded {BrowserToolExecutor}")
             return True
         except Exception:
-            _logger.exception("Error preloading chromium")
+            _logger.exception("Error preloading tools")
             return False
 
     async def stop(self) -> None:

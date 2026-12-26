@@ -128,15 +128,5 @@
         "file": "openhands-sdk/openhands/sdk/utils/models.py",
         "name": "getattr",
         "hash": "4ae7894724ea9bc08972cb068de033b798c1c5f2d1c0071b0b9c7cdf09af0d20"
-    },
-    {
-        "file": "openhands-sdk/openhands/sdk/workspace/remote/async_remote_workspace.py",
-        "name": "getattr",
-        "hash": "c22c5bb4c7df9491b409d0ddffba3d8b8c5e8360d199d5f75336ee81de76ab70"
-    },
-    {
-        "file": "openhands-sdk/openhands/sdk/workspace/remote/base.py",
-        "name": "getattr",
-        "hash": "c22c5bb4c7df9491b409d0ddffba3d8b8c5e8360d199d5f75336ee81de76ab70"
     }
 ]

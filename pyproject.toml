@@ -118,7 +118,6 @@ markers = [
 include = [
     "openhands-sdk",
     "openhands-agent-server",
-    "examples",
     "tests",
     "scripts"
 ]

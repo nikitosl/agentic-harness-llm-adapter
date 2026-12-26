@@ -14,7 +14,6 @@ from openhands.sdk.conversation import (
     ConversationCallbackType,
     ConversationExecutionStatus,
     LocalConversation,
-    RemoteConversation,
 )
 from openhands.sdk.conversation.conversation_stats import ConversationStats
 from openhands.sdk.event import Event, HookExecutionEvent, LLMConvertibleEvent
@@ -98,10 +97,7 @@ from openhands.sdk.tool import (
 )
 from openhands.sdk.utils import page_iterator
 from openhands.sdk.workspace import (
-    AsyncRemoteWorkspace,
     LocalWorkspace,
-    RemoteWorkspace,
-    Workspace,
 )
 
 
@@ -148,7 +144,6 @@ __all__ = [
     "Conversation",
     "BaseConversation",
     "LocalConversation",
-    "RemoteConversation",
     "ConversationExecutionStatus",
     "ConversationCallbackType",
     "Event",
@@ -186,10 +181,7 @@ __all__ = [
     "register_tool",
     "resolve_tool",
     "list_registered_tools",
-    "Workspace",
     "LocalWorkspace",
-    "RemoteWorkspace",
-    "AsyncRemoteWorkspace",
     "load_project_agents",
     "load_user_agents",
     "load_agents_from_dir",

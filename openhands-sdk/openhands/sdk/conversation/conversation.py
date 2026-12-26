@@ -8,10 +8,6 @@ from openhands.sdk.conversation.types import (
     ConversationTokenCallbackType,
     TraceMetadataValue,
 )
-from openhands.sdk.conversation.visualizer import (
-    ConversationVisualizerBase,
-    DefaultConversationVisualizer,
-)
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.logger import get_logger
 from openhands.sdk.plugin import PluginSource
@@ -57,9 +53,6 @@ class Conversation:
         hook_config: HookConfig | None = None,
         max_iteration_per_run: int = 500,
         max_budget_per_run: float | None = None,
-        visualizer: (
-            type[ConversationVisualizerBase] | ConversationVisualizerBase | None
-        ) = DefaultConversationVisualizer,
         secrets: dict[str, SecretValue] | dict[str, str] | None = None,
         delete_on_close: bool = True,
         tags: dict[str, str] | None = None,
@@ -80,7 +73,6 @@ class Conversation:
             hook_config=hook_config,
             max_iteration_per_run=max_iteration_per_run,
             max_budget_per_run=max_budget_per_run,
-            visualizer=visualizer,
             workspace=workspace,
             persistence_dir=persistence_dir,
             secrets=secrets,

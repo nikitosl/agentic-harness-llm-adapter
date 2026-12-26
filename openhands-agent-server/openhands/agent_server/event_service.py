@@ -52,7 +52,6 @@ from openhands.sdk.conversation.event_store import (
 from openhands.sdk.conversation.events_list_base import EventsListBase
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.conversation.goal import (
-    GoalAsked,
     GoalController,
     GoalDone,
     GoalOutcome,
@@ -87,10 +86,8 @@ from openhands.sdk.credential import (
 from openhands.sdk.event import (
     AgentErrorEvent,
     ObservationBaseEvent,
-    ReactionEvent,
     StreamingDeltaEvent,
 )
-from openhands.sdk.event.ask_user import find_pending_ask_back
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.event.conversation_state import (
     FULL_STATE_KEY,
@@ -1503,7 +1500,6 @@ class EventService:
             stream_callbacks=[_publish_stream_progress],
             max_iteration_per_run=self.stored.max_iterations,
             max_budget_per_run=self.initial_max_budget_per_run,
-            visualizer=None,
             secrets=self.stored.secrets,
             cipher=self.cipher,
             hook_config=self.stored.hook_config,
@@ -2031,14 +2027,7 @@ class EventService:
     async def _schedule_goal_loop(
         self, controller: GoalController, *, resume: bool = False
     ) -> None:
-        conversation = self.get_conversation()
-
-        def _require_answered() -> None:
-            with conversation._state:
-                if find_pending_ask_back(conversation._state.walk_back()) is not None:
-                    raise ValueError("pending_ask")
-
-        await self.run_state_op(_require_answered)
+        self.get_conversation()  # raises ServiceInactive when not running
         if self._closing:
             raise ServiceInactive()
         # Reserve capacity before spawning the loop so a full server refuses
@@ -2142,13 +2131,6 @@ class EventService:
                     # PAUSED/ERROR (real stop signals) terminate the goal.
                     logger.info("Goal loop continuing past stuck run")
                 step = await self.run_state_op(_snapshot_and_judge)
-                if isinstance(step, GoalAsked):
-                    # The agent asked the user (ask_user). A followup would
-                    # land over the question, so stop here, resumable; the
-                    # user answers, then resumes the goal.
-                    logger.info("Goal loop stopped on a question for the user")
-                    await _emit_status(active=False, status="interrupted")
-                    return
                 if isinstance(step, GoalDone):
                     self._goal_loop_outcome = step.outcome
                     await _emit_status(
@@ -2298,25 +2280,6 @@ class EventService:
                 raise ServiceInactive()
             self._goal_loop_outcome = None
             await self._schedule_goal_loop(controller, resume=True)
-
-    async def react(
-        self,
-        emoji: str,
-        target_event_id: str | None = None,
-        *,
-        removed: bool = False,
-    ) -> ReactionEvent:
-        """Record the user's reaction on a message; it does not run the agent.
-
-        Raises:
-            ValueError: The emoji is not allowed or there is no such message.
-        """
-        if not self._conversation:
-            raise ServiceInactive()
-        conversation = self._conversation
-        return await self.run_state_op(
-            partial(conversation.react, emoji, target_event_id, removed=removed)
-        )
 
     def respond_elicitation(
         self,

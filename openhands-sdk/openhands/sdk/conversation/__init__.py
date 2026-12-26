@@ -20,10 +20,6 @@ from openhands.sdk.conversation.types import (
     ConversationTags,
     ConversationTokenCallbackType,
 )
-from openhands.sdk.conversation.visualizer import (
-    ConversationVisualizerBase,
-    DefaultConversationVisualizer,
-)
 
 
 __all__ = [
@@ -35,8 +31,6 @@ __all__ = [
     "ConversationCallbackType",
     "ConversationTags",
     "ConversationTokenCallbackType",
-    "DefaultConversationVisualizer",
-    "ConversationVisualizerBase",
     "SecretRegistry",
     "EventLog",
     "ResourceLockManager",

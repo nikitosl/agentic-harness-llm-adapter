@@ -4,7 +4,6 @@ import contextlib
 import copy
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import datetime
 from pathlib import Path, PurePath
 from typing import Final, TypeGuard, cast
 
@@ -28,10 +27,6 @@ from openhands.sdk.conversation.types import (
     ConversationTokenCallbackType,
     TraceMetadataValue,
 )
-from openhands.sdk.conversation.visualizer import (
-    ConversationVisualizerBase,
-    DefaultConversationVisualizer,
-)
 from openhands.sdk.credential import CredentialBindingError
 from openhands.sdk.event import (
     ActionEvent,
@@ -39,18 +34,10 @@ from openhands.sdk.event import (
     EventID,
     InterruptEvent,
     MessageEvent,
-    ObservationBaseEvent,
     ObservationEvent,
     PauseEvent,
-    ReactionEvent,
 )
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
-from openhands.sdk.event.message_edit import message_text
-from openhands.sdk.event.reaction import (
-    check_reaction_emoji,
-    find_reaction_target,
-    reaction_target_text,
-)
 from openhands.sdk.hooks import (
     HookConfig,
     HookEventProcessor,
@@ -203,7 +190,6 @@ class LocalConversation(BaseConversation):
     agent: AgentBase
     workspace: LocalWorkspace
     _state: ConversationState
-    _visualizer: ConversationVisualizerBase | None
     _on_event: ConversationCallbackType
     _on_token: ConversationTokenCallbackType | None
     _on_stream: StreamProgressCallbackType | None
@@ -234,9 +220,6 @@ class LocalConversation(BaseConversation):
         token_callbacks: list[ConversationTokenCallbackType] | None = None,
         hook_config: HookConfig | None = None,
         max_iteration_per_run: int = 500,
-        visualizer: (
-            type[ConversationVisualizerBase] | ConversationVisualizerBase | None
-        ) = DefaultConversationVisualizer,
         secrets: Mapping[str, SecretValue] | None = None,
         delete_on_close: bool = True,
         cipher: Cipher | None = None,
@@ -285,11 +268,6 @@ class LocalConversation(BaseConversation):
             max_budget_per_run: Accumulated LLM cost limit. On resume, None keeps
                 the persisted cap; a number replaces it. Assign None to the
                 conversation's max_budget_per_run property to clear a saved cap.
-            visualizer: Visualization configuration. Can be:
-                       - ConversationVisualizerBase subclass: Class to instantiate
-                         (default: ConversationVisualizer)
-                       - ConversationVisualizerBase instance: Use custom visualizer
-                       - None: No visualization
             cipher: Optional cipher for encrypting/decrypting secrets in persisted
                    state. If provided, secrets are encrypted when saving and
                    decrypted when loading. If not provided, secrets are redacted
@@ -407,60 +385,14 @@ class LocalConversation(BaseConversation):
                 # Stop-hook feedback is emitted with source="environment".
                 self._state.last_user_message_id = e.id
 
-        # The user's reactions that arrived while tool calls were waiting
-        # for their results. They join the log once every call is answered:
-        # nothing may sit between a tool call and its result. In memory only.
-        self._pending_reactions: list[ReactionEvent] = []
-
-        def _flush_pending_reactions(e):
-            if not self._pending_reactions or not isinstance(e, ObservationBaseEvent):
-                return
-            if self._state.waiting_actions():
-                return
-            pending, self._pending_reactions = self._pending_reactions, []
-            for reaction in pending:
-                # Restamped: the log's order is also its timestamp order.
-                self._on_event(
-                    reaction.model_copy(
-                        update={"timestamp": datetime.now().isoformat()}
-                    )
-                )
-
         callback_list = list(callbacks) if callbacks else []
         # _default_callback (persist) runs before the caller-supplied callbacks
         # (e.g. a PubSub publish), so no subscriber is told about an event that
         # is not on disk yet. compose_callbacks' plain for-loop has no
         # try/except, so if persist raises here, the callbacks after it in the
-        # list never run. The visualizer is prepended below and so still renders
-        # ahead of persist — that is local terminal output, not an announcement
-        # a client can act on.
-        composed_list = (
-            [_default_callback]
-            + callback_list
-            + [_track_last_user_message, _flush_pending_reactions]
-        )
-        # Handle visualization configuration
-        if isinstance(visualizer, ConversationVisualizerBase):
-            # Use custom visualizer instance
-            self._visualizer = visualizer
-            # Initialize the visualizer with conversation state
-            self._visualizer.initialize(self._state)
-            composed_list = [self._visualizer.on_event] + composed_list
-            # visualizer should happen first for visibility
-        elif isinstance(visualizer, type) and issubclass(
-            visualizer, ConversationVisualizerBase
-        ):
-            # Instantiate the visualizer class with appropriate parameters
-            self._visualizer = visualizer()
-            # Initialize with state
-            self._visualizer.initialize(self._state)
-            composed_list = [self._visualizer.on_event] + composed_list
-            # visualizer should happen first for visibility
-        else:
-            # No visualization (visualizer is None)
-            self._visualizer = None
-
-        # Compose the base callback chain (visualizer -> default -> user callbacks)
+        # list never run.
+        composed_list = [_default_callback] + callback_list + [_track_last_user_message]
+        # Compose the base callback chain (default -> user callbacks)
         base_callback = BaseConversation.compose_callbacks(composed_list)
         self._base_callback = base_callback  # Store for _ensure_plugins_loaded
 
@@ -873,7 +805,6 @@ class LocalConversation(BaseConversation):
                 conversation_id=fork_id,
                 max_iteration_per_run=self.max_iteration_per_run,
                 max_budget_per_run=self.max_budget_per_run,
-                visualizer=type(self._visualizer) if self._visualizer else None,
                 delete_on_close=self.delete_on_close,
                 tags=tags,
                 # Same cipher as the source, so the fork's base_state.json keeps
@@ -909,9 +840,6 @@ class LocalConversation(BaseConversation):
                 fork_conv._state.ambient_plugin_mcp_servers = copy.copy(
                     self._state.ambient_plugin_mcp_servers
                 )
-            # Full rebuild: the copied events may need property enforcement
-            # (same posture as cold load).
-            fork_conv._state.rebuild_view()
 
             # Copy runtime state that accumulated during the source
             # conversation. activated_knowledge_skills is list[str] – strings
@@ -958,7 +886,7 @@ class LocalConversation(BaseConversation):
         Re-roots the active branch: the agent's next context becomes
         ``path_to_root(event_id)``. All branches stay on disk — appending after
         navigating creates a sibling; abandoned events stay in the log but drop
-        out of ``state.view``.
+        out of the active branch.
 
         Args:
             event_id: Event to make the new HEAD, or ``None`` for the empty tree.
@@ -975,7 +903,6 @@ class LocalConversation(BaseConversation):
             # leaf (which would resolve back to the last event). See
             # ConversationState._resolve_active_leaf.
             self._state.head_is_empty = event_id is None
-            self._state.rebuild_view()
 
     def _ensure_plugins_loaded(self) -> None:
         """Lazy load plugins and set up hooks on first use.
@@ -1352,23 +1279,14 @@ class LocalConversation(BaseConversation):
         if final_hook_config is not None:
             # Store final hook_config in state for observability
             self._state.hook_config = final_hook_config
-            hook_persistence_dir = (
-                str(Path(self._state.persistence_dir).parent)
-                if self._state.persistence_dir is not None
-                else None
-            )
 
             self._hook_processor, raw_on_event = create_hook_callback(
                 hook_config=final_hook_config,
                 working_dir=str(self.workspace.working_dir),
                 session_id=str(self._state.id),
                 original_callback=self._base_callback,
-                # Resolve lazily: switch_llm()/switch_profile() rebind self.agent,
-                # so agent hooks must read the current LLM at execution time.
                 llm_getter=lambda: self.agent.llm,
                 llm_call_context=self._llm_call_context,
-                persistence_dir=hook_persistence_dir,
-                visualizer=self._visualizer,
                 conversation_stats=self._state.stats,
             )
             self._on_event = self._tree_stamping(self._rules_injecting(raw_on_event))
@@ -1443,11 +1361,6 @@ class LocalConversation(BaseConversation):
         if merged_config is None:
             return
 
-        hook_persistence_dir = (
-            str(Path(self._state.persistence_dir).parent)
-            if self._state.persistence_dir is not None
-            else None
-        )
         previous_processor = self._hook_processor
         if previous_processor is not None:
             previous_processor.run_session_end()
@@ -1461,8 +1374,6 @@ class LocalConversation(BaseConversation):
             original_callback=self._base_callback,
             llm_getter=lambda: self.agent.llm,
             llm_call_context=self._llm_call_context,
-            persistence_dir=hook_persistence_dir,
-            visualizer=self._visualizer,
             conversation_stats=self._state.stats,
         )
         self._on_event = self._tree_stamping(self._rules_injecting(raw_on_event))
@@ -1822,59 +1733,6 @@ class LocalConversation(BaseConversation):
                 sender=sender,
             )
             self._on_event(user_msg_event)
-
-    def react(
-        self,
-        emoji: str,
-        target_event_id: EventID | None = None,
-        *,
-        removed: bool = False,
-    ) -> ReactionEvent:
-        """Record the user's emoji reaction on a message, or remove it.
-
-        Without ``target_event_id`` it reacts to the agent's latest message.
-        The agent reacts through the ``react``/``unreact`` tools instead.
-        A reaction does not wake the agent; it sees it on its next turn, with
-        the end of the message's text. While tool calls wait for their results
-        (a pending confirmation, a pause) the reaction is held back, and joins
-        the events once every call is answered.
-
-        Returns:
-            The reaction as stored, with its ``parent_id``. A reaction held back
-            has no ``parent_id`` yet: it gets one when it joins the events.
-
-        Raises:
-            ValueError: The emoji is not allowed, or there is no such message.
-        """
-        checked = check_reaction_emoji(emoji)
-        with self._state:
-            # The user may react to a message the agent no longer sees, so
-            # this walks the active branch back from the end, only as far as
-            # the message (or the agent's latest one), never the whole log.
-            target = find_reaction_target(
-                self._state.walk_back(until=target_event_id),
-                target_event_id,
-                source="user",
-            )
-            ending, clipped = reaction_target_text(
-                message_text(self._state.walk_back(until=target.id), target)
-            )
-            event = ReactionEvent(
-                source="user",
-                target_event_id=target.id,
-                emoji=checked,
-                removed=removed,
-                target_text_ending=ending,
-                target_text_clipped=clipped,
-            )
-            if self._state.waiting_actions():
-                self._pending_reactions.append(event)
-            else:
-                # Stamp here, as the log will, so the caller gets the event as
-                # stored rather than the unstamped original.
-                event = cast(ReactionEvent, self._state._stamp_parent_id(event))
-                self._on_event(event)
-        return event
 
     def _on_event_with_state_lock(self, event: Event) -> None:
         """Emit an event while holding the conversation state lock."""

@@ -44,48 +44,6 @@ class ExperimentalFeatureUpdate(BaseModel):
     enabled: bool
 
 
-CONVERSATION_REACTIONS = ExperimentalFeatureDefinition(
-    key="conversation_reactions",
-    label="Conversation reactions",
-    description=(
-        "The agent can put an emoji reaction on your messages, for example 👀 "
-        "when it starts on something before it answers, and you can react to "
-        "its messages. Applies to conversations started after you turn it on."
-    ),
-)
-
-ASK_USER = ExperimentalFeatureDefinition(
-    key="ask_user",
-    label="Decision cards",
-    description=(
-        "When a choice is yours to make, the agent can ask you one question "
-        "with a few options and a recommendation, shown as a card you answer "
-        "in one tap or in your own words. Applies to conversations started "
-        "after you turn it on."
-    ),
-)
-
-CONVERSATION_MENTIONS = ExperimentalFeatureDefinition(
-    key="conversation_mentions",
-    label="Conversation mentions",
-    description=(
-        "The agent can find your other conversations by title, read one you "
-        "point it at, and link to them in its answers. Applies to "
-        "conversations started after you turn it on."
-    ),
-)
-
-MESSAGE_EDITS = ExperimentalFeatureDefinition(
-    key="message_edits",
-    label="Message edits",
-    description=(
-        "The agent can edit its earlier messages when they got answered or "
-        "became wrong: it strikes the outdated part and adds a short note, and "
-        "the message shows as edited. Applies to conversations started after "
-        "you turn it on."
-    ),
-)
-
 # Read by clients only: the agent server gives this feature no tools or routes.
 FACTORIES = ExperimentalFeatureDefinition(
     key="factories",
@@ -110,10 +68,6 @@ ACP_QUESTIONS = ExperimentalFeatureDefinition(
 )
 
 EXPERIMENTAL_FEATURES: list[ExperimentalFeatureDefinition] = [
-    CONVERSATION_REACTIONS,
-    ASK_USER,
-    CONVERSATION_MENTIONS,
-    MESSAGE_EDITS,
     FACTORIES,
     ACP_QUESTIONS,
 ]

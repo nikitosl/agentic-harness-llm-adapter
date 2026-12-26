@@ -1,6 +1,5 @@
 # state.py
 import json
-import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from enum import Enum
@@ -10,7 +9,6 @@ from typing import Any, Self, cast
 from pydantic import Field, PrivateAttr, model_validator
 
 from openhands.sdk.agent.base import AgentBase
-from openhands.sdk.context.view import View
 from openhands.sdk.conversation.conversation_stats import ConversationStats
 from openhands.sdk.conversation.event_store import ROOT_PARENT_ID, EventLog
 from openhands.sdk.conversation.fifo_lock import FIFOLock
@@ -24,7 +22,6 @@ from openhands.sdk.conversation.types import (
 from openhands.sdk.event import (
     ActionEvent,
     AgentErrorEvent,
-    MessageEvent,
     ObservationEvent,
     UserRejectObservation,
 )
@@ -300,14 +297,6 @@ class ConversationState(OpenHandsModel):
     # ===== Private attrs (NOT Fields) =====
     _fs: FileStore = PrivateAttr(default=cast(Any, None))  # filestore for persistence
     _events: EventLog = PrivateAttr()  # now the storage for events
-    # Cached projection of `_events` for the *active branch*, lazily updated on
-    # read. Derived state — never persisted. `_view_branch_leaf` is the resolved
-    # leaf the cache reflects: equal to the active leaf -> reuse; an ancestor ->
-    # extend with the tail; otherwise -> rebuild (branch switch).
-    # See https://github.com/OpenHands/software-agent-sdk/issues/3053.
-    _view: View = PrivateAttr(default_factory=View)
-    _view_branch_leaf: EventID | None = PrivateAttr(default=None)
-    _view_lock: threading.RLock = PrivateAttr(default_factory=threading.RLock)
     _cipher: Cipher | None = PrivateAttr(default=None)  # cipher for secret encryption
     _autosave_enabled: bool = PrivateAttr(
         default=False
@@ -417,47 +406,6 @@ class ConversationState(OpenHandsModel):
         """
         return self._events.walk_back(self._resolve_active_leaf(), until=until)
 
-    def waiting_actions(self) -> list[ActionEvent]:
-        """The tool calls still waiting for their results, in order.
-
-        Like ``get_unmatched_actions`` on the active branch, but it reads back
-        only through the agent's latest batch of tool calls, never the whole
-        log: a step answers its calls before the agent samples again. A batch
-        is the calls of one LLM response (one ``llm_response_id``); other
-        events can sit between its calls (a malformed call's error, a hook's
-        record). The walk ends before the batch, at a message or a result, or
-        at the agent's latest message (a step with no tool calls) when no
-        call came after it.
-        """
-        observed_action_ids: set[EventID] = set()
-        observed_tool_call_ids: set[str] = set()
-        waiting: list[ActionEvent] = []
-        batch: str | None = None
-        for event in self.walk_back():
-            if isinstance(event, ActionEvent):
-                if batch is None:
-                    batch = event.llm_response_id
-                elif event.llm_response_id != batch:
-                    break
-                if (
-                    event.action is not None
-                    and event.id not in observed_action_ids
-                    and event.tool_call_id not in observed_tool_call_ids
-                ):
-                    waiting.append(event)
-            elif isinstance(event, (ObservationEvent, UserRejectObservation)):
-                if batch is not None:
-                    break
-                observed_action_ids.add(event.action_id)
-            elif isinstance(event, AgentErrorEvent):
-                # A malformed call's error sits inside its batch.
-                observed_tool_call_ids.add(event.tool_call_id)
-            elif isinstance(event, MessageEvent) and (
-                batch is not None or event.source == "agent"
-            ):
-                break
-        return waiting[::-1]
-
     def _stamp_parent_id(self, event: Event) -> Event:
         """Return ``event`` with ``parent_id`` set to the active leaf if unset."""
         if event.parent_id is not None:
@@ -492,73 +440,6 @@ class ConversationState(OpenHandsModel):
             if self.head_is_empty:  # HEAD now points at a real event again
                 self.head_is_empty = False
         return seq
-
-    @property
-    def view(self) -> View:
-        """Lazily-maintained ``View`` of the active branch (``path_to_root(leaf)``).
-
-        Abandoned branches (from navigation/forking) are excluded. A linear
-        append replays only the new tail — O(k), preserving the incremental
-        optimization (#3053); a branch switch rebuilds once, O(n).
-        ``enforce_properties`` runs only on rebuild (``rebuild_view()``).
-
-        The returned view is read-only and is invalidated by ``rebuild_view()``;
-        re-read ``state.view`` after any rebuild.
-        """
-        with self._view_lock:
-            leaf = self._resolve_active_leaf()
-            if leaf == self._view_branch_leaf:
-                return self._view
-
-            # Fast path: cached leaf is an ancestor of the new leaf (linear
-            # append) → replay only the tail. Also covers first populate (cached
-            # leaf None, cached view empty), avoiding the enforce_properties pass.
-            try:
-                tail: list[Event] = []
-                cur_id: EventID | None = leaf
-                while cur_id is not None and cur_id != self._view_branch_leaf:
-                    idx = self._events.get_index(cur_id)
-                    evt = self._events[idx]
-                    tail.append(evt)
-                    cur_id = self._events._effective_parent_id(idx, evt)
-                if cur_id == self._view_branch_leaf:
-                    for evt in reversed(tail):
-                        self._view.append_event(evt)
-                    self._view_branch_leaf = leaf
-                    return self._view
-            except Exception:
-                logger.warning(
-                    "Incremental view append failed for leaf %s; "
-                    "rebuilding from the active branch.",
-                    leaf,
-                    exc_info=True,
-                )
-
-            # Diverged branch (navigation/fork), first populate, or recovery
-            # from the failure above → full rebuild from the active branch.
-            self._view = View.from_events(self._events.path_to_root(leaf))
-            self._view_branch_leaf = leaf
-            return self._view
-
-    def enforced_view_snapshot(self) -> View:
-        """Return an isolated view with incomplete tool-call batches removed."""
-        with self._view_lock:
-            events = list(self.view.events)
-            return View.from_events(events)
-
-    def rebuild_view(self) -> None:
-        """Re-derive the cached view from the active branch, with full enforcement.
-
-        Runs ``View.from_events`` over ``path_to_root(leaf)``. Called on cold
-        load, fork, navigation, and error recovery. Invalidates any prior
-        ``state.view`` reference. If ``View.from_events`` raises, the cache is
-        left unchanged and the exception propagates.
-        """
-        with self._view_lock:
-            leaf = self._resolve_active_leaf()
-            branch = self._events.path_to_root(leaf)
-            self._view = View.from_events(branch)
-            self._view_branch_leaf = leaf
 
     @property
     def env_observation_persistence_dir(self) -> str | None:
@@ -697,11 +578,6 @@ class ConversationState(OpenHandsModel):
             state._events = EventLog(file_store, dir_path=EVENTS_DIR)
             state._cipher = cipher
             head_repaired = state._repair_missing_leaf()
-
-            # Cold-load: rebuild the cached view with full property
-            # enforcement — persisted events may come from an older code
-            # version or be corrupted.
-            state.rebuild_view()
 
             # Commit runtime-provided values (may autosave)
             state._autosave_enabled = True

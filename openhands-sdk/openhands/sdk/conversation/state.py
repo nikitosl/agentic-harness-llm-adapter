@@ -46,6 +46,8 @@ _RETIRED_STATE_FIELDS = frozenset(
         "confirmation_policy",
         "security_analyzer",
         "runtime_mcp_servers",
+        "activated_path_rules",
+        "invoked_skills",
     }
 )
 
@@ -180,24 +182,6 @@ class ConversationState(OpenHandsModel):
     activated_knowledge_skills: list[str] = Field(
         default_factory=list,
         description="List of activated knowledge skills name",
-    )
-
-    activated_path_rules: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Names of path-scoped rules already injected on file-touch. "
-            "Mirrors activated_knowledge_skills to dedup rule injection "
-            "once per conversation."
-        ),
-    )
-
-    invoked_skills: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Names of progressive-disclosure skills explicitly invoked via the "
-            "`invoke_skill` tool. Parallel to `activated_knowledge_skills`, "
-            "which tracks trigger-based activations."
-        ),
     )
 
     # Ambient (installed/local) plugins are re-discovered on every load, but their

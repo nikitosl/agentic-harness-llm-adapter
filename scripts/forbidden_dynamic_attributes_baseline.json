@@ -10,11 +10,6 @@
         "hash": "3774d7ed247b4d8931865461a9bf214876652b2d71b32b201078a01ada7c1a55"
     },
     {
-        "file": "openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py",
-        "name": "getattr",
-        "hash": "29cef9dd20811ee57d215d6edfe0e0448fb82133020422ec0a680a0adb8e26ad"
-    },
-    {
         "file": "openhands-sdk/openhands/sdk/conversation/secret_registry.py",
         "name": "getattr",
         "hash": "c813b420150ebdc58a521958ab0ebce7a2bebfd34e0f2e9da1fa6b4bdfa8e90c"

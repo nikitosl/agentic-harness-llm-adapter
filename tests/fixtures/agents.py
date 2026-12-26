@@ -1,16 +1,12 @@
 """Inert agent for tests of state, tool registration and conversation services."""
 
-from openhands.sdk.agent.base import _BUILTIN_PROMPT_DIR, AgentBase
+from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import MessageEvent
 from openhands.sdk.llm import LLM
 
 
 class FixtureAgent(AgentBase):
-    @property
-    def prompt_dir(self) -> str:
-        return _BUILTIN_PROMPT_DIR
-
     def step(self, conversation, on_event, on_token=None) -> None:
         raise AssertionError("This fixture does not execute agent turns")
 

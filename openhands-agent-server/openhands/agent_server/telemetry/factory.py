@@ -77,7 +77,6 @@ def build_runtime_properties(
     return RuntimeProperties(
         server_version=safe_version(info.version),
         sdk_version=safe_version(info.sdk_version),
-        tools_version=safe_version(info.tools_version),
         build_git_sha=safe_version(info.build_git_sha),
         build_git_ref=safe_version(info.build_git_ref),
         python_version=_python_version(),

@@ -1,6 +1,5 @@
 import asyncio
 import contextvars
-import importlib
 import json
 import logging
 import os
@@ -38,7 +37,6 @@ from openhands.agent_server.exceptions import (
     CredentialBindingActivationRequired,
     InvalidParentConversation,
     ServiceInactive,
-    UnavailableAgentTool,
 )
 from openhands.agent_server.experimental_features import (
     ACP_QUESTIONS,
@@ -141,10 +139,7 @@ from openhands.sdk.marketplace import MarketplaceRegistration
 from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.observability import OPERATION_METADATA_KEY, observe
 from openhands.sdk.secret import SecretSource
-from openhands.sdk.tool import Tool
 from openhands.sdk.tool.builtins.finish import FinishAction
-from openhands.sdk.tool.client_tool import register_client_tools
-from openhands.sdk.tool.registry import get_tool_module_qualnames, is_tool_available
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import cipher_context, client_context
 from openhands.sdk.workspace import LocalWorkspace
@@ -499,8 +494,6 @@ def _compose_conversation_info(
         acp_ultracode_supported=acp_ultracode_supported,
         acp_current_ultracode=acp_current_ultracode,
         supports_runtime_model_switch=supports_runtime_model_switch,
-        client_tools=stored.client_tools,
-        tool_module_qualnames=dict(stored.tool_module_qualnames),
         launched_agent_profile=stored.launched_agent_profile,
         reply_suggestions=stored.reply_suggestions,
     )
@@ -583,7 +576,6 @@ def _stored_metadata_signature(stored: StoredConversation) -> int:
             "forked_from_conversation_id",
             "forked_from_event_id",
             "parent_conversation_id",
-            "client_tools",
             "launched_agent_profile",
         },
     )
@@ -1179,29 +1171,6 @@ class ConversationService:
                 execution_status=state.execution_status,
             )
 
-    def _prepare_persisted_runtime(self, stored: StoredConversation) -> None:
-        if stored.tool_module_qualnames:
-            for tool_name, module_qualname in stored.tool_module_qualnames.items():
-                try:
-                    importlib.import_module(module_qualname)
-                    logger.debug(
-                        "Tool '%s' registered via module '%s' when resuming %s",
-                        tool_name,
-                        module_qualname,
-                        stored.id,
-                    )
-                except ImportError as exc:
-                    logger.warning(
-                        "Failed to import module '%s' for tool '%s' when resuming "
-                        "%s: %s. Tool will not be available.",
-                        module_qualname,
-                        tool_name,
-                        stored.id,
-                        exc,
-                    )
-        if stored.client_tools:
-            register_client_tools(stored.client_tools)
-
     def _get_conversation_lock(self, conversation_id: UUID) -> asyncio.Lock:
         lock = self._conversation_locks.get(conversation_id)
         if lock is None:
@@ -1289,7 +1258,6 @@ class ConversationService:
                 "credential_binding_activation_required"
             )
 
-        await asyncio.to_thread(self._prepare_persisted_runtime, record.stored)
         try:
             return await self._start_event_service(record.stored, persisted_agent=agent)
         except ConversationLeaseHeldError as exc:
@@ -1778,39 +1746,6 @@ class ConversationService:
             self.cipher,
         )
 
-        # Dynamically register tools from client's registry
-        unimportable_tools: dict[str, str] = {}
-        if request.tool_module_qualnames:
-            for tool_name, module_qualname in request.tool_module_qualnames.items():
-                try:
-                    # Import the module to trigger tool auto-registration
-                    importlib.import_module(module_qualname)
-                    logger.debug(
-                        f"Tool '{tool_name}' registered via module '{module_qualname}'"
-                    )
-                except ImportError as e:
-                    logger.warning(
-                        f"Failed to import module '{module_qualname}' for tool "
-                        f"'{tool_name}': {e}. Tool will not be available."
-                    )
-                    # The client registry lists every tool it knows, not only
-                    # the agent's: a module is fatal only if the agent uses its
-                    # tool (checked once the agent is launched below).
-                    unimportable_tools[tool_name] = f"{module_qualname}: {e}"
-            logger.info(
-                "Dynamically registered %d tools for conversation %s",
-                len(request.tool_module_qualnames),
-                conversation_id,
-            )
-
-        # Register client-defined tools (JSON specs, no Python code). The
-        # ClientTool *class* is registered statelessly; each tool's schema
-        # travels with the conversation via the returned Tool.params, so
-        # concurrent conversations never clobber each other's schemas.
-        client_tools = (
-            register_client_tools(request.client_tools) if request.client_tools else []
-        )
-
         worktree = (
             await self._run_worktree_git(
                 _plan_conversation_worktree,
@@ -1829,38 +1764,12 @@ class ConversationService:
             request.secrets,
             additions=request.agent_launch_additions,
             extra_suffixes=[worktree.guidance] if worktree else (),
-            client_tools=client_tools,
         )
-        # Building the agent would raise KeyError on the first message, so
-        # reject the create while the caller can still act on it.
-        missing_tools = [
-            f"'{tool.name}' ({unimportable_tools[tool.name]})"
-            for tool in launched.agent.tools
-            if tool.name in unimportable_tools
-            and not is_tool_available(tool.name, check_usable=False)
-        ]
-        if missing_tools:
-            raise UnavailableAgentTool(
-                "The agent uses tools whose modules the agent server cannot "
-                f"import: {', '.join(missing_tools)}"
-            )
         workspace = (
             await self._run_worktree_git(_create_conversation_worktree, worktree)
             if worktree is not None
             else request.workspace
         )
-
-        # The server may resolve built-in tools that the creating client does not
-        # import, as happens when a lightweight orchestrator starts a runtime
-        # conversation. Persist those server-resolved modules so another client
-        # can attach and deserialize the resulting tool events.
-        registered_tool_modules = get_tool_module_qualnames()
-        tool_module_qualnames = dict(request.tool_module_qualnames)
-        client_tool_names = {tool.name for tool in client_tools}
-        for tool in launched.agent.tools:
-            module_qualname = registered_tool_modules.get(tool.name)
-            if module_qualname is not None and tool.name not in client_tool_names:
-                tool_module_qualnames.setdefault(tool.name, module_qualname)
 
         # Plugin loading is handled lazily by LocalConversation, which fetches
         # plugins on the first run()/send_message(), pins refs to commit SHAs
@@ -1874,7 +1783,6 @@ class ConversationService:
             update={
                 "secrets": secrets,
                 "workspace": workspace,
-                "tool_module_qualnames": tool_module_qualnames,
             }
         ).model_dump(
             mode="json",
@@ -1927,7 +1835,6 @@ class ConversationService:
         *,
         additions: AgentLaunchAdditions | None = None,
         extra_suffixes: Sequence[str] = (),
-        client_tools: Sequence[Tool] = (),
     ) -> tuple[LaunchedAgent, dict[str, SecretSource]]:
         """Build a new conversation's agent from ``source`` with this server's
         preferences, and narrow ``secrets`` to those the launch may use."""
@@ -1954,7 +1861,6 @@ class ConversationService:
                 ),
                 additions=additions,
                 extra_suffixes=extra_suffixes,
-                client_tools=client_tools,
                 acp_elicitation=is_enabled(experimental_features, ACP_QUESTIONS.key),
                 load_memory=load_memory,
                 managed_secrets=(
@@ -2284,16 +2190,6 @@ class ConversationService:
         response = await event_service.ask_agent(question)
         return response
 
-    async def condense(self, conversation_id: UUID) -> bool:
-        """Force condensation of the conversation history."""
-        event_service = await self._get_or_load_event_service(conversation_id)
-        if event_service is None:
-            return False
-
-        # Delegate to EventService to avoid accessing private conversation internals
-        await event_service.condense()
-        return True
-
     async def fork_conversation(
         self,
         source_id: UUID,
@@ -2363,11 +2259,8 @@ class ConversationService:
 
             # _start_event_service will resume from the persisted fork directory.
             # Copy the source's stored metadata so request-level configuration
-            # (client_tools, tool_module_qualnames, agent_definitions, plugins,
-            # secrets, ...) is preserved on the fork, then override only the
-            # fork-specific fields. Without this, e.g. a fork of a client-tool
-            # conversation would lose ``client_tools`` in meta.json and be unable
-            # to re-register its tools after a server restart.
+            # (agent_definitions, plugins, secrets, ...) is preserved on the
+            # fork, then override only the fork-specific fields.
             # Note: the agent is NOT stored in meta.json (StoredConversation) — the
             # fork's agent is already persisted to the fork's base_state.json by
             # ``source_conversation.fork`` above. It is passed to
@@ -2491,7 +2384,6 @@ class ConversationService:
                     settings,
                     parent_stored.secrets,
                     extra_suffixes=extra_suffixes,
-                    client_tools=register_client_tools(parent_stored.client_tools),
                 )
                 launched_agent_profile = launched.profile
                 # The parent's CLI label would name the wrong agent.

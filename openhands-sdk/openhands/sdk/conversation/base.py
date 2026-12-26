@@ -1,6 +1,5 @@
-import contextlib
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
@@ -26,12 +25,6 @@ from openhands.sdk.observability.laminar import (
     start_child_span,
     start_root_span,
 )
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import (
-    ConfirmationPolicyBase,
-    NeverConfirm,
-)
-from openhands.sdk.tool.schema import Action, Observation
 from openhands.sdk.workspace.base import BaseWorkspace
 
 
@@ -73,16 +66,6 @@ class ConversationStateProtocol(Protocol):
     @property
     def execution_status(self) -> "ConversationExecutionStatus":
         """The current conversation execution status."""
-        ...
-
-    @property
-    def confirmation_policy(self) -> ConfirmationPolicyBase:
-        """The confirmation policy."""
-        ...
-
-    @property
-    def security_analyzer(self) -> SecurityAnalyzerBase | None:
-        """The security analyzer."""
         ...
 
     @property
@@ -277,46 +260,6 @@ class BaseConversation(ABC):
         """
         self.run()
 
-    @contextlib.asynccontextmanager
-    async def _released_state_lock_during_io(self) -> AsyncIterator[None]:
-        """Release any run-loop state lock across an awaited LLM call.
-
-        No-op by default; :class:`LocalConversation` overrides it.
-        """
-        yield
-
-    @abstractmethod
-    def set_confirmation_policy(self, policy: ConfirmationPolicyBase) -> None:
-        """Set the confirmation policy for the conversation."""
-        ...
-
-    @abstractmethod
-    def set_security_analyzer(self, analyzer: SecurityAnalyzerBase | None) -> None:
-        """Set the security analyzer for the conversation."""
-        ...
-
-    @property
-    def confirmation_policy_active(self) -> bool:
-        return not isinstance(self.state.confirmation_policy, NeverConfirm)
-
-    @property
-    def is_confirmation_mode_active(self) -> bool:
-        """Check if confirmation mode is active.
-
-        Returns True if BOTH conditions are met:
-        1. The conversation state has a security analyzer set (not None)
-        2. The confirmation policy is active
-
-        """
-        return (
-            self.state.security_analyzer is not None and self.confirmation_policy_active
-        )
-
-    @abstractmethod
-    def reject_pending_actions(
-        self, reason: str = "User rejected the action"
-    ) -> None: ...
-
     @abstractmethod
     def pause(self) -> None: ...
 
@@ -394,53 +337,6 @@ class BaseConversation(ABC):
 
         Returns:
             A string response from the agent
-        """
-        ...
-
-    @abstractmethod
-    def condense(self) -> None:
-        """Force condensation of the conversation history.
-
-        This method uses the existing condensation request pattern to trigger
-        condensation. It adds a CondensationRequest event to the conversation
-        and forces the agent to take a single step to process it.
-
-        The condensation will be applied immediately and will modify the conversation
-        state by adding a condensation event to the history.
-
-        Raises:
-            ValueError: If no condenser is configured or the condenser doesn't
-                       handle condensation requests.
-        """
-        ...
-
-    @abstractmethod
-    def execute_tool(self, tool_name: str, action: Action) -> Observation:
-        """Execute a tool directly without going through the agent loop.
-
-        This method allows executing tools before or outside of the normal
-        conversation.run() flow. It handles agent initialization automatically,
-        so tools can be executed before the first run() call.
-
-        Note: This method bypasses the agent loop, including confirmation
-        policies and security analyzer checks. Callers are responsible for
-        applying any safeguards before executing potentially destructive tools.
-
-        This is useful for:
-        - Pre-run setup operations (e.g., indexing repositories)
-        - Manual tool execution for environment setup
-        - Testing tool behavior outside the agent loop
-
-        Args:
-            tool_name: The name of the tool to execute (e.g., "sleeptime_compute")
-            action: The action to pass to the tool executor
-
-        Returns:
-            The observation returned by the tool execution
-
-        Raises:
-            KeyError: If the tool is not found in the agent's tools
-            NotImplementedError: If the tool has no executor
         """
         ...
 

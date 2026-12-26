@@ -2,22 +2,16 @@ import asyncio
 import atexit
 import contextlib
 import copy
-import json
-import threading
 import uuid
-from collections.abc import Collection, Mapping, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path, PurePath
-from typing import Any, Final, TypeGuard, cast
+from typing import Final, TypeGuard, cast
 
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.agent.stream_context import StreamProgressCallbackType
-from openhands.sdk.context.condenser import CondenserBase, LLMSummarizingCondenser
 from openhands.sdk.context.memory import load_memory
-from openhands.sdk.context.prompts.prompt import render_template
-from openhands.sdk.context.view import View
 from openhands.sdk.conversation.base import BaseConversation
 from openhands.sdk.conversation.cancellation import CancellationToken
 from openhands.sdk.conversation.event_store import ROOT_PARENT_ID, EventLog
@@ -27,13 +21,11 @@ from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
 )
-from openhands.sdk.conversation.stuck_detector import StuckDetector
 from openhands.sdk.conversation.title_utils import generate_conversation_title
 from openhands.sdk.conversation.types import (
     ConversationCallbackType,
     ConversationID,
     ConversationTokenCallbackType,
-    StuckDetectionThresholds,
     TraceMetadataValue,
 )
 from openhands.sdk.conversation.visualizer import (
@@ -43,9 +35,6 @@ from openhands.sdk.conversation.visualizer import (
 from openhands.sdk.credential import CredentialBindingError
 from openhands.sdk.event import (
     ActionEvent,
-    AgentErrorEvent,
-    Condensation,
-    CondensationRequest,
     Event,
     EventID,
     InterruptEvent,
@@ -54,15 +43,8 @@ from openhands.sdk.event import (
     ObservationEvent,
     PauseEvent,
     ReactionEvent,
-    UserRejectObservation,
-)
-from openhands.sdk.event.ask_user import (
-    AskUserAnswerEvent,
-    answer_message_text,
-    find_pending_ask_back,
 )
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
-from openhands.sdk.event.error_classification import AGENT_OUTCOME
 from openhands.sdk.event.message_edit import message_text
 from openhands.sdk.event.reaction import (
     check_reaction_emoji,
@@ -75,43 +57,23 @@ from openhands.sdk.hooks import (
     HookMatcher,
     create_hook_callback,
 )
-from openhands.sdk.io import FileStore, LocalFileStore
+from openhands.sdk.io import FileStore
 from openhands.sdk.llm import (
     LLM,
     Message,
-    ModelRouterSelection,
-    ModelRouterStatus,
-    RouterLLM,
     TextContent,
     content_to_str,
 )
-from openhands.sdk.llm.auth.openai import create_subscription_llm_from_config
 from openhands.sdk.llm.call_context import LLMCallContext, llm_call_context_scope
 from openhands.sdk.llm.exceptions import LLMAuthenticationError
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.llm.llm_registry import LLMRegistry
 from openhands.sdk.logger import get_logger
 from openhands.sdk.marketplace.registry import MarketplaceRegistry
-from openhands.sdk.mcp.client import MCPClient
-from openhands.sdk.mcp.config import (
-    MCPServer,
-    enabled_mcp_servers,
-)
-from openhands.sdk.mcp.exceptions import MCPError, MCPServerStartError
-from openhands.sdk.mcp.tool import MCPToolDefinition
-from openhands.sdk.mcp.utils import (
-    DefaultMCPToolProvider,
-    MCPToolProvider,
-    ToolsChangedCallback,
-    ToolsReconciledCallback,
-    provider_supports_on_tools_reconciled,
-)
 from openhands.sdk.observability.laminar import (
     OPERATION_METADATA_KEY,
     observe,
-    record_tool_result,
 )
-from openhands.sdk.observability.utils import extract_action_name
 from openhands.sdk.plugin import (
     Plugin,
     PluginSource,
@@ -121,10 +83,6 @@ from openhands.sdk.plugin import (
 )
 from openhands.sdk.plugin.strict_fetch import expand_plugin_source
 from openhands.sdk.secret import StaticSecret
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import (
-    ConfirmationPolicyBase,
-)
 from openhands.sdk.skills import (
     Skill,
     load_available_skills,
@@ -135,14 +93,9 @@ from openhands.sdk.skills.utils import (
     expand_mcp_servers,
     expand_variable_references,
 )
-from openhands.sdk.tool import ToolDefinition
-from openhands.sdk.tool.builtins import InvokeSkillTool
-from openhands.sdk.tool.client_tool import ClientToolSpec
-from openhands.sdk.tool.schema import Action, Observation
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import client_context
 from openhands.sdk.utils.redact import (
-    redact_text_secrets,
     redact_url_credentials,
     redact_url_credentials_in_text,
 )
@@ -255,7 +208,6 @@ class LocalConversation(BaseConversation):
     _on_token: ConversationTokenCallbackType | None
     _on_stream: StreamProgressCallbackType | None
     max_iteration_per_run: int
-    _stuck_detector: StuckDetector | None
     llm_registry: LLMRegistry
     _cleanup_initiated: bool
     _cleanup_complete: bool
@@ -263,20 +215,11 @@ class LocalConversation(BaseConversation):
     delete_on_close: bool = True
     _arun_task: asyncio.Task[None] | None
     _cancel_token: CancellationToken | None
-    # True while run()/arun() executes an agent step while holding the state
-    # lock. A state-mutating tool (e.g. switch_llm) runs on a worker thread, so
-    # it must skip re-acquiring the lock the run loop holds while blocked
-    # awaiting that tool (#3485).
-    _step_holds_state_lock: bool
     # Plugin lazy loading state
     _plugin_specs: list[PluginSource] | None
     _resolved_plugins: list[ResolvedPluginSource] | None
     _plugins_loaded: bool
     _pending_hook_config: HookConfig | None  # Hook config to combine with plugin hooks
-    _mcp_tool_provider: MCPToolProvider
-    _mcp_startup_budget: float | None
-    _late_mcp_lock: threading.Lock
-    _late_mcp_ready: list[threading.Event]
     _mcp_config_from_parent: bool
     _llm_call_context: LLMCallContext
 
@@ -291,10 +234,6 @@ class LocalConversation(BaseConversation):
         token_callbacks: list[ConversationTokenCallbackType] | None = None,
         hook_config: HookConfig | None = None,
         max_iteration_per_run: int = 500,
-        stuck_detection: bool = True,
-        stuck_detection_thresholds: (
-            StuckDetectionThresholds | Mapping[str, int] | None
-        ) = None,
         visualizer: (
             type[ConversationVisualizerBase] | ConversationVisualizerBase | None
         ) = DefaultConversationVisualizer,
@@ -303,7 +242,6 @@ class LocalConversation(BaseConversation):
         cipher: Cipher | None = None,
         tags: dict[str, str] | None = None,
         user_id: str | None = None,
-        client_tools: list[ClientToolSpec] | None = None,
         observability_metadata: dict[str, TraceMetadataValue] | None = None,
         observability_tags: list[str] | None = None,
         # Appended at the end to avoid shifting the position of any existing
@@ -313,10 +251,8 @@ class LocalConversation(BaseConversation):
         observability_parent_span_context: str | None = None,
         prompt_cache_key: str | None = None,
         file_store: FileStore | None = None,
-        mcp_tool_provider: MCPToolProvider | None = None,
         profile_store_dir: str | Path | None = None,
         stream_callbacks: list[StreamProgressCallbackType] | None = None,
-        mcp_startup_budget: float | None = None,
         _parent_llm_call_context: LLMCallContext | None = None,
         _mcp_config_from_parent: bool = False,
         **_: object,
@@ -343,10 +279,6 @@ class LocalConversation(BaseConversation):
             token_callbacks: Optional list of callbacks invoked for streaming deltas
             stream_callbacks: Optional list of callbacks invoked with the
                 stream-progress frames minted by ``StreamContext``.
-            mcp_startup_budget: Seconds agent startup waits for MCP servers.
-                Tools of servers still starting after that are added when they
-                are ready, and the agent's first step waits for them. None (the
-                default) waits for every server at startup.
             hook_config: Optional hook configuration to auto-wire session hooks.
                 If plugins are loaded, their hooks are combined with this config.
             max_iteration_per_run: Maximum number of iterations per run
@@ -358,12 +290,6 @@ class LocalConversation(BaseConversation):
                          (default: ConversationVisualizer)
                        - ConversationVisualizerBase instance: Use custom visualizer
                        - None: No visualization
-            stuck_detection: Whether to enable stuck detection
-            stuck_detection_thresholds: Optional configuration for stuck detection
-                      thresholds. Can be a StuckDetectionThresholds instance or
-                      a dict with keys: 'action_observation', 'action_error',
-                      'monologue', 'alternating_pattern'. Values are integers
-                      representing the number of repetitions before triggering.
             cipher: Optional cipher for encrypting/decrypting secrets in persisted
                    state. If provided, secrets are encrypted when saving and
                    decrypted when loading. If not provided, secrets are redacted
@@ -371,11 +297,6 @@ class LocalConversation(BaseConversation):
             tags: Optional key-value tags for the conversation. Keys must be
                   lowercase alphanumeric, values up to 256 characters.
             user_id: Optional user ID to associate with observability traces
-            client_tools: Optional list of client-defined tool specs. Each spec
-                  is registered and injected into the agent so it can call the
-                  tool; the executor returns an acknowledgment and the real
-                  execution is expected to be handled by a callback/consumer
-                  (e.g. a frontend) observing the emitted ActionEvent.
             observability_metadata: Optional trace metadata for observability backends.
             observability_tags: Optional root span tags for observability backends.
             observability_span_name: Optional child span name for observability
@@ -398,15 +319,12 @@ class LocalConversation(BaseConversation):
         # Mark cleanup as initiated as early as possible to avoid races or partially
         # initialized instances during interpreter shutdown.
         self._cleanup_initiated = False
-        self._late_mcp_lock = threading.Lock()
-        self._late_mcp_ready = []
         self._cleanup_complete = False
         self._arun_task = None
         self._cancel_token = None
         # Counts pause() calls; run()/arun() compare it with the value they saw
         # when called (see _start_running).
         self._pause_requests = 0
-        self._step_holds_state_lock = False
 
         # Store plugin specs for lazy loading (no IO in constructor)
         # Plugins will be loaded on first run() or send_message() call
@@ -415,8 +333,6 @@ class LocalConversation(BaseConversation):
         self._plugins_loaded = False
         self._pending_hook_config = hook_config  # Will be combined with plugin hooks
         self._agent_ready = False  # Agent initialized lazily after plugins loaded
-        self._mcp_tool_provider = mcp_tool_provider or DefaultMCPToolProvider()
-        self._mcp_startup_budget = mcp_startup_budget
         self._mcp_config_from_parent = _mcp_config_from_parent
 
         # Create-or-resume: factory inspects BASE_STATE to decide
@@ -426,47 +342,6 @@ class LocalConversation(BaseConversation):
         # call. Agent LLMs are registered later, in _ensure_agent_ready().
         self.llm_registry = LLMRegistry()
 
-        # Resolve client-defined tools, then register them and inject the matching
-        # Tool specs into the agent so the agent can call them. Execution is
-        # deferred to a consumer of the emitted ActionEvent (e.g. a frontend); the
-        # executor only acks. Specs come either from the caller (`client_tools`)
-        # or, when resuming a persisted conversation without re-supplying them,
-        # from the persisted agent's tool specs — mirroring the server resume
-        # path so a fresh process can re-register the dynamic tools.
-        # Client tools are injected into the caller-supplied agent. When
-        # ``agent`` is None the agent is resumed from base_state.json (which
-        # already carries its persisted tool specs), so there is nothing to
-        # inject here — but the ``ClientTool`` classes still need re-registering
-        # from those persisted specs (done below, after the agent is loaded).
-        resolved_client_tools = list(client_tools or [])
-        if agent is None and resolved_client_tools:
-            # On resume the client tools are recovered from the persisted agent
-            # (see below), so caller-supplied ``client_tools`` cannot be injected
-            # into a caller-supplied agent — warn rather than drop them silently.
-            logger.warning(
-                "client_tools were passed with agent=None (resume); the "
-                "caller-supplied specs are not re-injected — the conversation's "
-                "client tools are recovered from the persisted agent in "
-                "base_state.json instead, so they remain executable."
-            )
-        if (
-            agent is not None
-            and not resolved_client_tools
-            and persistence_dir is not None
-        ):
-            resolved_client_tools = self._recover_persisted_client_tools(
-                persistence_dir, desired_id
-            )
-        if agent is not None and resolved_client_tools:
-            from openhands.sdk.tool.client_tool import register_client_tools
-
-            client_tool_specs = register_client_tools(resolved_client_tools)
-            existing_names = {t.name for t in agent.tools}
-            new_tools = [
-                ts for ts in client_tool_specs if ts.name not in existing_names
-            ]
-            if new_tools:
-                agent = agent.model_copy(update={"tools": [*agent.tools, *new_tools]})
         if isinstance(workspace, (str, Path)):
             # LocalWorkspace accepts both str and Path via BeforeValidator
             workspace = LocalWorkspace(working_dir=workspace)
@@ -487,7 +362,6 @@ class LocalConversation(BaseConversation):
             file_store=file_store,
             max_iterations=max_iteration_per_run,
             max_budget_per_run=max_budget_per_run,
-            stuck_detection=stuck_detection,
             cipher=cipher,
             tags=tags,
         )
@@ -506,21 +380,6 @@ class LocalConversation(BaseConversation):
         # ``self.agent`` and ``self._state.agent`` are the same object.
         if agent is None:
             agent = self._state.agent
-            # The persisted agent carries client-tool ``Tool`` specs, but in a
-            # fresh process the ``ClientTool`` *classes* are absent from the
-            # global registry. Re-register them from the persisted specs so
-            # client tools stay executable on this resume path (the agent-server
-            # also does this via ``stored.client_tools``; this covers direct SDK
-            # ``LocalConversation(agent=None)`` resume). ``register_client_tools``
-            # is idempotent, so a double-register is harmless.
-            from openhands.sdk.tool.client_tool import (
-                extract_client_tool_specs,
-                register_client_tools,
-            )
-
-            recovered_specs = extract_client_tool_specs(agent.tools)
-            if recovered_specs:
-                register_client_tools(recovered_specs)
         else:
             with self._state:
                 self._state.ambient_plugin_skills = []
@@ -625,22 +484,6 @@ class LocalConversation(BaseConversation):
         )
 
         self.max_iteration_per_run = max_iteration_per_run
-
-        # Initialize stuck detector
-        if stuck_detection:
-            # Convert dict to StuckDetectionThresholds if needed
-            if isinstance(stuck_detection_thresholds, Mapping):
-                threshold_config = StuckDetectionThresholds(
-                    **stuck_detection_thresholds
-                )
-            else:
-                threshold_config = stuck_detection_thresholds
-            self._stuck_detector = StuckDetector(
-                self._state,
-                thresholds=threshold_config,
-            )
-        else:
-            self._stuck_detector = None
 
         # Agent initialization is deferred to _ensure_agent_ready() for lazy loading
         # This ensures plugins are loaded before agent initialization
@@ -782,44 +625,6 @@ class LocalConversation(BaseConversation):
             return resolved.relative_to(resolved_root).as_posix()
         return None  # touched a file outside the workspace; rules are repo-scoped
 
-    def _recover_persisted_client_tools(
-        self,
-        persistence_base_dir: str | Path,
-        conversation_id: ConversationID,
-    ) -> list[ClientToolSpec]:
-        """Recover client tool specs from a persisted conversation's base state.
-
-        When a persisted conversation is resumed in a fresh process, the dynamic
-        client tools are absent from the global registry and the caller may not
-        re-supply ``client_tools``. Without recovery, the persisted agent's
-        client tools would appear "removed" and resume would fail. We read the
-        persisted agent tool specs and pull out the embedded ``ClientToolSpec``s
-        so they can be re-registered and re-injected. Returns an empty list when
-        there is no persisted state yet (fresh conversation).
-        """
-        from pydantic import ValidationError
-
-        from openhands.sdk.conversation.persistence_const import BASE_STATE
-        from openhands.sdk.tool.client_tool import extract_client_tool_specs
-        from openhands.sdk.tool.spec import Tool
-
-        base_path = (
-            Path(self.get_persistence_dir(persistence_base_dir, conversation_id))
-            / BASE_STATE
-        )
-        try:
-            data = json.loads(base_path.read_text())
-        except (FileNotFoundError, json.JSONDecodeError):
-            return []
-        raw_tools = (data.get("agent") or {}).get("tools") or []
-        tools: list[Tool] = []
-        for raw_tool in raw_tools:
-            try:
-                tools.append(Tool.model_validate(raw_tool))
-            except ValidationError:
-                continue
-        return extract_client_tool_specs(tools)
-
     @property
     def id(self) -> ConversationID:
         """Get the unique ID of the conversation."""
@@ -923,44 +728,6 @@ class LocalConversation(BaseConversation):
             )
         )
 
-    def _check_stuck_or_nudge(self) -> bool:
-        """Nudge once on a repeating action-error streak, else apply is_stuck().
-
-        Returns True if STUCK was set and the run loop should stop.
-        """
-        if not self._stuck_detector:
-            return False
-
-        nudge = self._stuck_detector.get_action_error_nudge()
-        if nudge is not None:
-            self._on_event(
-                MessageEvent(
-                    source="environment",
-                    llm_message=Message(role="user", content=[TextContent(text=nudge)]),
-                )
-            )
-            return False
-
-        if self._stuck_detector.is_stuck():
-            logger.warning("Stuck pattern detected.")
-            self._state.transition(
-                ConversationExecutionStatus.STUCK, "stuck pattern detected"
-            )
-            return True
-
-        return False
-
-    def _resume_if_stuck(self) -> None:
-        """Give a STUCK conversation a fresh stuck-detection window on resume.
-
-        Caller holds the state lock, before the status is reset to RUNNING.
-        """
-        if (
-            self._stuck_detector is not None
-            and self._state.execution_status == ConversationExecutionStatus.STUCK
-        ):
-            self._stuck_detector.mark_resumed()
-
     def _start_running(self, pause_requests_at_call: int) -> bool:
         """Move the conversation to RUNNING as :meth:`run`/:meth:`arun` starts.
 
@@ -970,14 +737,12 @@ class LocalConversation(BaseConversation):
         :meth:`interrupt` falling back to it) came after that: a stop that lands
         while the agent is being made ready (plugins, MCP servers, an ACP
         subprocess) stops this run instead of being taken for a resume, whatever
-        status it found (``IDLE``, already ``PAUSED``, ``ERROR``, ``STUCK``,
-        ``WAITING_FOR_CONFIRMATION``); the run loop returns before the first step,
-        so pending actions are not confirmed.
+        status it found (``IDLE``, already ``PAUSED``, ``ERROR``, ``STUCK``);
+        the run loop returns before the first step.
         """
         if self._pause_requests != pause_requests_at_call:
             logger.info("Pause requested while the run was starting; not starting")
             return False
-        self._resume_if_stuck()
         status = self._state.execution_status
         if status in [
             ConversationExecutionStatus.IDLE,
@@ -1004,11 +769,6 @@ class LocalConversation(BaseConversation):
                     ConversationExecutionStatus.PAUSED, "run interrupted"
                 )
                 self._on_event(InterruptEvent())
-
-    @property
-    def stuck_detector(self) -> StuckDetector | None:
-        """Get the stuck detector instance if enabled."""
-        return self._stuck_detector
 
     @property
     def cancel_token(self) -> CancellationToken | None:
@@ -1113,7 +873,6 @@ class LocalConversation(BaseConversation):
                 conversation_id=fork_id,
                 max_iteration_per_run=self.max_iteration_per_run,
                 max_budget_per_run=self.max_budget_per_run,
-                stuck_detection=self._stuck_detector is not None,
                 visualizer=type(self._visualizer) if self._visualizer else None,
                 delete_on_close=self.delete_on_close,
                 tags=tags,
@@ -1149,9 +908,6 @@ class LocalConversation(BaseConversation):
                 )
                 fork_conv._state.ambient_plugin_mcp_servers = copy.copy(
                     self._state.ambient_plugin_mcp_servers
-                )
-                fork_conv._state.runtime_mcp_servers = list(
-                    self._state.runtime_mcp_servers
                 )
             # Full rebuild: the copied events may need property enforcement
             # (same posture as cold load).
@@ -1713,279 +1469,6 @@ class LocalConversation(BaseConversation):
         self._hook_processor.set_conversation_state(self._state)
         self._hook_processor.run_session_start()
 
-    def _runtime_mcp_tools(
-        self,
-        mcp_config: dict[str, MCPServer],
-        *,
-        on_tools_changed: ToolsChangedCallback | None = None,
-        on_tools_reconciled: ToolsReconciledCallback | None = None,
-        startup_budget: float | None = None,
-        runtime_added: Collection[str] = (),
-    ) -> list[ToolDefinition]:
-        # Servers the user switched off stay in the settings map but must not
-        # be connected to. Filter before the emptiness check so an all-disabled
-        # config is a plain no-op rather than a zero-server MCP client.
-        mcp_config = enabled_mcp_servers(mcp_config)
-        if not mcp_config:
-            return []
-        create_kwargs: dict[str, Any] = {"on_tools_changed": on_tools_changed}
-        if provider_supports_on_tools_reconciled(self._mcp_tool_provider):
-            create_kwargs["on_tools_reconciled"] = on_tools_reconciled
-        elif on_tools_reconciled is not None:
-            logger.debug(
-                "%s does not accept on_tools_reconciled; dynamic MCP tool "
-                "removals/updates won't reach the agent for this provider",
-                type(self._mcp_tool_provider).__name__,
-            )
-        # One connection per server, so a server that fails or never answers
-        # costs only its own tools. They start side by side: startup takes as
-        # long as the slowest server, not all of them in a row.
-        # Servers added at runtime were named `{server}_{tool}` when added; the
-        # others follow the startup rule "prefix only when there are several",
-        # counted without the runtime additions, so no name changes on reopen.
-        prefix_configured = len(mcp_config.keys() - set(runtime_added)) > 1
-        pool = ThreadPoolExecutor(
-            max_workers=len(mcp_config), thread_name_prefix="mcp-startup"
-        )
-        started = {
-            name: pool.submit(
-                self._start_runtime_mcp_server,
-                name,
-                server,
-                create_kwargs,
-                prefix_configured or name in runtime_added,
-            )
-            for name, server in mcp_config.items()
-        }
-        pool.shutdown(wait=False)
-        _, still_starting = wait(started.values(), timeout=startup_budget)
-        tools: list[ToolDefinition] = []
-        for name, future in started.items():
-            if future in still_starting:
-                logger.info(
-                    "MCP server %s is still starting; its tools will be added "
-                    "when it is ready",
-                    name,
-                )
-                ready = threading.Event()
-                self._late_mcp_ready.append(ready)
-                future.add_done_callback(
-                    lambda done, name=name, ready=ready: self._add_late_mcp_tools(
-                        name, done, ready
-                    )
-                )
-                continue
-            try:
-                tools.extend(future.result())
-            except Exception as exc:
-                logger.warning(
-                    "MCP server startup failed for %s; continuing without its "
-                    "tools: %s",
-                    name,
-                    exc,
-                )
-        return tools
-
-    def _start_runtime_mcp_server(
-        self,
-        name: str,
-        server: MCPServer,
-        create_kwargs: dict[str, Any],
-        prefixed: bool,
-    ) -> list[MCPToolDefinition]:
-        # A multi-server config has always named its tools `{server}_{tool}`;
-        # keep that, also for tools the server adds or changes later.
-        def named(tools: Sequence[MCPToolDefinition]) -> list[MCPToolDefinition]:
-            if not prefixed:
-                return list(tools)
-            return [tool.with_server_prefix(name) for tool in tools]
-
-        create_kwargs = dict(create_kwargs)
-        on_changed = create_kwargs.get("on_tools_changed")
-        if on_changed is not None:
-            create_kwargs["on_tools_changed"] = lambda tools: on_changed(named(tools))
-        on_reconciled = create_kwargs.get("on_tools_reconciled")
-        if on_reconciled is not None:
-            create_kwargs["on_tools_reconciled"] = lambda client, tools: on_reconciled(
-                client, named(tools)
-            )
-        client = self._mcp_tool_provider.create_tools(
-            {name: server}, _RUNTIME_MCP_TIMEOUT_SECS, **create_kwargs
-        )
-        return named(client.tools)
-
-    def _add_late_mcp_tools(
-        self,
-        name: str,
-        started: Future[list[MCPToolDefinition]],
-        ready: threading.Event,
-    ) -> None:
-        """Register a server that finished starting after the startup budget."""
-        try:
-            try:
-                tools = started.result()
-            except Exception as exc:
-                logger.warning(
-                    "MCP server startup failed for %s; continuing without its "
-                    "tools: %s",
-                    name,
-                    exc,
-                )
-                return
-            # Under the lock, close() either sees these tools in the agent or
-            # this method sees the conversation closing; nothing is left running.
-            with self._late_mcp_lock:
-                if self._cleanup_initiated:
-                    self._close_runtime_tools(tools)
-                    return
-                try:
-                    self.agent._on_mcp_tools_changed(tools)
-                except Exception as exc:
-                    logger.warning("Could not add MCP tools of %s: %s", name, exc)
-                    self._close_runtime_tools(tools)
-                    return
-            logger.info("MCP server %s is ready; added %d tools", name, len(tools))
-        finally:
-            ready.set()
-
-    def _wait_for_late_mcp_tools(self) -> None:
-        """Let servers that missed the startup budget join before the agent's
-        first step, so its first LLM call already has their tools."""
-        for ready in self._late_mcp_ready:
-            ready.wait(_RUNTIME_MCP_TIMEOUT_SECS)
-
-    def _on_mcp_tools_reconciled(
-        self,
-        client: MCPClient,
-        tools: Sequence[MCPToolDefinition],
-    ) -> None:
-        self.agent._on_mcp_tools_reconciled(client, tools)
-
-    def _runtime_mcp_tools_for_agent(self) -> list[ToolDefinition]:
-        if not self.agent.supports_openhands_tools or not self.agent.mcp_config:
-            return []
-        return self._runtime_mcp_tools(
-            self.agent.mcp_config,
-            on_tools_changed=lambda tools: self.agent._on_mcp_tools_changed(tools),
-            on_tools_reconciled=self._on_mcp_tools_reconciled,
-            startup_budget=self._mcp_startup_budget,
-            runtime_added=self._state.runtime_mcp_servers,
-        )
-
-    def _runtime_mcp_create_kwargs(self) -> dict[str, Any]:
-        create_kwargs: dict[str, Any] = {
-            "on_tools_changed": lambda tools: self.agent._on_mcp_tools_changed(tools)
-        }
-        if provider_supports_on_tools_reconciled(self._mcp_tool_provider):
-            create_kwargs["on_tools_reconciled"] = self._on_mcp_tools_reconciled
-        return create_kwargs
-
-    def add_mcp_servers(self, servers: Mapping[str, MCPServer]) -> None:
-        """Add modern MCP servers to this conversation without legacy session reuse.
-
-        Raises:
-            ValueError: The servers cannot be added (SSE transport, a name the
-                agent already has, or an agent without OpenHands MCP support).
-            MCPServerStartError: A server failed to start; nothing is added and
-                the servers already started are closed. ``server_name`` names
-                it and the original error is the ``__cause__``.
-        """
-        if not self.agent.supports_openhands_mcp:
-            raise ValueError("Runtime MCP additions require an OpenHands agent")
-        mcp_config = expand_mcp_servers(
-            dict(servers), self._state.secret_registry.get_secret_value
-        )
-        for name, server in mcp_config.items():
-            if server.effective_transport == "sse":
-                raise ValueError(
-                    f"Runtime MCP additions do not support SSE transport: {name}"
-                )
-
-        with self._state:
-            duplicates = mcp_config.keys() & self.agent.mcp_config.keys()
-            if duplicates:
-                raise ValueError(f"MCP server already exists: {sorted(duplicates)}")
-            agent_ready = self._agent_ready
-            # Before its first message a conversation names an added server like
-            # a configured one; once started, the model may have seen the
-            # existing names, so the addition is named `{server}_{tool}`.
-            started = agent_ready or len(self._state.events) > 0
-
-        runtime_tools: list[ToolDefinition] = []
-        if agent_ready:
-            create_kwargs = self._runtime_mcp_create_kwargs()
-            for name, server in enabled_mcp_servers(mcp_config).items():
-                try:
-                    runtime_tools.extend(
-                        self._start_runtime_mcp_server(
-                            name, server, create_kwargs, prefixed=True
-                        )
-                    )
-                except Exception as exc:
-                    self._close_runtime_tools(runtime_tools)
-                    raise MCPServerStartError(
-                        name,
-                        f"Could not start MCP server {name}: "
-                        f"{self._mcp_start_failure_reason(exc)}",
-                    ) from exc
-
-        with self._state:
-            duplicates = mcp_config.keys() & self.agent.mcp_config.keys()
-            if duplicates:
-                self._close_runtime_tools(runtime_tools)
-                raise ValueError(f"MCP server already exists: {sorted(duplicates)}")
-            updated_agent = self.agent.model_copy(
-                update={"mcp_config": {**self.agent.mcp_config, **mcp_config}}
-            )
-            try:
-                updated_agent.add_runtime_tools(runtime_tools)
-            except Exception:
-                self._close_runtime_tools(runtime_tools)
-                raise
-            self.agent = self._state.agent = updated_agent
-            if started:
-                self._state.runtime_mcp_servers = [
-                    *self._state.runtime_mcp_servers,
-                    *mcp_config,
-                ]
-
-    def _mcp_start_failure_reason(self, exc: Exception) -> str:
-        """One line saying why a server did not start, without its secrets."""
-        # The client's bare "MCP Connection Failure" hides the cause, e.g. a
-        # missing executable; report the cause instead.
-        cause = exc.__cause__ if type(exc) is MCPError else None
-        lines = str(cause or exc).strip().splitlines()
-        text = lines[0] if lines else type(exc).__name__
-        return redact_text_secrets(
-            self._state.secret_registry.mask_secrets_in_output(text)
-        )
-
-    def _runtime_skill_tools_for_agent(self) -> list[ToolDefinition]:
-        agent_context = self.agent.agent_context
-        has_invocable_skills = bool(
-            agent_context
-            and any(
-                skill.is_agentskills_format and not skill.disable_model_invocation
-                for skill in agent_context.skills
-            )
-        )
-        if has_invocable_skills and InvokeSkillTool.name not in self.agent.tools_map:
-            return list(InvokeSkillTool.create(self._state))
-        return []
-
-    def _close_runtime_tools(self, tools: Sequence[ToolDefinition]) -> None:
-        for tool in tools:
-            try:
-                tool.as_executable().executor.close()
-            except NotImplementedError:
-                continue
-            except Exception as exc:
-                logger.warning(
-                    "Error closing runtime tool executor for tool '%s': %s",
-                    tool.name,
-                    exc,
-                )
-
     def load_plugin(self, plugin_ref: str) -> None:
         """Load a plugin from the conversation's registered marketplaces."""
         self._ensure_plugins_loaded()
@@ -2005,25 +1488,12 @@ class LocalConversation(BaseConversation):
         )
 
         get_secret = self._state.secret_registry.get_secret_value
-        runtime_plugin_mcp: dict[str, MCPServer] = {}
-        if plugin.mcp_config:
-            runtime_plugin_mcp = expand_mcp_servers(plugin.mcp_config, get_secret)
         merged_context = plugin.add_skills_to(self.agent.agent_context)
         merged_mcp = plugin.add_mcp_config_to(
             dict(self.agent.mcp_config) if self.agent.mcp_config else {}
         )
         if merged_mcp:
             merged_mcp = expand_mcp_servers(merged_mcp, get_secret)
-        runtime_mcp_tools = (
-            self._runtime_mcp_tools(
-                runtime_plugin_mcp,
-                on_tools_changed=lambda tools: self.agent._on_mcp_tools_changed(tools),
-                on_tools_reconciled=self._on_mcp_tools_reconciled,
-            )
-            if self._agent_ready
-            else []
-        )
-
         with self._state:
             self.agent = self.agent.model_copy(
                 update={
@@ -2041,16 +1511,6 @@ class LocalConversation(BaseConversation):
             self._resolved_plugins.append(resolved)
 
             self._state.agent = self.agent
-            if self._agent_ready:
-                runtime_tools = [
-                    *runtime_mcp_tools,
-                    *self._runtime_skill_tools_for_agent(),
-                ]
-                try:
-                    self.agent.add_runtime_tools(runtime_tools)
-                except Exception:
-                    self._close_runtime_tools(runtime_mcp_tools)
-                    raise
 
     def _ensure_agent_ready(self) -> None:
         """Ensure the agent is fully initialized with plugins and agents loaded.
@@ -2085,27 +1545,17 @@ class LocalConversation(BaseConversation):
             # Load plugins first (merges skills, MCP config, hooks)
             self._ensure_plugins_loaded()
 
-            runtime_mcp_tools: list[ToolDefinition] = []
-            try:
-                if self.agent.supports_openhands_tools:
-                    self.agent._initialize(self._state)
-                    runtime_mcp_tools = self._runtime_mcp_tools_for_agent()
-                    self.agent.add_runtime_tools(runtime_mcp_tools)
+            self.agent.init_state(
+                self._state,
+                on_event=self._on_event,
+            )
 
-                self.agent.init_state(
-                    self._state,
-                    on_event=self._on_event,
-                )
-
-                # Deliver any SessionStart additional_context now that
-                # init_state() has emitted the SystemPromptEvent, so the system
-                # prompt stays first in the LLM request. The hook processor
-                # collected it earlier during _ensure_plugins_loaded().
-                if self._hook_processor is not None:
-                    self._hook_processor.inject_pending_additional_context()
-            except Exception:
-                self._close_runtime_tools(runtime_mcp_tools)
-                raise
+            # Deliver any SessionStart additional_context now that
+            # init_state() has emitted the SystemPromptEvent, so the system
+            # prompt stays first. The hook processor collected it earlier
+            # during _ensure_plugins_loaded().
+            if self._hook_processor is not None:
+                self._hook_processor.inject_pending_additional_context()
 
             # Register LLMs in the registry (still holding lock).
             # `registered` is updated after each add so that duplicate usage_ids
@@ -2140,42 +1590,6 @@ class LocalConversation(BaseConversation):
         """
         return self._llm_call_context
 
-    def _condenser_for_switched_llm(
-        self,
-        current_llm: LLM,
-        new_llm: LLM,
-    ) -> CondenserBase | None:
-        condenser = self.agent.condenser
-        if not isinstance(condenser, LLMSummarizingCondenser):
-            return condenser
-
-        current_config = current_llm.model_dump(
-            mode="json",
-            context=client_context("plaintext"),
-            exclude={"usage_id"},
-        )
-        condenser_config = condenser.llm.model_dump(
-            mode="json",
-            context=client_context("plaintext"),
-            exclude={"usage_id"},
-        )
-        if condenser_config != current_config:
-            return condenser
-
-        condenser_llm = new_llm.model_copy(
-            update={"usage_id": condenser.llm.usage_id},
-        )
-        return condenser.model_copy(update={"llm": condenser_llm})
-
-    def _reject_llm_switch_on_acp(self) -> None:
-        # The ACP subprocess owns its model; swapping OpenHands' LLM would only
-        # overwrite the acp-managed placeholder without changing what runs.
-        if isinstance(self.agent, ACPAgent):
-            raise ValueError(
-                "switch_llm and switch_profile are not supported for ACP "
-                "conversations; use switch_acp_model instead."
-            )
-
     def _register_agent_llms(self, agent: AgentBase) -> None:
         registered = set(self.llm_registry.list_usage_ids())
         for llm in agent.get_all_llms():
@@ -2183,153 +1597,6 @@ class LocalConversation(BaseConversation):
                 continue
             self.llm_registry.add(llm)
             registered.add(llm.usage_id)
-
-    def _replace_agent_llm(self, new_llm: LLM) -> None:
-        # Tool-triggered switches may run on a worker while the run loop holds
-        # the state lock awaiting that tool; re-acquiring would deadlock (#3485).
-        skip_lock = self._step_holds_state_lock and not self._state.owned()
-        lock = contextlib.nullcontext() if skip_lock else self._state
-        with lock:
-            update: dict[str, object] = {"llm": new_llm}
-            update["condenser"] = self._condenser_for_switched_llm(
-                self.agent.llm,
-                new_llm,
-            )
-            self.agent = self.agent.model_copy(update=update)
-            self._register_agent_llms(self.agent)
-            self._state.agent = self.agent
-            self.llm_registry.remove(ASK_AGENT_LLM_USAGE_ID)
-
-    def _add_model_router_route_llm(
-        self,
-        route_name: str,
-        llm: LLM,
-        *,
-        base_route_name: str = "default",
-    ) -> ModelRouterStatus:
-        self._reject_llm_switch_on_acp()
-        if llm.usage_id == "default" and route_name != "default":
-            llm = llm.model_copy(update={"usage_id": route_name})
-        llm = create_subscription_llm_from_config(llm) if type(llm) is LLM else llm
-
-        current_llm = self.agent.llm
-        if isinstance(current_llm, RouterLLM):
-            updated_llm = current_llm.with_route(route_name, llm)
-        else:
-            router = RouterLLM(llms_for_routing={base_route_name: current_llm})
-            updated_llm = router.with_route(route_name, llm)
-        self._replace_agent_llm(updated_llm)
-        return updated_llm.status()
-
-    def add_model_router_route(
-        self,
-        profile_name: str,
-        *,
-        route_name: str | None = None,
-        base_route_name: str = "default",
-    ) -> ModelRouterStatus:
-        """Add a saved LLM profile as a model-router route."""
-        resolved_route_name = route_name or profile_name
-        usage_id = f"profile:{profile_name}"
-        try:
-            llm = self.llm_registry.get(usage_id)
-        except KeyError:
-            loaded = self._profile_store.load(profile_name, cipher=self._cipher)
-            llm = loaded.model_copy(update={"usage_id": usage_id})
-        return self._add_model_router_route_llm(
-            resolved_route_name,
-            llm,
-            base_route_name=base_route_name,
-        )
-
-    def update_model_router_selection(self, selection: ModelRouterSelection) -> None:
-        """Update route selection for a RouterLLM-backed conversation."""
-        self._reject_llm_switch_on_acp()
-        if not isinstance(self.agent.llm, RouterLLM):
-            raise ValueError("Current agent LLM is not a RouterLLM.")
-        self._replace_agent_llm(self.agent.llm.with_selection(selection))
-
-    def switch_routed_llm(self, route_name: str) -> None:
-        """Switch a RouterLLM-backed conversation to a manual route."""
-        self.update_model_router_selection(
-            ModelRouterSelection(mode="manual", manual_route_name=route_name)
-        )
-
-    def resume_auto_llm_routing(self) -> None:
-        """Return a RouterLLM-backed conversation to automatic routing."""
-        self.update_model_router_selection(ModelRouterSelection(mode="auto"))
-
-    def switch_llm(self, llm: LLM) -> None:
-        """Swap the agent's LLM to the given object.
-
-        The caller owns ``llm.usage_id``; it is the registry key. If an
-        entry with that key already exists and has the same config, the
-        cached LLM is reused. If its config differs (e.g. ``default``, which
-        agent initialization registers, posted with another model), the
-        passed ``llm`` replaces the entry. Usage keeps accumulating in the
-        session the registry holds for that ``usage_id``.
-
-        Args:
-            llm: LLM to install on the agent.
-
-        Raises:
-            ValueError: If the conversation's agent is an :class:`ACPAgent`.
-        """
-        self._reject_llm_switch_on_acp()
-        usage_id = llm.usage_id
-        try:
-            registered = self.llm_registry.get(usage_id)
-        except KeyError:
-            registered = None
-        if registered is not None and _same_llm_config(registered, llm):
-            new_llm = registered
-        else:
-            new_llm = create_subscription_llm_from_config(llm)
-            if registered is not None:
-                self.llm_registry.remove(usage_id)
-            self.llm_registry.add(new_llm)
-        self._replace_agent_llm(new_llm)
-
-    def switch_profile(self, profile_name: str) -> None:
-        """Switch the agent's LLM to a profile loaded from disk.
-
-        Loads the profile from :class:`LLMProfileStore` (cached in the
-        registry under ``profile:{profile_name}`` after first load) and
-        delegates the swap to :meth:`switch_llm`.
-
-        Args:
-            profile_name: Name of a profile previously saved via LLMProfileStore.
-
-        Raises:
-            FileNotFoundError: If the profile does not exist.
-            ValueError: If the profile is corrupted or invalid, or the
-                conversation's agent is an :class:`ACPAgent`.
-        """
-        self._reject_llm_switch_on_acp()
-        usage_id = f"profile:{profile_name}"
-        try:
-            cached = self.llm_registry.get(usage_id)
-        except KeyError:
-            loaded = self._profile_store.load(profile_name, cipher=self._cipher)
-            cached = loaded.model_copy(update={"usage_id": usage_id})
-        self.switch_llm(cached)
-
-    def get_or_create_profile_llm(self, profile_name: str, usage_id: str) -> LLM:
-        """Return a saved profile LLM registered for this conversation.
-
-        Unlike :meth:`switch_profile`, this does not replace the active agent
-        model. It is intended for auxiliary one-off model calls from tools while
-        still routing token and cost accounting through ``llm_registry`` and
-        ``ConversationStats``.
-        """
-        try:
-            return self.llm_registry.get(usage_id)
-        except KeyError:
-            loaded = self._profile_store.load(profile_name, cipher=self._cipher)
-            llm = loaded.model_copy(update={"usage_id": usage_id})
-            llm = create_subscription_llm_from_config(llm)
-            self.llm_registry.add(llm)
-            return llm
 
     def switch_acp_model(self, model: str) -> None:
         """Switch the model on an ACP conversation.
@@ -2609,113 +1876,17 @@ class LocalConversation(BaseConversation):
                 self._on_event(event)
         return event
 
-    def answer_ask(
-        self,
-        ask_id: EventID,
-        option_index: int | None = None,
-        text: str | None = None,
-    ) -> tuple[AskUserAnswerEvent, Message]:
-        """Record the user's answer to the agent's pending ``ask_user`` question.
-
-        Saves an :class:`AskUserAnswerEvent` (what a client shows on the card)
-        and returns it with the message that carries the answer to the agent.
-        The caller sends that message (``send_message``) and runs the agent;
-        that message is what closes the question, so until it is saved the
-        question stays pending and an answer can be sent again. Writing in
-        the chat instead needs none of this: any message of the user's closes
-        the question.
-
-        Raises:
-            ValueError: ``ask_id`` is not the pending question, the option does
-                not exist, or the answer has neither an option nor text.
-        """
-        with self._state:
-            pending = find_pending_ask_back(self._state.walk_back())
-            if pending is None or pending.ask_id != ask_id:
-                raise ValueError("That question is not waiting for an answer.")
-            if option_index is not None and not (
-                0 <= option_index < len(pending.option_labels)
-            ):
-                raise ValueError(
-                    f"The question has {len(pending.option_labels)} options; "
-                    f"there is no option {option_index}."
-                )
-            words = (text or "").strip() or None
-            event = AskUserAnswerEvent(
-                ask_id=ask_id,
-                option_index=option_index,
-                option_label=(
-                    None
-                    if option_index is None
-                    else pending.option_labels[option_index]
-                ),
-                text=words,
-            )
-            event = cast(AskUserAnswerEvent, self._state._stamp_parent_id(event))
-            self._on_event(event)
-        message = Message(
-            role="user",
-            content=[
-                TextContent(text=answer_message_text(pending, option_index, words))
-            ],
-        )
-        return event, message
-
     def _on_event_with_state_lock(self, event: Event) -> None:
         """Emit an event while holding the conversation state lock."""
         with self._state:
             self._on_event(event)
 
-    @contextlib.asynccontextmanager
-    async def _released_state_lock_during_io(self):
-        """Release the run loop's state lock across an awaited LLM network call.
-
-        ``arun()`` holds the state lock across the whole step; releasing it for
-        just the network wait keeps ``send_message()`` and state snapshots
-        responsive. No-op unless this thread holds the lock, so direct ``astep``
-        calls are unaffected. Deadlock-safe: ``arun`` is the only holder across
-        an ``await``; every other holder takes it only briefly.
-
-        The state's deferred-save depth is released with the lock, so a change
-        made by another thread meanwhile (e.g. ``pause()``) is written to
-        ``base_state.json`` at once instead of at the end of the step.
-        """
-        state = self._state
-        lock = state._lock
-        if not lock.owned():
-            yield
-            return
-        held_flag = self._step_holds_state_lock
-        # Only changed under the lock, so stash it here and restore it below.
-        save_depth = state._save_depth
-        state._save_depth = 0
-        depth = lock.release_all()
-        # Keep the flag honest while released so a concurrent switch_llm (on the
-        # event-loop thread) takes the now-free lock instead of racing mutators.
-        self._step_holds_state_lock = False
-        try:
-            yield
-        finally:
-            lock.reacquire(depth)
-            state._save_depth = save_depth
-            self._step_holds_state_lock = held_flag
-
     @observe(name="conversation.run")
     def run(self) -> None:
         """Runs the conversation until the agent finishes.
 
-        In confirmation mode:
-        - First call: creates actions but doesn't execute them, stops and waits
-        - Second call: executes pending actions (implicit confirmation)
-
-        In normal mode:
-        - Creates and executes actions immediately
-
-        Can be paused between steps
-
-        Reaching the iteration limit or getting stuck does not raise: the run
-        returns with ``state.execution_status`` set to ``ERROR`` or ``STUCK``.
-        ``RemoteConversation.run()`` raises ``ConversationRunError`` instead.
+        Can be paused between steps. Reaching the iteration limit does not
+        raise: the run returns with ``state.execution_status`` set to ``ERROR``.
 
         Raises:
             ConversationRunError: If an error is raised during the run, such
@@ -2729,7 +1900,6 @@ class LocalConversation(BaseConversation):
         pause_requests_at_call = self._pause_requests
         # Ensure agent is fully initialized (loads plugins and initializes agent)
         self._ensure_agent_ready()
-        self._wait_for_late_mcp_tools()
         self._cancel_token = CancellationToken()
 
         with self._state:
@@ -2755,8 +1925,6 @@ class LocalConversation(BaseConversation):
                         self._state.execution_status
                         == ConversationExecutionStatus.FINISHED
                     ):
-                        if find_pending_ask_back(self._state.walk_back()) is not None:
-                            break
                         if self._hook_processor is not None:
                             should_stop, feedback = self._hook_processor.run_stop(
                                 reason="agent_finished"
@@ -2783,30 +1951,9 @@ class LocalConversation(BaseConversation):
                         # No hooks or hooks allowed stopping
                         break
 
-                    # Check for stuck patterns if enabled
-                    if self._check_stuck_or_nudge():
-                        continue
-
-                    # clear the flag before calling agent.step() (user approved)
-                    if (
-                        self._state.execution_status
-                        == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-                    ):
-                        self._state.transition(
-                            ConversationExecutionStatus.RUNNING,
-                            "pending actions confirmed",
-                        )
-
-                    # Mark the step as holding the state lock so state-mutating
-                    # tools (e.g. switch_llm) running on worker threads skip
-                    # re-acquiring it instead of deadlocking (#3485).
-                    self._step_holds_state_lock = True
-                    try:
-                        self.agent.step(
-                            self, on_event=self._on_event, on_token=self._on_token
-                        )
-                    finally:
-                        self._step_holds_state_lock = False
+                    self.agent.step(
+                        self, on_event=self._on_event, on_token=self._on_token
+                    )
                     iteration += 1
 
                     # Check for non-finished terminal conditions
@@ -2817,12 +1964,6 @@ class LocalConversation(BaseConversation):
                     # 3. send_message() waits for FIFO lock, then sets status to IDLE
                     # 4. Run loop continues to next iteration and processes the message
                     # 5. Without this design, concurrent messages would be lost
-                    if (
-                        self.state.execution_status
-                        == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-                    ):
-                        break
-
                     budget_detail = self._budget_exceeded_detail()
                     if budget_detail and (
                         self._state.execution_status
@@ -2911,9 +2052,8 @@ class LocalConversation(BaseConversation):
     async def arun(self) -> None:
         """Async variant of :meth:`run`.
 
-        Uses ``agent.astep()`` for non-blocking LLM I/O while keeping the
-        same control-flow semantics (confirmation mode, stuck detection,
-        stop hooks, iteration cap).
+        Uses ``agent.astep()`` for non-blocking I/O while keeping the same
+        control-flow semantics (stop hooks, iteration cap).
 
         The running task is tracked in ``_arun_task`` so that
         :meth:`interrupt` can cancel it mid-LLM-call.  On
@@ -2921,10 +2061,7 @@ class LocalConversation(BaseConversation):
         and emits an :class:`InterruptEvent`.
 
         A fresh :class:`CancellationToken` is created per run so that
-        ``interrupt()`` can signal in-flight tool calls to abort.  After
-        ``CancelledError`` any ``ActionEvent`` without a matching
-        observation is patched with a synthetic ``AgentErrorEvent`` so
-        the LLM conversation history stays consistent.
+        ``interrupt()`` can signal in-flight work to abort.
         """
         with llm_call_context_scope(self._llm_call_context):
             await self._arun()
@@ -2943,10 +2080,9 @@ class LocalConversation(BaseConversation):
         # _ensure_agent_ready is thread-safe and already runs off-loop in run().
         try:
             await asyncio.to_thread(self._ensure_agent_ready)
-            await asyncio.to_thread(self._wait_for_late_mcp_tools)
         except asyncio.CancelledError:
-            # interrupt() landed while the agent was starting (or waiting for
-            # late MCP servers), before the run loop's handler below is in
+            # interrupt() landed while the agent was starting, before the run
+            # loop's handler below is in
             # place. Stop like that handler does (not re-raised); no action is
             # in flight yet. The worker thread finishes the startup on its own
             # and holds the state lock meanwhile, so wait for the lock off the
@@ -3007,8 +2143,6 @@ class LocalConversation(BaseConversation):
                         self._state.execution_status
                         == ConversationExecutionStatus.FINISHED
                     ):
-                        if find_pending_ask_back(self._state.walk_back()) is not None:
-                            break
                         if self._hook_processor is not None:
                             should_stop, feedback = self._hook_processor.run_stop(
                                 reason="agent_finished"
@@ -3033,18 +2167,6 @@ class LocalConversation(BaseConversation):
                                 )
                                 continue
                         break
-
-                    if self._check_stuck_or_nudge():
-                        continue
-
-                    if (
-                        self._state.execution_status
-                        == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-                    ):
-                        self._state.transition(
-                            ConversationExecutionStatus.RUNNING,
-                            "pending actions confirmed",
-                        )
 
                     if isinstance(self.agent, ACPAgent):
                         # Re-scan prompt messages under the lock each time we need
@@ -3110,26 +2232,17 @@ class LocalConversation(BaseConversation):
                         # silently re-enter the lock and corrupt history. Such
                         # unrelated mutators must be dispatched via
                         # run_in_executor onto a worker thread.
-                        # Mark the step as holding the state lock so
-                        # state-mutating tools (e.g. switch_llm) running on
-                        # worker threads skip re-acquiring it instead of
-                        # deadlocking while this await holds it (#3485).
-                        self._step_holds_state_lock = True
                         last_user_message_id = self._state.last_user_message_id
-                        try:
-                            await self.agent.astep(
-                                self,
-                                on_event=self._on_event,
-                                on_token=self._on_token,
-                            )
-                        finally:
-                            self._step_holds_state_lock = False
+                        await self.agent.astep(
+                            self,
+                            on_event=self._on_event,
+                            on_token=self._on_token,
+                        )
                         iteration += 1
 
-                        # astep releases the state lock for the LLM call, so a
-                        # message can land mid-step with status still RUNNING and
-                        # go unrecorded; without this rescan the loop would break
-                        # (or hang behind a stale pending confirmation) with it
+                        # astep may release the state lock, so a message can land
+                        # mid-step with status still RUNNING and go unrecorded;
+                        # without this rescan the loop would break with it
                         # unread (agent-canvas#1900). Mirrors the ACP branch's
                         # rescan below. step_finished is captured before this
                         # rescan can flip status back to RUNNING, so the budget
@@ -3138,30 +2251,10 @@ class LocalConversation(BaseConversation):
                             self._state.execution_status
                             == ConversationExecutionStatus.FINISHED
                         )
-                        step_awaiting_confirmation = (
-                            self._state.execution_status
-                            == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-                        )
                         new_message_arrived = (
                             self._state.last_user_message_id != last_user_message_id
                         )
-                        if new_message_arrived and (
-                            step_finished or step_awaiting_confirmation
-                        ):
-                            if step_awaiting_confirmation:
-                                # Reject up front, regardless of whether we
-                                # continue running or go IDLE below: astep()
-                                # executes any pending action it finds as an
-                                # implicit confirmation, so leaving it
-                                # unmatched would let it run on the very next
-                                # call, silently overriding the new message.
-                                logger.info(
-                                    "User message arrived while awaiting "
-                                    "confirmation; rejecting the pending action"
-                                )
-                                self.reject_pending_actions(
-                                    "Superseded by a new user message"
-                                )
+                        if new_message_arrived and step_finished:
                             if iteration >= self.max_iteration_per_run:
                                 logger.info(
                                     "User message arrived during final iteration; "
@@ -3172,20 +2265,13 @@ class LocalConversation(BaseConversation):
                                     "user message arrived on the final iteration",
                                 )
                                 break
-                            if not step_awaiting_confirmation:
-                                logger.info(
-                                    "User message arrived during step; continuing run"
-                                )
+                            logger.info(
+                                "User message arrived during step; continuing run"
+                            )
                             self._state.transition(
                                 ConversationExecutionStatus.RUNNING,
                                 "user message arrived during the step",
                             )
-
-                        if (
-                            self.state.execution_status
-                            == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-                        ):
-                            break
 
                         budget_detail = self._budget_exceeded_detail()
                         if budget_detail and not step_finished:
@@ -3351,12 +2437,6 @@ class LocalConversation(BaseConversation):
                             "user message arrived during the step",
                         )
 
-                    if (
-                        self.state.execution_status
-                        == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-                    ):
-                        break
-
                     budget_detail = self._budget_exceeded_detail()
                     if budget_detail and (
                         self._state.execution_status
@@ -3421,13 +2501,6 @@ class LocalConversation(BaseConversation):
                     )
                 self._state.agent_state = updated_agent_state
 
-                # Emit synthetic error observations for any ActionEvents
-                # that were in-flight when the interrupt landed.  Without
-                # these the LLM history would contain tool-call requests
-                # with no tool-result, which causes provider errors on
-                # the next completion call.
-                self._emit_orphaned_action_errors()
-
                 self._state.transition(
                     ConversationExecutionStatus.PAUSED, "run interrupted"
                 )
@@ -3487,12 +2560,6 @@ class LocalConversation(BaseConversation):
                 self._cancel_token = None
             self._arun_task = None
 
-    def set_confirmation_policy(self, policy: ConfirmationPolicyBase) -> None:
-        """Set the confirmation policy and store it in conversation state."""
-        with self._state:
-            self._state.confirmation_policy = policy
-        logger.info(f"Confirmation policy set to: {policy}")
-
     @property
     def on_stream(self) -> StreamProgressCallbackType | None:
         """Sink for stream-progress frames, or ``None`` if nothing consumes them.
@@ -3518,78 +2585,6 @@ class LocalConversation(BaseConversation):
             if token_callbacks
             else None
         )
-
-    def reject_pending_actions(self, reason: str = "User rejected the action") -> None:
-        """Reject all pending actions from the agent.
-
-        This is a non-invasive method to reject actions between run() calls.
-        Also clears the agent_waiting_for_confirmation flag.
-        """
-        pending_actions = ConversationState.get_unmatched_actions(
-            self._state.active_branch()
-        )
-
-        with self._state:
-            # Always clear the agent_waiting_for_confirmation flag
-            if (
-                self._state.execution_status
-                == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-            ):
-                self._state.transition(
-                    ConversationExecutionStatus.IDLE, "pending actions rejected"
-                )
-
-            if not pending_actions:
-                logger.warning("No pending actions to reject")
-                return
-
-            for action_event in pending_actions:
-                # Create rejection observation
-                rejection_event = UserRejectObservation(
-                    action_id=action_event.id,
-                    tool_name=action_event.tool_name,
-                    tool_call_id=action_event.tool_call_id,
-                    rejection_reason=reason,
-                )
-                record_tool_result(
-                    self,
-                    name=extract_action_name(action_event),
-                    tool_call_id=action_event.tool_call_id,
-                    tool_input=action_event.action,
-                    tool_output=rejection_event.to_llm_message(),
-                )
-                self._on_event(rejection_event)
-                logger.info(f"Rejected pending action: {action_event} - {reason}")
-
-    def _emit_orphaned_action_errors(self) -> None:
-        """Emit ``AgentErrorEvent`` for actions that have no observation.
-
-        After an interrupt, tool calls that were in-flight may have their
-        ``ActionEvent`` already in the history but no corresponding
-        ``ObservationEvent``.  LLM providers reject conversation
-        histories with orphaned tool-call requests, so we backfill
-        them with a synthetic error.
-
-        Must be called while holding ``self._state``.
-        """
-        orphans = ConversationState.get_unmatched_actions(self._state.active_branch())
-        for ae in orphans:
-            logger.info(
-                "Emitting synthetic error for orphaned action %s (%s)",
-                ae.id,
-                ae.tool_name,
-            )
-            self._on_event(
-                AgentErrorEvent(
-                    error=(
-                        "Tool call interrupted before completion. "
-                        "The conversation was paused."
-                    ),
-                    tool_name=ae.tool_name,
-                    tool_call_id=ae.tool_call_id,
-                    classification=AGENT_OUTCOME,
-                )
-            )
 
     def pause(self) -> None:
         """Pause agent execution.
@@ -3676,19 +2671,13 @@ class LocalConversation(BaseConversation):
             self._state.secret_registry.update_secrets(secrets)
         logger.info(f"Added {len(secrets)} secrets to conversation")
 
-    def set_security_analyzer(self, analyzer: SecurityAnalyzerBase | None) -> None:
-        """Set the security analyzer for the conversation."""
-        with self._state:
-            self._state.security_analyzer = analyzer
-
     def close(self) -> None:
-        """Close the conversation and clean up all tool executors."""
+        """Close the conversation and release the agent's resources."""
         if self._cleanup_complete:
             return
         first_attempt = not self._cleanup_initiated
         if first_attempt:
-            with self._late_mcp_lock:
-                self._cleanup_initiated = True
+            self._cleanup_initiated = True
 
             # Best-effort: hand the accumulated LLM cost to the workspace so it
             # can be included in the automation completion callback. State is
@@ -3700,7 +2689,7 @@ class LocalConversation(BaseConversation):
             except Exception as e:
                 logger.debug(f"Could not register accumulated cost: {e}")
 
-            logger.debug("Closing conversation and cleaning up tool executors")
+            logger.debug("Closing conversation")
             hook_processor = self._hook_processor
             if hook_processor is not None:
                 hook_processor.run_session_end()
@@ -3715,20 +2704,6 @@ class LocalConversation(BaseConversation):
         except Exception as e:
             logger.warning(f"Error closing agent: {e}")
             agent_error = e
-        # Always close tool executors — they hold runtime resources
-        # (subprocesses, connections, etc.) that must be released regardless
-        # of whether the conversation data is preserved (delete_on_close).
-        if first_attempt:
-            with contextlib.suppress(AttributeError, RuntimeError):
-                for tool in self.agent.tools_map.values():
-                    with contextlib.suppress(NotImplementedError):
-                        try:
-                            executable_tool = tool.as_executable()
-                            executable_tool.executor.close()
-                        except Exception as e:
-                            logger.warning(
-                                f"Error closing executor for tool '{tool.name}': {e}"
-                            )
         if isinstance(agent_error, CredentialBindingError):
             raise agent_error
         self._cleanup_complete = True
@@ -3739,87 +2714,28 @@ class LocalConversation(BaseConversation):
         metadata={OPERATION_METADATA_KEY: "ask_agent"},
     )
     def ask_agent(self, question: str) -> str:
-        """Ask the agent a simple, stateless question and get a direct LLM response.
+        """Ask the agent a stateless side question and get a direct response.
 
-        This bypasses the normal conversation flow and does **not** modify, persist,
-        or become part of the conversation state. The request is not remembered by
-        the main agent, no events are recorded, and execution status is untouched.
-        Only the usage of the call is kept: it is counted in the conversation's
-        stats under ``ask-agent-llm`` and saved with them.
-        It is also thread-safe and may be called while `conversation.run()` is
-        executing in another thread.
+        This does **not** modify, persist, or become part of the conversation
+        state. It is thread-safe and may be called while ``conversation.run()``
+        is executing in another thread.
 
         Args:
             question: A simple string question to ask the agent
 
         Returns:
             A string response from the agent
+
+        Raises:
+            NotImplementedError: If the agent cannot answer side questions.
         """
-        # Ensure agent is initialized (needs tools_map)
         self._ensure_agent_ready()
-
-        # Try agent-specific override first (e.g. ACPAgent uses fork_session)
         agent_response = self.agent.ask_agent(question)
-        if agent_response is not None:
-            return agent_response
-
-        # Import here to avoid circular imports
-        from openhands.sdk.agent.utils import prepare_llm_messages
-
-        template_dir = (
-            Path(__file__).parent.parent.parent / "context" / "prompts" / "templates"
-        )
-
-        question_text = render_template(
-            str(template_dir), "ask_agent_template.j2", question=question
-        )
-
-        # Create a user message with the context-aware question
-        user_message = Message(
-            role="user",
-            content=[TextContent(text=question_text)],
-        )
-
-        messages = prepare_llm_messages(
-            self.state.enforced_view_snapshot(), additional_messages=[user_message]
-        )
-
-        # Get or create the specialized ask-agent LLM
-        try:
-            question_llm = self.llm_registry.get(ASK_AGENT_LLM_USAGE_ID)
-        except KeyError:
-            # stream=False: the reply is consumed whole with no on_token
-            # callback, which a streaming LLM requires.
-            question_llm = self.agent.llm.model_copy(
-                update={
-                    "usage_id": ASK_AGENT_LLM_USAGE_ID,
-                    "stream": False,
-                },
+        if agent_response is None:
+            raise NotImplementedError(
+                f"{self.agent.name} does not answer side questions"
             )
-            self.llm_registry.add(question_llm)
-
-        # Tool schemas are part of the cached prefix even for a text-only question.
-        response = question_llm.generate(
-            messages=messages,
-            tools=list(self.agent.tools_map.values()),
-            add_security_risk_prediction=True,
-            store=False,
-            call_context=self._llm_call_context,
-        )
-        # The call recorded its usage inside ``state.stats``; nothing else
-        # changes here that would save it.
-        self._state.save_soon()
-
-        message = response.message
-
-        # Extract the text content from the LLMResponse message
-        if message.content and len(message.content) > 0:
-            # Look for the first TextContent in the response
-            for content in response.message.content:
-                if isinstance(content, TextContent):
-                    return content.text
-
-        raise Exception("Failed to generate summary")
+        return agent_response
 
     @observe(
         name="conversation.generate_title",
@@ -3851,228 +2767,6 @@ class LocalConversation(BaseConversation):
             max_length=max_length,
             call_context=self._llm_call_context,
         )
-
-    def condense(self) -> None:
-        """Synchronously force condense the conversation history.
-
-        If the agent is currently running, `condense()` will wait for the
-        ongoing step to finish before proceeding.
-
-        Raises ValueError if no compatible condenser exists.
-        """
-        with llm_call_context_scope(self._llm_call_context):
-            self._condense()
-
-    def _condense(self) -> None:
-        """Implement :meth:`condense` inside the active LLM context scope."""
-
-        # Check if condenser is configured and handles condensation requests
-        if (
-            self.agent.condenser is None
-            or not self.agent.condenser.handles_condensation_requests()
-        ):
-            condenser_info = (
-                "No condenser configured"
-                if self.agent.condenser is None
-                else (
-                    f"Condenser {type(self.agent.condenser).__name__} does not handle "
-                    "condensation requests"
-                )
-            )
-            raise ValueError(
-                f"Cannot condense conversation: {condenser_info}. "
-                "To enable manual condensation, configure an "
-                "LLMSummarizingCondenser:\n\n"
-                "from openhands.sdk.context.condenser import LLMSummarizingCondenser\n"
-                "agent = Agent(\n"
-                "    llm=your_llm,\n"
-                "    condenser=LLMSummarizingCondenser(\n"
-                "        llm=your_llm,\n"
-                "        max_size=120,\n"
-                "        keep_first=4\n"
-                "    )\n"
-                ")"
-            )
-
-        # Call the condenser directly: an agent step would first run any actions
-        # still awaiting confirmation.
-        with self._state:
-            self._on_event(CondensationRequest())
-            view = self._state.view
-            # Only condense history before the actions awaiting confirmation, cut at
-            # a safe boundary, so their eventual results still follow their calls.
-            pending_ids = {
-                action.id
-                for action in ConversationState.get_unmatched_actions(
-                    self._state.active_branch()
-                )
-            }
-            first_pending = next(
-                (i for i, e in enumerate(view.events) if e.id in pending_ids), None
-            )
-            if first_pending is not None:
-                cut = max(i for i in view.manipulation_indices if i <= first_pending)
-                view = View(
-                    events=view.events[:cut], unhandled_condensation_request=True
-                )
-            # Match Agent._step: resolve the routed context window before the
-            # condenser picks a token target.
-            self.agent.llm.resolve_runtime_metadata()
-            condensation = self.agent.condenser.condense(view, agent_llm=self.agent.llm)
-            if isinstance(condensation, Condensation):
-                self._on_event(condensation)
-
-        logger.info("Condensation request processed")
-
-    def rerun_actions(
-        self,
-        rerun_log_path: str | Path | None = None,
-    ) -> bool:
-        """Re-execute all actions from the conversation's event history.
-
-        This method iterates through all ActionEvents in the conversation and
-        re-executes them using their original action parameters. Execution
-        stops immediately if any tool call fails.
-
-        WARNING: This is an advanced feature intended for specific use cases
-        such as reproducing environment state from a saved conversation. Many
-        tool operations are NOT idempotent:
-
-        - File operations may fail if files already exist or were deleted
-        - Terminal commands may have different effects on changed state
-        - API calls may have side effects or return different results
-        - Browser state may differ from the original session
-
-        Use this method only when you understand that:
-        1. Results may differ from the original conversation
-        2. Some actions may fail due to changed environment state
-        3. The workspace should typically be reset before rerunning
-
-        Args:
-            rerun_log_path: Optional directory path to save a rerun event log.
-                If provided, events will be written incrementally to disk using
-                EventLog, avoiding memory buildup for large conversations.
-
-        Returns:
-            True if all actions executed successfully, False if any action failed.
-
-        Raises:
-            KeyError: If a tool from the original conversation is not available.
-                This is a configuration error (different from execution failure).
-        """
-        # Ensure agent is initialized (loads plugins and initializes tools)
-        self._ensure_agent_ready()
-
-        # Set up rerun log if path provided
-        rerun_log: EventLog | None = None
-        if rerun_log_path is not None:
-            log_dir = Path(rerun_log_path)
-            log_dir.mkdir(parents=True, exist_ok=True)
-            file_store = LocalFileStore(str(log_dir))
-            rerun_log = EventLog(file_store, dir_path="events")
-
-        action_count = 0
-
-        for event in self._state.events:
-            if not isinstance(event, ActionEvent):
-                continue
-            if event.action is None:
-                # Skip actions that failed validation during original run
-                continue
-
-            action_count += 1
-            tool_name = event.tool_name
-
-            # Get the tool from the agent's tools_map
-            tool = self.agent.tools_map.get(tool_name)
-            if tool is None:
-                available_tools = list(self.agent.tools_map.keys())
-                raise KeyError(
-                    f"Tool '{tool_name}' not found during rerun. "
-                    f"Available tools: {available_tools}. "
-                    f"Ensure the agent is configured with the same tools as the "
-                    f"original conversation."
-                )
-
-            if not tool.executor:
-                logger.warning(
-                    f"Skipping action {action_count}: "
-                    f"tool '{tool_name}' has no executor"
-                )
-                continue
-
-            # Execute the tool with the original action
-            try:
-                logger.info(f"Rerunning action {action_count}: {tool_name}")
-                observation = tool(event.action, self)
-
-                # Log the action and observation incrementally
-                if rerun_log is not None:
-                    # Append action event (copy from original)
-                    rerun_log.append(event)
-                    # Append observation event
-                    obs_event = ObservationEvent(
-                        source="environment",
-                        tool_name=tool_name,
-                        tool_call_id=event.tool_call_id,
-                        observation=observation,
-                        action_id=event.id,
-                    )
-                    rerun_log.append(obs_event)
-                    for follow_up in observation.follow_up_events():
-                        rerun_log.append(follow_up)
-            except Exception as e:
-                logger.error(
-                    f"Action {action_count} ({tool_name}) failed during rerun: {e}"
-                )
-                # Log is already written incrementally, just return failure
-                return False
-
-        logger.info(f"Rerun complete: {action_count} actions processed successfully")
-        return True
-
-    def execute_tool(self, tool_name: str, action: Action) -> Observation:
-        """Execute a tool directly without going through the agent loop.
-
-        This method allows executing tools before or outside of the normal
-        conversation.run() flow. It handles agent initialization automatically,
-        so tools can be executed before the first run() call.
-
-        Note: This method bypasses the agent loop, including confirmation
-        policies and security analyzer checks. Callers are responsible for
-        applying any safeguards before executing potentially destructive tools.
-
-        This is useful for:
-        - Pre-run setup operations (e.g., indexing repositories)
-        - Manual tool execution for environment setup
-        - Testing tool behavior outside the agent loop
-
-        Args:
-            tool_name: The name of the tool to execute (e.g., "sleeptime_compute")
-            action: The action to pass to the tool executor
-
-        Returns:
-            The observation returned by the tool execution
-
-        Raises:
-            KeyError: If the tool is not found in the agent's tools
-            NotImplementedError: If the tool has no executor
-        """
-        # Ensure agent is initialized (loads plugins and initializes tools)
-        self._ensure_agent_ready()
-
-        # Get the tool from the agent's tools_map
-        tool = self.agent.tools_map.get(tool_name)
-        if tool is None:
-            available_tools = list(self.agent.tools_map.keys())
-            raise KeyError(
-                f"Tool '{tool_name}' not found. Available tools: {available_tools}"
-            )
-
-        # Execute the tool
-        if not tool.executor:
-            raise NotImplementedError(f"Tool '{tool_name}' has no executor")
-        return tool(action, self)
 
     def __del__(self) -> None:
         """Ensure cleanup happens when conversation is destroyed."""

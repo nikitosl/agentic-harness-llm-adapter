@@ -34,8 +34,6 @@ from openhands.agent_server.experimental_features import (
 )
 from openhands.agent_server.message_sender import SenderError, sender_message_header
 from openhands.agent_server.models import (
-    AskUserAnswerRequest,
-    ConfirmationResponseRequest,
     ElicitationResponseRequest,
     EventSortOrder,
     ReactionRequest,
@@ -61,7 +59,6 @@ from openhands.sdk.errors import (
     Unprocessable,
 )
 from openhands.sdk.event import Event, ReactionEvent
-from openhands.sdk.event.ask_user import AskUserAnswerEvent
 
 
 event_read_router = APIRouter(
@@ -426,24 +423,6 @@ async def _run_gateway_message(
     }
 
 
-@event_write_router.post(
-    "/respond_to_confirmation",
-    responses=error_responses(
-        {
-            NotFound: "Item not found",
-            RateLimited: "Server conversation run capacity is full",
-        }
-    ),
-)
-async def respond_to_confirmation(
-    request: ConfirmationResponseRequest,
-    event_service: EventService = Depends(get_event_service),
-) -> Success:
-    """Accept or reject a pending action in confirmation mode."""
-    await event_service.respond_to_confirmation(request)
-    return Success()
-
-
 reaction_router = APIRouter(
     prefix="/conversations/{conversation_id}/reactions", tags=["Events"]
 )
@@ -507,53 +486,6 @@ async def react_to_message(
         raise Invalid(str(exc))
 
 
-ask_user_router = APIRouter(
-    prefix="/conversations/{conversation_id}/ask_user", tags=["Events"]
-)
-
-
-@ask_user_router.post(
-    "/answer",
-    responses=error_responses(
-        {
-            Invalid: "That question is not waiting for an answer",
-            NotFound: "Item not found",
-            Conflict: "Decision cards are turned off",
-            RateLimited: "Answer saved but server run capacity is full",
-        }
-    ),
-)
-async def answer_ask_user(
-    request: AskUserAnswerRequest,
-    event_service: EventService = Depends(get_event_service),
-    settings_store: FileSettingsStore = Depends(get_settings_store),
-) -> AskUserAnswerEvent:
-    """Answer the agent's pending `ask_user` question, and run the agent.
-
-    Pick an option (`option_index`), give words (`text`), or both. The answer
-    is saved as an `AskUserAnswerEvent`, which clients use to show the card as
-    answered, followed by a user message the agent reads; then the agent runs.
-    `ask_id` must be the pending question: one the user already answered,
-    by a tap or by writing in the chat, is refused (400). There is no field
-    for another conversation to answer on the user's behalf. Needs the
-    `ask_user` feature on; this check follows the switch at once.
-    """
-    await require_feature_enabled(
-        settings_store, "ask_user", "Decision cards are turned off"
-    )
-    _refuse_during_gateway_run(event_service)
-    async with event_service._gateway_run_lock:
-        _refuse_during_gateway_run(event_service)
-        try:
-            return await event_service.answer_ask(
-                request.ask_id, request.option_index, request.text
-            )
-        except ServiceInactive:
-            raise
-        except ValueError as exc:
-            raise Invalid(str(exc))
-
-
 elicitation_router = APIRouter(
     prefix="/conversations/{conversation_id}/elicitations", tags=["Events"]
 )
@@ -595,5 +527,4 @@ event_router = APIRouter()
 event_router.include_router(event_read_router)
 event_router.include_router(event_write_router)
 event_router.include_router(reaction_router)
-event_router.include_router(ask_user_router)
 event_router.include_router(elicitation_router)

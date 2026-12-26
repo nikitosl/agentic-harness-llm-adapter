@@ -22,7 +22,6 @@ from openhands.agent_server.conversation_lease import (
     ConversationOwnershipLostError,
 )
 from openhands.agent_server.exceptions import (
-    CondensationUnavailable,
     ConversationAlreadyRunning,
     ConversationRunLimitExceeded,
     CredentialBindingActivationTooLate,
@@ -31,7 +30,6 @@ from openhands.agent_server.exceptions import (
 )
 from openhands.agent_server.managed_llm_key import register_managed_llm_key_refresh
 from openhands.agent_server.models import (
-    ConfirmationResponseRequest,
     EventPage,
     EventSortOrder,
     StoredConversation,
@@ -92,7 +90,7 @@ from openhands.sdk.event import (
     ReactionEvent,
     StreamingDeltaEvent,
 )
-from openhands.sdk.event.ask_user import AskUserAnswerEvent, find_pending_ask_back
+from openhands.sdk.event.ask_user import find_pending_ask_back
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.event.conversation_state import (
     FULL_STATE_KEY,
@@ -104,10 +102,7 @@ from openhands.sdk.git.exceptions import GitCommandError, GitRepositoryError
 from openhands.sdk.git.utils import run_git_command, validate_git_repository
 from openhands.sdk.io import LocalFileStore
 from openhands.sdk.llm.streaming import LLMStreamChunk
-from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.mcp.utils import MCPToolProvider
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import ConfirmationPolicyBase
 from openhands.sdk.utils.async_utils import AsyncCallbackWrapper
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.files import atomic_write_text
@@ -1511,7 +1506,6 @@ class EventService:
             stream_callbacks=[_publish_stream_progress],
             max_iteration_per_run=self.stored.max_iterations,
             max_budget_per_run=self.initial_max_budget_per_run,
-            stuck_detection=self.stored.stuck_detection,
             visualizer=None,
             secrets=self.stored.secrets,
             cipher=self.cipher,
@@ -1522,12 +1516,8 @@ class EventService:
             observability_tags=self.stored.observability_tags,
             observability_span_name=self.stored.observability_span_name,
             observability_parent_span_context=self.stored.observability_parent_span_context,
-            mcp_tool_provider=self.mcp_tool_provider,
-            mcp_startup_budget=MCP_STARTUP_BUDGET_SECONDS,
         )
 
-        conversation.set_confirmation_policy(self.stored.confirmation_policy)
-        conversation.set_security_analyzer(self.stored.security_analyzer)
         # On resume the agent was unknown at construction time (loaded from
         # base_state.json), so decide token streaming now and disable it when the
         # resolved agent can't emit token callbacks.
@@ -2312,16 +2302,6 @@ class EventService:
             self._goal_loop_outcome = None
             await self._schedule_goal_loop(controller, resume=True)
 
-    async def respond_to_confirmation(self, request: ConfirmationResponseRequest):
-        if request.accept:
-            try:
-                await self.run()
-            except ConversationAlreadyRunning:
-                # A no-op success.
-                logger.debug("Confirmation accepted but conversation already running")
-        else:
-            await self.reject_pending_actions(request.reason)
-
     async def react(
         self,
         emoji: str,
@@ -2340,25 +2320,6 @@ class EventService:
         return await self.run_state_op(
             partial(conversation.react, emoji, target_event_id, removed=removed)
         )
-
-    async def answer_ask(
-        self,
-        ask_id: str,
-        option_index: int | None = None,
-        text: str | None = None,
-    ) -> AskUserAnswerEvent:
-        """Record the user's answer to a pending ``ask_user`` question and run.
-
-        Raises:
-            ValueError: The question is not pending, or the answer is invalid.
-        """
-        if not self._conversation:
-            raise ServiceInactive()
-        answer, message = await self.run_state_op(
-            self._conversation.answer_ask, ask_id, option_index, text
-        )
-        await self.send_message(message, run=True)
-        return answer
 
     def respond_elicitation(
         self,
@@ -2379,12 +2340,6 @@ class EventService:
         if not isinstance(agent, ACPAgent):
             raise ValueError("That question is not waiting for an answer")
         agent.respond_elicitation(request_id, action, content)
-
-    async def reject_pending_actions(self, reason: str):
-        """Reject all pending actions and publish updated state."""
-        if not self._conversation:
-            raise ServiceInactive()
-        await self.run_state_op(self._conversation.reject_pending_actions, reason)
 
     async def pause(self):
         if self._conversation:
@@ -2423,35 +2378,6 @@ class EventService:
                     self._run_task = None
             await self._publish_state_update()
 
-    async def add_model_router_route(
-        self,
-        profile_name: str,
-        *,
-        route_name: str | None = None,
-        base_route_name: str = "default",
-    ) -> None:
-        """Add a saved LLM profile as a conversation model-router route."""
-        if not self._conversation:
-            raise ValueError("inactive_service")
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(
-            None,
-            partial(
-                self._conversation.add_model_router_route,
-                profile_name,
-                route_name=route_name,
-                base_route_name=base_route_name,
-            ),
-        )
-        await self._publish_state_update()
-
-    async def add_mcp_servers(self, servers: dict[str, MCPServer]) -> None:
-        """Add modern MCP servers to the conversation."""
-        if not self._conversation:
-            raise ServiceInactive()
-        await self.run_state_op(self._conversation.add_mcp_servers, servers)
-        await self._publish_state_update()
-
     async def update_secrets(self, secrets: dict[str, SecretValue]):
         """Update secrets in the conversation."""
         if not self._conversation:
@@ -2482,12 +2408,6 @@ class EventService:
         if stored is not self.stored:
             await self.save_meta(stored)
 
-    async def set_confirmation_policy(self, policy: ConfirmationPolicyBase):
-        """Set the confirmation policy for the conversation."""
-        if not self._conversation:
-            raise ServiceInactive()
-        await self.run_state_op(self._conversation.set_confirmation_policy, policy)
-
     async def set_max_budget_per_run(self, max_budget_per_run: float | None) -> None:
         """Set the conversation's cost ceiling, taking effect from its next step.
 
@@ -2500,16 +2420,6 @@ class EventService:
             raise ServiceInactive()
         await self.run_state_op(
             setattr, conversation, "max_budget_per_run", max_budget_per_run
-        )
-
-    async def set_security_analyzer(
-        self, security_analyzer: SecurityAnalyzerBase | None
-    ):
-        """Set the security analyzer for the conversation."""
-        if not self._conversation:
-            raise ServiceInactive()
-        await self.run_state_op(
-            self._conversation.set_security_analyzer, security_analyzer
         )
 
     async def load_plugin(self, plugin_ref: str) -> None:
@@ -2667,30 +2577,6 @@ class EventService:
             raise ServiceInactive()
 
         return await self.run_state_op(self._conversation.ask_agent, question)
-
-    async def condense(self) -> None:
-        """Force condensation of the conversation history.
-
-        Delegates to LocalConversation in an executor to avoid blocking the event loop.
-        """
-        if not self._conversation:
-            raise ServiceInactive()
-
-        # A missing or request-ignoring condenser is the caller's agent
-        # configuration, not a server fault: report it as such instead of
-        # letting LocalConversation's ValueError surface as a 500.
-        condenser = self._conversation.agent.condenser
-        if condenser is None:
-            raise CondensationUnavailable(
-                "Cannot condense conversation: No condenser configured"
-            )
-        if not condenser.handles_condensation_requests():
-            raise CondensationUnavailable(
-                f"Cannot condense conversation: Condenser "
-                f"{type(condenser).__name__} does not handle condensation requests"
-            )
-
-        return await self.run_state_op(self._conversation.condense)
 
     async def navigate_to(self, event_id: str | None) -> None:
         """Move the conversation HEAD to an existing event (in-place re-root).

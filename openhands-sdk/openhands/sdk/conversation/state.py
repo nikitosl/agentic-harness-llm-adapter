@@ -34,11 +34,6 @@ from openhands.sdk.hooks import HookConfig
 from openhands.sdk.io import FileStore, InMemoryFileStore, LocalFileStore
 from openhands.sdk.logger import get_logger
 from openhands.sdk.mcp.config import drop_mcp_servers_without_endpoint
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import (
-    ConfirmationPolicyBase,
-    NeverConfirm,
-)
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.models import OpenHandsModel
 from openhands.sdk.utils.pydantic_secrets import cipher_context
@@ -46,6 +41,16 @@ from openhands.sdk.workspace.base import BaseWorkspace
 
 
 logger = get_logger(__name__)
+
+# Fields of the retired built-in agent's run loop that saved states still carry.
+_RETIRED_STATE_FIELDS = frozenset(
+    {
+        "stuck_detection",
+        "confirmation_policy",
+        "security_analyzer",
+        "runtime_mcp_servers",
+    }
+)
 
 
 class ConversationExecutionStatus(str, Enum):
@@ -170,19 +175,9 @@ class ConversationState(OpenHandsModel):
         description="USD limit on accumulated conversation LLM cost; "
         "None means unbounded.",
     )
-    stuck_detection: bool = Field(
-        default=True,
-        description="Whether to enable stuck detection for the agent.",
-    )
-
     # Enum-based state management
     execution_status: ConversationExecutionStatus = Field(
         default=ConversationExecutionStatus.IDLE
-    )
-    confirmation_policy: ConfirmationPolicyBase = NeverConfirm()
-    security_analyzer: SecurityAnalyzerBase | None = Field(
-        default=None,
-        description="Optional security analyzer to evaluate action risks.",
     )
 
     activated_knowledge_skills: list[str] = Field(
@@ -220,16 +215,6 @@ class ConversationState(OpenHandsModel):
     ambient_plugin_mcp_servers: list[str] | None = Field(
         default=None,
         description="MCP server names contributed by ambient plugins at the last load.",
-    )
-
-    runtime_mcp_servers: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Names of MCP servers added with add_mcp_servers after the "
-            "conversation started. Their tools are named `<server>_<tool>`; "
-            "recording them keeps those names, and the names of the other "
-            "servers, when the conversation is reopened."
-        ),
     )
 
     # Hook-blocked actions: action_id -> blocking reason
@@ -346,9 +331,11 @@ class ConversationState(OpenHandsModel):
 
         Such a server was accepted before ``MCPServer`` required ``command``
         or ``url``; it never contributed tools, so drop it rather than fail.
+        Fields of the retired built-in agent's run loop are dropped too.
         """
         if not isinstance(data, dict):
             return data
+        data = {k: v for k, v in data.items() if k not in _RETIRED_STATE_FIELDS}
         agent = data.get("agent")
         if isinstance(agent, dict) and isinstance(agent.get("mcp_config"), dict):
             mcp_config = drop_mcp_servers_without_endpoint(agent["mcp_config"])
@@ -629,7 +616,6 @@ class ConversationState(OpenHandsModel):
         workspace: BaseWorkspace,
         persistence_dir: str | None = None,
         max_iterations: int = 500,
-        stuck_detection: bool = True,
         cipher: Cipher | None = None,
         tags: dict[str, str] | None = None,
         file_store: FileStore | None = None,
@@ -645,14 +631,12 @@ class ConversationState(OpenHandsModel):
         cls() constructor.
 
         **Restored conversation:**
-        The provided Agent is validated against the persisted agent using
-        agent.load(). Tools must match (they may have been used in conversation
-        history), but all other configuration can be freely changed: LLM,
-        agent_context, condenser, system prompts, etc.
+        The provided Agent must be of the persisted agent's class; all other
+        configuration can be freely changed.
 
         Args:
             id: Unique conversation identifier
-            agent: The Agent to use (tools must match persisted on restore)
+            agent: The Agent to use (same class as the persisted one on restore)
             workspace: Working directory for agent operations
             persistence_dir: Directory for persisting state and events when
                 file_store is not provided. When file_store is provided, this
@@ -661,7 +645,6 @@ class ConversationState(OpenHandsModel):
             max_iterations: Maximum iterations per run
             max_budget_per_run: Accumulated LLM cost limit. None preserves a
                 resumed state's cap and leaves new conversations unbounded.
-            stuck_detection: Whether to enable stuck detection
             cipher: Optional cipher for encrypting/decrypting secrets in
                     persisted state. If provided, secrets are encrypted when
                     saving and decrypted when loading. If not provided, secrets
@@ -676,7 +659,7 @@ class ConversationState(OpenHandsModel):
             ConversationState ready for use
 
         Raises:
-            ValueError: If conversation ID or tools mismatch on restore
+            ValueError: If conversation ID or agent class mismatch on restore
             ValidationError: If agent or other fields fail Pydantic validation
         """
         if file_store is None:
@@ -709,7 +692,7 @@ class ConversationState(OpenHandsModel):
                     f"but persisted state has {state.id}"
                 )
 
-            # Attach event log early so we can read history for tool verification
+            # Attach the event log before repairing HEAD and rebuilding the view
             state._fs = file_store
             state._events = EventLog(file_store, dir_path=EVENTS_DIR)
             state._cipher = cipher
@@ -726,11 +709,9 @@ class ConversationState(OpenHandsModel):
                 state._save_base_state(file_store)
             # Agent: base_state.json is the single source of truth. When the
             # caller does not supply an agent (``agent is None``), keep the
-            # persisted one untouched — this is what lets a persisted
-            # switch_llm survive an idle-eviction reload. When a caller *does*
-            # supply an agent (legacy behavior), verify tool compatibility and
-            # let it override, so existing callers that reconfigure on resume
-            # keep working.
+            # persisted one untouched. When a caller *does* supply an agent,
+            # verify it is the same agent class and let it override, so
+            # callers that reconfigure on resume keep working.
             if agent is not None:
                 agent.verify(state.agent, events=state._events)
                 state.agent = agent
@@ -758,7 +739,6 @@ class ConversationState(OpenHandsModel):
             persistence_dir=persistence_dir,
             max_iterations=max_iterations,
             max_budget_per_run=max_budget_per_run,
-            stuck_detection=stuck_detection,
             tags=tags or {},
             ambient_plugin_skills=[],
             ambient_plugin_mcp_servers=[],

@@ -40,7 +40,7 @@ from collections.abc import (
 )
 from concurrent.futures import Future
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, NamedTuple
+from typing import TYPE_CHECKING, Annotated, Any, Final, NamedTuple
 
 from acp.client.connection import ClientSideConnection
 from acp.exceptions import RequestError as ACPRequestError
@@ -161,7 +161,6 @@ from openhands.sdk.settings.acp_providers import (
     detect_acp_provider_by_command,
     get_acp_provider,
 )
-from openhands.sdk.tool import Tool  # noqa: TC002
 from openhands.sdk.tool.builtins.finish import FinishAction, FinishObservation
 from openhands.sdk.utils import maybe_truncate
 from openhands.sdk.utils.pydantic_secrets import SecretField
@@ -2218,8 +2217,6 @@ class ACPAgent(AgentBase):
 
     # Override required fields with ACP-appropriate defaults
     llm: LLM = Field(default_factory=_make_dummy_llm)
-    tools: list[Tool] = Field(default_factory=list)
-    include_default_tools: list[str] = Field(default_factory=list)
 
     # ACP-specific configuration
     acp_command: list[str] = Field(
@@ -2402,6 +2399,7 @@ class ACPAgent(AgentBase):
                 self.llm.metrics.accumulated_token_usage.model = self.acp_model
 
     # Private runtime state
+    _initialized: bool = PrivateAttr(default=False)
     _executor: Any = PrivateAttr(default=None)
     _conn: ClientSideConnection | None = PrivateAttr(default=None)
     _session_id: str | None = PrivateAttr(default=None)
@@ -2627,32 +2625,6 @@ class ACPAgent(AgentBase):
 
         session.telemetry.notify_stats_update()
 
-    # -- Capability helpers ------------------------------------------------
-
-    @property
-    def supports_openhands_tools(self) -> bool:
-        """``False`` — the ACP server manages its own toolset."""
-        return False
-
-    @property
-    def supports_openhands_mcp(self) -> bool:
-        """``False`` — OpenHands does not create in-process MCP tools here.
-
-        ACP agents still honor ``mcp_config`` by forwarding configured servers
-        to the ACP subprocess at session creation time.
-        """
-        return False
-
-    @property
-    def supports_condenser(self) -> bool:
-        """``False`` — the ACP server manages its own context window."""
-        return False
-
-    @property
-    def agent_kind(self) -> Literal["acp"]:
-        """ACP agents have ``agent_kind == "acp"``."""
-        return "acp"
-
     # -- ACP-specific runtime properties -----------------------------------
 
     @property
@@ -2797,22 +2769,8 @@ class ACPAgent(AgentBase):
         on_event: ConversationCallbackType,
     ) -> None:
         """Spawn the ACP server and initialize a session."""
-        # Validate unsupported execution features. agent_context is allowed
-        # because it contributes prompt-only extensions to user messages; ACP
-        # server tools and context-window management remain owned by the server.
-        # mcp_config IS supported: its servers are forwarded to the subprocess at
-        # session creation (see _mcp_config_to_acp_servers) rather than turned
-        # into in-process SDK MCP tools.
-        if self.tools:
-            raise NotImplementedError(
-                "ACPAgent does not support custom tools; "
-                "the ACP server manages its own tools"
-            )
-        if self.condenser is not None:
-            raise NotImplementedError(
-                "ACPAgent does not support condenser; "
-                "the ACP server manages its own context"
-            )
+        # mcp_config servers are forwarded to the subprocess at session
+        # creation (see _mcp_config_to_acp_servers).
         if self.agent_context:
             self.agent_context.validate_acp_compatibility()
 

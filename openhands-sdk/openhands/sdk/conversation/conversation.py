@@ -1,4 +1,3 @@
-from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
@@ -7,7 +6,6 @@ from openhands.sdk.conversation.types import (
     ConversationCallbackType,
     ConversationID,
     ConversationTokenCallbackType,
-    StuckDetectionThresholds,
     TraceMetadataValue,
 )
 from openhands.sdk.conversation.visualizer import (
@@ -18,7 +16,6 @@ from openhands.sdk.hooks import HookConfig
 from openhands.sdk.logger import get_logger
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.secret import SecretValue
-from openhands.sdk.tool.client_tool import ClientToolSpec
 from openhands.sdk.workspace import LocalWorkspace
 
 
@@ -60,10 +57,6 @@ class Conversation:
         hook_config: HookConfig | None = None,
         max_iteration_per_run: int = 500,
         max_budget_per_run: float | None = None,
-        stuck_detection: bool = True,
-        stuck_detection_thresholds: (
-            StuckDetectionThresholds | Mapping[str, int] | None
-        ) = None,
         visualizer: (
             type[ConversationVisualizerBase] | ConversationVisualizerBase | None
         ) = DefaultConversationVisualizer,
@@ -71,7 +64,6 @@ class Conversation:
         delete_on_close: bool = True,
         tags: dict[str, str] | None = None,
         user_id: str | None = None,
-        client_tools: list[ClientToolSpec] | None = None,
         observability_metadata: dict[str, TraceMetadataValue] | None = None,
         observability_tags: list[str] | None = None,
         observability_span_name: str = "conversation",
@@ -88,8 +80,6 @@ class Conversation:
             hook_config=hook_config,
             max_iteration_per_run=max_iteration_per_run,
             max_budget_per_run=max_budget_per_run,
-            stuck_detection=stuck_detection,
-            stuck_detection_thresholds=stuck_detection_thresholds,
             visualizer=visualizer,
             workspace=workspace,
             persistence_dir=persistence_dir,
@@ -97,7 +87,6 @@ class Conversation:
             delete_on_close=delete_on_close,
             tags=tags,
             user_id=user_id,
-            client_tools=client_tools,
             observability_metadata=observability_metadata,
             observability_tags=observability_tags,
             observability_span_name=observability_span_name,

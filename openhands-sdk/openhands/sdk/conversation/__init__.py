@@ -15,7 +15,6 @@ from openhands.sdk.conversation.state import (
     ConversationExecutionStatus,
     ConversationState,
 )
-from openhands.sdk.conversation.stuck_detector import StuckDetector
 from openhands.sdk.conversation.types import (
     ConversationCallbackType,
     ConversationTags,
@@ -39,7 +38,6 @@ __all__ = [
     "DefaultConversationVisualizer",
     "ConversationVisualizerBase",
     "SecretRegistry",
-    "StuckDetector",
     "EventLog",
     "ResourceLockManager",
     "ResourceLockTimeout",

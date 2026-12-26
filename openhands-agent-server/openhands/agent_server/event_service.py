@@ -102,7 +102,6 @@ from openhands.sdk.git.exceptions import GitCommandError, GitRepositoryError
 from openhands.sdk.git.utils import run_git_command, validate_git_repository
 from openhands.sdk.io import LocalFileStore
 from openhands.sdk.llm.streaming import LLMStreamChunk
-from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.utils.async_utils import AsyncCallbackWrapper
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.files import atomic_write_text
@@ -116,7 +115,6 @@ LEASE_RENEW_INTERVAL_SECONDS = 15.0
 INITIAL_STATE_PUSH_TIMEOUT_SECONDS = 0.5
 # How long a conversation start waits for MCP servers; slower servers' tools
 # join the agent once they are ready.
-MCP_STARTUP_BUDGET_SECONDS = 1.0
 # Pause between attempts to start a run for ACP work done between turns
 # while every run slot is taken.
 _ACP_AUTONOMOUS_RUN_RETRY_SECONDS = 2.0
@@ -278,7 +276,6 @@ class EventService:
     # Budget for a new conversation; base_state.json owns it from then on.
     initial_max_budget_per_run: float | None = field(default=None, kw_only=True)
     cipher: Cipher | None = None
-    mcp_tool_provider: MCPToolProvider | None = None
     credential_bindings: dict[str, VersionedCredentialBinding] = field(
         default_factory=dict
     )

@@ -31,7 +31,6 @@ from openhands.agent_server.exceptions import (
     ConversationAlreadyRunning,
     GoalAlreadyRunning,
     InvalidParentConversation,
-    UnavailableAgentTool,
 )
 from openhands.agent_server.launch import launch_error
 from openhands.agent_server.message_sender import SenderError
@@ -82,7 +81,6 @@ from openhands.sdk.marketplace.registry import (
 )
 from openhands.sdk.plugin import PluginFetchError
 from openhands.sdk.profiles.resolver import ProfileNotFound
-from openhands.sdk.tool.client_tool import ClientToolRegistrationError
 
 
 conversation_catalog_router = APIRouter(prefix="/conversations", tags=["Conversations"])
@@ -396,9 +394,7 @@ async def start_conversation(
         info, is_new = await conversation_service.start_conversation(request)
     except (ProfileNotFound, AgentLaunchError, LaunchStoreError) as e:
         raise launch_error(e) from e
-    except ClientToolRegistrationError as e:
-        raise Unprocessable(str(e)) from e
-    except (InvalidParentConversation, UnavailableAgentTool, SenderError) as e:
+    except (InvalidParentConversation, SenderError) as e:
         raise Unprocessable(str(e)) from e
     response.status_code = status.HTTP_201_CREATED if is_new else status.HTTP_200_OK
     if not include_skills:

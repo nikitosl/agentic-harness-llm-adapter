@@ -5,9 +5,6 @@ from importlib.metadata import PackageNotFoundError, version
 from openhands.sdk.agent import AgentBase
 from openhands.sdk.banner import _print_banner
 from openhands.sdk.context import AgentContext, load_memory
-from openhands.sdk.context.condenser import (
-    LLMSummarizingCondenser,
-)
 from openhands.sdk.conversation import (
     BaseConversation,
     Conversation,
@@ -22,8 +19,6 @@ from openhands.sdk.io import FileStore, LocalFileStore
 from openhands.sdk.llm import (
     LLM,
     LLM_PROFILE_SCHEMA_VERSION,
-    DecisionModel,
-    DecisionResult,
     FallbackStrategy,
     ImageContent,
     LLMProfileStore,
@@ -40,12 +35,9 @@ from openhands.sdk.llm import (
 from openhands.sdk.logger import get_logger
 from openhands.sdk.mcp import (
     MCPClient,
-    MCPToolDefinition,
-    MCPToolObservation,
     create_mcp_tools,
 )
 from openhands.sdk.plugin import Plugin
-from openhands.sdk.security import register_builtin_analyzers
 from openhands.sdk.settings import (
     ACP_PROVIDERS,
     ACPAgentSettings,
@@ -53,13 +45,11 @@ from openhands.sdk.settings import (
     ACPProviderInfo,
     AgentSettingsBase,
     AgentSettingsConfig,
-    CondenserSettings,
     ConversationSettings,
     SettingsChoice,
     SettingsFieldSchema,
     SettingsSchema,
     SettingsSectionSchema,
-    VerificationSettings,
     apply_agent_settings_diff,
     build_session_model_meta,
     default_agent_settings,
@@ -80,21 +70,7 @@ from openhands.sdk.skills import (
     load_skills_from_dir,
     load_user_skills,
 )
-from openhands.sdk.subagent import (
-    discover_agents,
-    load_agents_from_dir,
-    load_project_agents,
-    load_user_agents,
-)
-from openhands.sdk.tool import (
-    Action,
-    Observation,
-    Tool,
-    ToolDefinition,
-    list_registered_tools,
-    register_tool,
-    resolve_tool,
-)
+from openhands.sdk.tool import Action, Observation
 from openhands.sdk.utils import page_iterator
 from openhands.sdk.workspace import (
     LocalWorkspace,
@@ -107,14 +83,11 @@ except PackageNotFoundError:
     __version__ = "0.0.0"  # fallback for editable/unbuilt environments
 
 # Print startup banner
-register_builtin_analyzers()
 _print_banner(__version__)
 
 
 __all__ = [
     "LLM",
-    "DecisionModel",
-    "DecisionResult",
     "LLM_PROFILE_SCHEMA_VERSION",
     "LLMRegistry",
     "LLMProfileStore",
@@ -129,14 +102,10 @@ __all__ = [
     "ImageContent",
     "ThinkingBlock",
     "RedactedThinkingBlock",
-    "Tool",
-    "ToolDefinition",
     "AgentBase",
     "Action",
     "Observation",
     "MCPClient",
-    "MCPToolDefinition",
-    "MCPToolObservation",
     "MessageEvent",
     "HookExecutionEvent",
     "create_mcp_tools",
@@ -149,10 +118,7 @@ __all__ = [
     "Event",
     "LLMConvertibleEvent",
     "AgentContext",
-    "LLMSummarizingCondenser",
-    "CondenserSettings",
     "ConversationSettings",
-    "VerificationSettings",
     "ACP_PROVIDERS",
     "ACPAgentSettings",
     "ACPFileSecretSpec",
@@ -178,14 +144,7 @@ __all__ = [
     "FileStore",
     "LocalFileStore",
     "Plugin",
-    "register_tool",
-    "resolve_tool",
-    "list_registered_tools",
     "LocalWorkspace",
-    "load_project_agents",
-    "load_user_agents",
-    "load_agents_from_dir",
-    "discover_agents",
     "load_memory",
     "load_project_skills",
     "load_skills_from_dir",

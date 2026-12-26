@@ -37,10 +37,6 @@ from openhands.sdk.profiles.agent_profile import (
     LaunchedAgentProfile as LaunchedAgentProfile,
 )
 from openhands.sdk.secret import SecretSource
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import (
-    ConfirmationPolicyBase,
-)
 from openhands.sdk.utils import OpenHandsUUID, utc_now
 from openhands.sdk.utils.models import (
     DiscriminatedUnionMixin,
@@ -591,20 +587,6 @@ class UpdateSecretsRequest(BaseModel):
                 converted[key] = value
 
         return converted
-
-
-class SetConfirmationPolicyRequest(BaseModel):
-    """Payload to set confirmation policy for a conversation."""
-
-    policy: ConfirmationPolicyBase = Field(description="The confirmation policy to set")
-
-
-class SetSecurityAnalyzerRequest(BaseModel):
-    "Payload to set security analyzer for a conversation"
-
-    security_analyzer: SecurityAnalyzerBase | None = Field(
-        description="The security analyzer to set"
-    )
 
 
 class UpdateConversationRequest(BaseModel):

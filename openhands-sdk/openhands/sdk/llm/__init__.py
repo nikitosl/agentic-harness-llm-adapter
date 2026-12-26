@@ -10,21 +10,6 @@ from openhands.sdk.llm.cleanup_profile import (
     aclean_outward_text,
     clean_outward_text,
 )
-from openhands.sdk.llm.decision import (
-    Choice,
-    ChoiceAnswer,
-    DecisionJSON,
-    DecisionModel,
-    DecisionReply,
-    DecisionResult,
-    DecisionUsage,
-    Noul,
-    NoulAnswer,
-    NoulCriteria,
-    Question,
-    Score,
-    ScoreAnswer,
-)
 from openhands.sdk.llm.fallback_strategy import FallbackStrategy
 from openhands.sdk.llm.llm import LLM, LLM_PROFILE_SCHEMA_VERSION
 from openhands.sdk.llm.llm_profile_store import (
@@ -51,13 +36,6 @@ from openhands.sdk.llm.meta_profile_store import (
     MetaProfileLimitExceeded,
     MetaProfileStore,
 )
-from openhands.sdk.llm.router import (
-    ModelRouteInfo,
-    ModelRouterSelection,
-    ModelRouterStatus,
-    ModelRouterUpdateRequest,
-    RouterLLM,
-)
 from openhands.sdk.llm.streaming import (
     AsyncTokenCallbackType,
     LLMStreamChunk,
@@ -80,20 +58,6 @@ __all__ = [
     "OPENAI_CODEX_MODELS",
     # Core
     "CLEANUP_PROFILE_NAME",
-    # Decision models
-    "Choice",
-    "ChoiceAnswer",
-    "DecisionJSON",
-    "DecisionModel",
-    "DecisionReply",
-    "DecisionResult",
-    "DecisionUsage",
-    "Noul",
-    "NoulAnswer",
-    "NoulCriteria",
-    "Question",
-    "Score",
-    "ScoreAnswer",
     "aclean_outward_text",
     "clean_outward_text",
     "FallbackStrategy",
@@ -110,11 +74,6 @@ __all__ = [
     "MetaProfileClass",
     "MetaProfileLimitExceeded",
     "MetaProfileStore",
-    "ModelRouteInfo",
-    "ModelRouterSelection",
-    "ModelRouterStatus",
-    "ModelRouterUpdateRequest",
-    "RouterLLM",
     "RegistryEvent",
     # Messages
     "Message",

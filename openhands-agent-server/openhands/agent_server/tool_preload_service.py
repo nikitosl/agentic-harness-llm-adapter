@@ -1,4 +1,4 @@
-"""Service which preloads tool classes and first-conversation imports."""
+"""Service which warms up what the first conversation start loads."""
 
 from __future__ import annotations
 
@@ -11,9 +11,6 @@ from openhands.agent_server.skills_service import (
 )
 from openhands.sdk.logger import get_logger
 from openhands.sdk.skills.skill import PUBLIC_SKILLS_PATH_ENV
-from openhands.sdk.tool.schema import Action
-from openhands.sdk.tool.tool import create_action_type_with_risk
-from openhands.sdk.utils.models import get_known_concrete_subclasses
 
 
 _logger = get_logger(__name__)
@@ -35,13 +32,13 @@ def _warm_first_conversation() -> None:
 
 
 class ToolPreloadService:
-    """Service which preloads tools / chromium reducing time to
-    start first conversation"""
+    """Service which warms up imports, reducing time to start the first
+    conversation"""
 
     running: bool = False
 
     async def start(self) -> bool:
-        """Preload tools"""
+        """Start the warm-up in the background."""
 
         # Skip if already running
         if self.running:
@@ -53,20 +50,12 @@ class ToolPreloadService:
             name="first-conversation-warmup",
             daemon=True,
         ).start()
-        try:
-            # Pre-creating all these classes prevents processing which costs
-            # significant time per tool on the first conversation invocation.
-            for action_type in get_known_concrete_subclasses(Action):
-                create_action_type_with_risk(action_type)
-            return True
-        except Exception:
-            _logger.exception("Error preloading tools")
-            return False
+        return True
 
     async def stop(self) -> None:
-        """Stop the tool preload process."""
+        """Stop the warm-up service."""
         self.running = False
 
     def is_running(self) -> bool:
-        """Check if tool preload is running."""
+        """Check if the warm-up service is running."""
         return self.running

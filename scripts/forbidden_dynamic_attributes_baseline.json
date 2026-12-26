@@ -45,11 +45,6 @@
         "hash": "d4ddba252ea12924b2dd05cb4fb5ebcbf7b22685fc0a9b6ce305015b9cdd81d0"
     },
     {
-        "file": "openhands-sdk/openhands/sdk/llm/router/base.py",
-        "name": "getattr",
-        "hash": "09cb8fcdbf2f2742d279d873b054ece03eb4d8362f0dffe5c58f34e22c45fb66"
-    },
-    {
         "file": "openhands-sdk/openhands/sdk/llm/utils/retry_mixin.py",
         "name": "getattr",
         "hash": "13e85f83c28c8128bf7d3351721af90cf477f8a6cb068c34d49044f163e40429"
@@ -98,16 +93,6 @@
         "file": "openhands-sdk/openhands/sdk/mcp/__init__.py",
         "name": "getattr",
         "hash": "552cdba2a411e0403dd9e5c09f2e9c4e50513ce077a816c024fe3937eba93958"
-    },
-    {
-        "file": "openhands-sdk/openhands/sdk/mcp/__init__.py",
-        "name": "getattr",
-        "hash": "d43e3cfac08625006b821cd2668ea3f4e852319f06487ba5d6922b08d0102215"
-    },
-    {
-        "file": "openhands-sdk/openhands/sdk/mcp/__init__.py",
-        "name": "getattr",
-        "hash": "edd18d2ff8519b8296dfb7aa7895bf5e1e2c668a626da725e41390c26747eae8"
     },
     {
         "file": "openhands-sdk/openhands/sdk/observability/laminar.py",

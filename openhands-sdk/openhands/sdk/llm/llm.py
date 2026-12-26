@@ -13,7 +13,6 @@ from collections.abc import (
     Callable,
     Iterable,
     Mapping,
-    Sequence,
 )
 from contextvars import ContextVar
 from typing import (
@@ -75,7 +74,6 @@ if TYPE_CHECKING:  # type hints only, avoid runtime import cycle
     from openhands.sdk.llm.auth import SupportedVendor
     from openhands.sdk.llm.auth.openai import OpenAIAuthMethod
     from openhands.sdk.llm.call_context import LLMCallContext
-    from openhands.sdk.tool.tool import ToolDefinition
 
 from openhands.sdk.llm.auth.openai import transform_for_subscription
 
@@ -87,7 +85,6 @@ with warnings.catch_warnings():
 from typing import Final, cast
 
 from litellm import (
-    ChatCompletionToolParam,
     ResponseInputParam,
     acompletion as litellm_acompletion,
     completion as litellm_completion,
@@ -138,7 +135,6 @@ from openhands.sdk.llm.message import (
     Message,
     TextContent,
 )
-from openhands.sdk.llm.mixins.non_native_fc import NonNativeToolCallingMixin
 from openhands.sdk.llm.options.chat_options import select_chat_options
 from openhands.sdk.llm.options.responses_options import select_responses_options
 from openhands.sdk.llm.streaming import (
@@ -251,7 +247,7 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
+class LLM(BaseModel, RetryMixin):
     """Language model interface for OpenHands agents.
 
     The LLM class provides a unified interface for interacting with various
@@ -567,11 +563,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     custom_tokenizer: str | None = Field(
         default=None,
         description="A custom tokenizer to use for token counting.",
-        json_schema_extra=field_meta(),
-    )
-    native_tool_calling: bool = Field(
-        default=True,
-        description="Whether to use native tool calling.",
         json_schema_extra=field_meta(),
     )
     force_string_serializer: bool | None = Field(
@@ -1414,7 +1405,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         self,
         input_items: list[dict[str, Any]],
         instructions: str | None,
-        resp_tools: list[Any] | None,
         final_kwargs: dict[str, Any],
         auth_values: tuple[str | None, dict[str, str]] | None = None,
     ) -> dict[str, Any]:
@@ -1439,7 +1429,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             **provider_info.as_litellm_call_kwargs(api_key=api_key_value),
             "input": typed_input,
             "instructions": instructions,
-            "tools": resp_tools,
             "api_base": provider_info.api_base,
             "api_version": self.api_version,
             "timeout": self.timeout,
@@ -1528,29 +1517,22 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def _prepare_completion_params(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None,
-        add_security_risk_prediction: bool,
         kwargs: dict[str, Any],
         call_context: LLMCallContext | None = None,
     ) -> tuple[
         list[dict[str, Any]],
-        list[ChatCompletionToolParam],
-        bool,
         dict[str, Any],
         dict[str, Any],
     ]:
         """Shared setup for :meth:`completion`.
 
         Returns:
-            (formatted_messages, cc_tools, use_mock_tools, call_kwargs,
-             telemetry_ctx)
+            (formatted_messages, call_kwargs, telemetry_ctx)
         """
         self._validate_image_request(messages)
         formatted_messages = self.format_messages_for_llm(messages)
         return self._finalize_completion_params(
             formatted_messages,
-            tools,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -1558,14 +1540,10 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     async def _aprepare_completion_params(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None,
-        add_security_risk_prediction: bool,
         kwargs: dict[str, Any],
         call_context: LLMCallContext | None = None,
     ) -> tuple[
         list[dict[str, Any]],
-        list[ChatCompletionToolParam],
-        bool,
         dict[str, Any],
         dict[str, Any],
     ]:
@@ -1579,8 +1557,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         formatted_messages = await self.aformat_messages_for_llm(messages)
         return self._finalize_completion_params(
             formatted_messages,
-            tools,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -1588,72 +1564,34 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def _finalize_completion_params(
         self,
         formatted_messages: list[dict[str, Any]],
-        tools: Sequence[ToolDefinition] | None,
-        add_security_risk_prediction: bool,
         kwargs: dict[str, Any],
         call_context: LLMCallContext | None = None,
     ) -> tuple[
         list[dict[str, Any]],
-        list[ChatCompletionToolParam],
-        bool,
         dict[str, Any],
         dict[str, Any],
     ]:
         """Finalize chat completion params from already-formatted messages.
 
         Shared post-formatting steps for :meth:`_prepare_completion_params`
-        and :meth:`_aprepare_completion_params`: tool conversion, mock-tool
-        prompt substitution, kwargs normalization and telemetry context.
+        and :meth:`_aprepare_completion_params`: kwargs normalization and
+        telemetry context.
         """
         # Defensive copy — this method mutates kwargs (e.g. kwargs["tools"])
         # and the caller should not observe those side-effects.
         kwargs = dict(kwargs)
-
-        # 2) choose function-calling strategy
-        use_native_fc = self.native_tool_calling
-        original_fncall_msgs = copy.deepcopy(formatted_messages)
-
-        # Convert Tool objects to ChatCompletionToolParam once here
-        cc_tools: list[ChatCompletionToolParam] = []
-        if tools:
-            cc_tools = [
-                t.to_openai_tool(
-                    add_security_risk_prediction=add_security_risk_prediction,
-                )
-                for t in tools
-            ]
-
-        use_mock_tools = self.should_mock_tool_calls(cc_tools)
-        if use_mock_tools:
-            logger.debug(
-                "LLM.completion: mocking function-calling via prompt "
-                f"for model {self.model}"
-            )
-            formatted_messages, kwargs = self.pre_request_prompt_mock(
-                formatted_messages,
-                cc_tools or [],
-                kwargs,
-                include_security_params=add_security_risk_prediction,
-            )
-
-        # 3) normalize provider params
-        # Only pass tools when native FC is active
-        kwargs["tools"] = cc_tools if (bool(cc_tools) and use_native_fc) else None
-        has_tools_flag = bool(cc_tools) and use_native_fc
-        # Behavior-preserving: delegate to select_chat_options
+        kwargs["tools"] = None
         call_kwargs = select_chat_options(
             self,
             kwargs,
-            has_tools=has_tools_flag,
+            has_tools=False,
             call_context=call_context,
             gateway_provider=None if self.is_subscription else self._provider_info,
         )
 
-        # 3a) joint input/output budget clamp (e.g. Bedrock-Anthropic)
+        # Joint input/output budget clamp (e.g. Bedrock-Anthropic)
         call_kwargs = self._clamp_max_tokens_for_joint_budget(
-            call_kwargs,
-            formatted_messages,
-            [] if use_mock_tools else cc_tools,
+            call_kwargs, formatted_messages
         )
 
         # 4) request context for telemetry (always include context_window for metrics)
@@ -1665,54 +1603,35 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             "messages": formatted_messages[:],  # already simple dicts
         }
         if telemetry.completion_logging_enabled:
-            telemetry_ctx.update(
-                {
-                    "tools": tools,
-                    "kwargs": {k: v for k, v in call_kwargs.items()},
-                }
-            )
-            if tools and not use_native_fc:
-                telemetry_ctx["raw_messages"] = original_fncall_msgs
+            telemetry_ctx["kwargs"] = {k: v for k, v in call_kwargs.items()}
 
-        return (
-            formatted_messages,
-            cc_tools,
-            use_mock_tools,
-            call_kwargs,
-            telemetry_ctx,
-        )
+        return formatted_messages, call_kwargs, telemetry_ctx
 
     def _prepare_responses_params(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None,
         include: list[str] | None,
         store: bool | None,
-        add_security_risk_prediction: bool,
         kwargs: dict[str, Any],
         call_context: LLMCallContext | None = None,
     ) -> tuple[
         str | None,
         list[dict[str, Any]],
-        list[Any] | None,
         dict[str, Any],
         dict[str, Any],
     ]:
         """Shared setup for :meth:`responses`.
 
         Returns:
-            (instructions, input_items, resp_tools, call_kwargs,
-             telemetry_ctx)
+            (instructions, input_items, call_kwargs, telemetry_ctx)
         """
         self._validate_image_request(messages)
         instructions, input_items = self.format_messages_for_responses(messages)
         return self._finalize_responses_params(
             instructions,
             input_items,
-            tools,
             include,
             store,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -1720,16 +1639,13 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     async def _aprepare_responses_params(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None,
         include: list[str] | None,
         store: bool | None,
-        add_security_risk_prediction: bool,
         kwargs: dict[str, Any],
         call_context: LLMCallContext | None = None,
     ) -> tuple[
         str | None,
         list[dict[str, Any]],
-        list[Any] | None,
         dict[str, Any],
         dict[str, Any],
     ]:
@@ -1743,10 +1659,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         return self._finalize_responses_params(
             instructions,
             input_items,
-            tools,
             include,
             store,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -1755,16 +1669,13 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         self,
         instructions: str | None,
         input_items: list[dict[str, Any]],
-        tools: Sequence[ToolDefinition] | None,
         include: list[str] | None,
         store: bool | None,
-        add_security_risk_prediction: bool,
         kwargs: dict[str, Any],
         call_context: LLMCallContext | None = None,
     ) -> tuple[
         str | None,
         list[dict[str, Any]],
-        list[Any] | None,
         dict[str, Any],
         dict[str, Any],
     ]:
@@ -1775,19 +1686,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         """
         # Defensive copy — select_responses_options may mutate kwargs.
         kwargs = dict(kwargs)
-
-        # Convert Tool objects to Responses ToolParam
-        # (Responses path always supports function tools)
-        resp_tools = (
-            [
-                t.to_responses_tool(
-                    add_security_risk_prediction=add_security_risk_prediction,
-                )
-                for t in tools
-            ]
-            if tools
-            else None
-        )
 
         # Normalize/override Responses kwargs consistently
         call_kwargs = select_responses_options(
@@ -1812,27 +1710,19 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             telemetry_ctx.update(
                 {
                     "llm_path": "responses",
-                    "tools": tools,
                     "kwargs": {k: v for k, v in call_kwargs.items()},
                 }
             )
 
-        return instructions, input_items, resp_tools, call_kwargs, telemetry_ctx
+        return instructions, input_items, call_kwargs, telemetry_ctx
 
     def _validate_chat_response(
         self,
         resp: ModelResponse,
         *,
-        use_mock_tools: bool,
-        formatted_messages: list[dict[str, Any]],
-        cc_tools: list[ChatCompletionToolParam],
-        add_security_risk_prediction: bool,
         session: LLMSession | None = None,
     ) -> ModelResponse:
         """Post-process a chat completion response inside the retry boundary.
-
-        The raw (pre-mock) response is consumed internally by
-        ``Telemetry.on_response`` and is not returned to the caller.
 
         Raises:
             LLMNoResponseError: If the response has no choices, or its only
@@ -1840,24 +1730,9 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 reasoning. Raising here, inside the retry boundary, ensures
                 both cases are retried.
         """
-        raw_resp: ModelResponse | None = None
-        if use_mock_tools:
-            raw_resp = copy.deepcopy(resp)
-            resp = self.post_response_prompt_mock(
-                resp,
-                nonfncall_msgs=formatted_messages,
-                tools=cc_tools,
-                include_security_params=add_security_risk_prediction,
-            )
-
-        # 6) telemetry
         if session is None:
             session = self.session
-        session.telemetry.on_response(
-            resp,
-            raw_resp=raw_resp,
-            provider_info=self._provider_info,
-        )
+        session.telemetry.on_response(resp, provider_info=self._provider_info)
 
         # Ensure at least one choice.
         # Gemini sometimes returns empty choices; we raise LLMNoResponseError here
@@ -1894,10 +1769,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def generate(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
         include: list[str] | None = None,
         store: bool | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: TokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs,
@@ -1906,18 +1779,14 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         if self.uses_responses_api():
             return self.responses(
                 messages=messages,
-                tools=tools,
                 include=include,
                 store=store,
-                add_security_risk_prediction=add_security_risk_prediction,
                 on_token=on_token,
                 call_context=call_context,
                 **kwargs,
             )
         return self.completion(
             messages=messages,
-            tools=tools,
-            add_security_risk_prediction=add_security_risk_prediction,
             on_token=on_token,
             call_context=call_context,
             **kwargs,
@@ -1926,10 +1795,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     async def agenerate(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
         include: list[str] | None = None,
         store: bool | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: AnyTokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs,
@@ -1938,18 +1805,14 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         if self.uses_responses_api():
             return await self.aresponses(
                 messages=messages,
-                tools=tools,
                 include=include,
                 store=store,
-                add_security_risk_prediction=add_security_risk_prediction,
                 on_token=on_token,
                 call_context=call_context,
                 **kwargs,
             )
         return await self.acompletion(
             messages=messages,
-            tools=tools,
-            add_security_risk_prediction=add_security_risk_prediction,
             on_token=on_token,
             call_context=call_context,
             **kwargs,
@@ -1962,8 +1825,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def completion(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: TokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs,
@@ -1971,21 +1832,15 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         """Generate a completion from the language model.
 
         This is the method for getting responses from the model via Completion API.
-        It handles message formatting, tool calling, and response processing.
+        It handles message formatting and response processing.
 
         Args:
             messages: List of conversation messages.
-            tools: Optional list of tools available to the model.
-            add_security_risk_prediction: Add security_risk field to tool schemas.
             on_token: Optional callback for streaming tokens.
             **kwargs: Additional arguments passed to the LLM API.
 
         Returns:
             LLMResponse containing the model's response and metadata.
-
-        Note:
-            Summary field is always added to tool schemas for transparency and
-            explainability of agent actions.
         """
         # Resolve provider-aware runtime metadata (e.g. OpenRouter route limits)
         # before the first completion so ``effective_max_input_tokens`` /
@@ -2012,14 +1867,10 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
 
         (
             formatted_messages,
-            cc_tools,
-            use_mock_tools,
             call_kwargs,
             telemetry_ctx,
         ) = self._prepare_completion_params(
             messages,
-            tools,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -2034,14 +1885,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 enable_streaming=enable_streaming,
                 on_token=on_token,
             )
-            resp = self._validate_chat_response(
-                resp,
-                use_mock_tools=use_mock_tools,
-                formatted_messages=formatted_messages,
-                cc_tools=cc_tools,
-                add_security_risk_prediction=add_security_risk_prediction,
-                session=session,
-            )
+            resp = self._validate_chat_response(resp, session=session)
             return resp
 
         try:
@@ -2058,8 +1902,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 no_cache_llm = self.model_copy(update={"caching_prompt": False})
                 return no_cache_llm.completion(
                     messages,
-                    tools,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2073,8 +1915,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 )
                 return self._auth_refreshed_llm(refreshed_key).completion(
                     messages,
-                    tools,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2083,8 +1923,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 e,
                 lambda fb: fb.completion(
                     messages,
-                    tools,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2098,8 +1936,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     async def acompletion(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: AnyTokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs,
@@ -2134,14 +1970,10 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
 
         (
             formatted_messages,
-            cc_tools,
-            use_mock_tools,
             call_kwargs,
             telemetry_ctx,
         ) = await self._aprepare_completion_params(
             messages,
-            tools,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -2157,14 +1989,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 enable_streaming=enable_streaming,
                 on_token=on_token,
             )
-            resp = self._validate_chat_response(
-                resp,
-                use_mock_tools=use_mock_tools,
-                formatted_messages=formatted_messages,
-                cc_tools=cc_tools,
-                add_security_risk_prediction=add_security_risk_prediction,
-                session=session,
-            )
+            resp = self._validate_chat_response(resp, session=session)
             return resp
 
         try:
@@ -2181,8 +2006,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 no_cache_llm = self.model_copy(update={"caching_prompt": False})
                 return await no_cache_llm.acompletion(
                     messages,
-                    tools,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2199,8 +2022,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 )
                 return await self._auth_refreshed_llm(refreshed_key).acompletion(
                     messages,
-                    tools,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2212,8 +2033,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 e,
                 lambda fb: fb.completion(
                     messages,
-                    tools,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=_fb_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2227,10 +2046,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def responses(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
         include: list[str] | None = None,
         store: bool | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: TokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs,
@@ -2241,16 +2058,10 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
 
         Args:
             messages: List of conversation messages
-            tools: Optional list of tools available to the model
             include: Optional list of fields to include in response
             store: Whether to store the conversation
-            add_security_risk_prediction: Add security_risk field to tool schemas
             on_token: Optional callback for streaming deltas
             **kwargs: Additional arguments passed to the API
-
-        Note:
-            Summary field is always added to tool schemas for transparency and
-            explainability of agent actions.
         """
         # Resolve provider-aware runtime metadata before the first request so
         # ``effective_max_input_tokens`` / ``effective_max_output_tokens``
@@ -2279,15 +2090,12 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         (
             instructions,
             input_items,
-            resp_tools,
             call_kwargs,
             telemetry_ctx,
         ) = self._prepare_responses_params(
             messages,
-            tools,
             include,
             store,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -2297,7 +2105,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             session.telemetry.on_request(telemetry_ctx=telemetry_ctx)
             final_kwargs = {**call_kwargs, **retry_kwargs}
             litellm_kwargs = self._build_responses_call_kwargs(
-                input_items, instructions, resp_tools, final_kwargs
+                input_items, instructions, final_kwargs
             )
             ret = litellm_responses(**litellm_kwargs)
 
@@ -2362,10 +2170,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 no_cache_llm = self.model_copy(update={"caching_prompt": False})
                 return no_cache_llm.responses(
                     messages,
-                    tools,
                     include,
                     store,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2379,10 +2185,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 )
                 return self._auth_refreshed_llm(refreshed_key).responses(
                     messages,
-                    tools,
                     include,
                     store,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2391,10 +2195,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 e,
                 lambda fb: fb.responses(
                     messages,
-                    tools,
                     include,
                     store,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2408,10 +2210,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     async def aresponses(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
         include: list[str] | None = None,
         store: bool | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: AnyTokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs,
@@ -2446,15 +2246,12 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         (
             instructions,
             input_items,
-            resp_tools,
             call_kwargs,
             telemetry_ctx,
         ) = await self._aprepare_responses_params(
             messages,
-            tools,
             include,
             store,
-            add_security_risk_prediction,
             kwargs,
             call_context=call_context,
         )
@@ -2470,7 +2267,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             litellm_kwargs = self._build_responses_call_kwargs(
                 input_items,
                 instructions,
-                resp_tools,
                 final_kwargs,
                 auth_values=auth_values,
             )
@@ -2556,10 +2352,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 no_cache_llm = self.model_copy(update={"caching_prompt": False})
                 return await no_cache_llm.aresponses(
                     messages,
-                    tools,
                     include,
                     store,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2576,10 +2370,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 )
                 return await self._auth_refreshed_llm(refreshed_key).aresponses(
                     messages,
-                    tools,
                     include,
                     store,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=on_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2589,10 +2381,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 e,
                 lambda fb: fb.responses(
                     messages,
-                    tools,
                     include,
                     store,
-                    add_security_risk_prediction=add_security_risk_prediction,
                     on_token=_fb_token,
                     call_context=call_context,
                     **_caller_kwargs,
@@ -2897,7 +2687,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         self,
         call_kwargs: dict[str, Any],
         formatted_messages: list[dict[str, Any]],
-        cc_tools: list[ChatCompletionToolParam],
     ) -> dict[str, Any]:
         """Clamp per-request output budget for joint-window providers.
 
@@ -2936,7 +2725,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 token_counter(
                     model=self.model,
                     messages=formatted_messages,
-                    tools=cc_tools or None,
                     custom_tokenizer=self._tokenizer,
                 )
             )
@@ -3311,7 +3099,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         model_features = self._model_features()
         cache_enabled = self.is_caching_prompt_active()
         vision_enabled = self.vision_is_active()
-        function_calling_enabled = self.native_tool_calling
         force_string_serializer = (
             self.force_string_serializer
             if self.force_string_serializer is not None
@@ -3322,7 +3109,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             message.to_chat_dict(
                 cache_enabled=cache_enabled,
                 vision_enabled=vision_enabled,
-                function_calling_enabled=function_calling_enabled,
+                function_calling_enabled=True,
                 force_string_serializer=force_string_serializer,
                 send_reasoning_content=send_reasoning_content,
             )
@@ -3434,33 +3221,9 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def get_token_count(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
     ) -> int:
-        logger.debug(
-            "Message objects now include serialized tool calls in token counting"
-        )
         formatted_messages = self.format_messages_for_llm(messages)
-        cc_tools = [
-            tool.to_openai_tool(
-                add_security_risk_prediction=add_security_risk_prediction,
-            )
-            for tool in tools or []
-        ]
-        use_mock_tools = self.should_mock_tool_calls(cc_tools)
-        if use_mock_tools:
-            tool_call_state: dict[str, Any] = {}
-            formatted_messages, _ = self.pre_request_prompt_mock(
-                formatted_messages,
-                cc_tools,
-                tool_call_state,
-                include_security_params=add_security_risk_prediction,
-            )
-            cc_tools = []
-
-        template_count = self._get_chat_template_token_count(
-            formatted_messages, cc_tools
-        )
+        template_count = self._get_chat_template_token_count(formatted_messages)
         if template_count is not None:
             return template_count
 
@@ -3469,7 +3232,6 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 token_counter(
                     model=self.model,
                     messages=formatted_messages,
-                    tools=cc_tools or None,
                     custom_tokenizer=self._tokenizer,
                 )
             )
@@ -3488,16 +3250,13 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     def _get_chat_template_token_count(
         self,
         formatted_messages: list[dict],
-        tools: list[ChatCompletionToolParam],
     ) -> int | None:
         """Count tokens with a tokenizer chat template when one is available.
 
-        LiteLLM's generic token counter estimates OpenAI-style chat/tool overhead.
         Local OpenAI-compatible servers commonly apply the model tokenizer's chat
-        template before tokenization, which can differ substantially once tool
-        schemas are rendered into the prompt. If a caller configured a tokenizer
-        that supports ``apply_chat_template``, prefer that exact rendered prompt
-        shape for condenser token checks and fall back to LiteLLM otherwise.
+        template before tokenization. If a caller configured a tokenizer that
+        supports ``apply_chat_template``, prefer that exact rendered prompt shape
+        and fall back to LiteLLM otherwise.
         """
         tokenizer = chat_template_tokenizer(
             self._chat_template_tokenizer or self._tokenizer
@@ -3511,16 +3270,13 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 "tokenize": True,
                 "add_generation_prompt": True,
             }
-            if tools:
-                kwargs["tools"] = tools
             tokenized = tokenizer.apply_chat_template(template_messages, **kwargs)
             return count_tokenized_output(tokenized, tokenizer)
         except Exception:
             logger.warning(
-                "Chat-template token counting failed for %d messages and %d tools; "
+                "Chat-template token counting failed for %d messages; "
                 "falling back to LiteLLM",
                 len(formatted_messages),
-                len(tools or []),
                 exc_info=True,
             )
             return None

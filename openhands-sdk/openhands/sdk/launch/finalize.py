@@ -26,9 +26,6 @@ class LaunchRuntime(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    browser_available: bool = Field(
-        default=False, description="Whether the browser tool set can run."
-    )
     acp_skill_sourcing: ACPSkillSourcing = Field(
         default="native",
         description=(

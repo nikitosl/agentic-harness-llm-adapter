@@ -95,7 +95,6 @@ from openhands.agent_server.server_details_router import (
 )
 from openhands.agent_server.settings_router import settings_router
 from openhands.agent_server.skills_router import skills_router
-from openhands.agent_server.sub_agents_router import sub_agents_router
 from openhands.agent_server.telemetry import (
     build_telemetry_sink,
     emit_server_started,
@@ -114,12 +113,10 @@ from openhands.agent_server.telemetry.models import (
 )
 from openhands.agent_server.telemetry.sanitizer import normalize_exception
 from openhands.agent_server.tool_preload_service import ToolPreloadService
-from openhands.agent_server.tool_router import tool_router
 from openhands.agent_server.vscode_router import vscode_router
 from openhands.agent_server.workspaces_router import workspaces_router
 from openhands.sdk.errors import DomainError
 from openhands.sdk.logger import DEBUG, get_logger
-from openhands.sdk.tool.registry import seal_tool_catalog, unseal_tool_catalog
 from openhands.sdk.utils.redact import sanitize_dict
 
 
@@ -187,8 +184,6 @@ async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
         )
         if not deferred:
             emit_server_started()
-
-        seal_tool_catalog()
 
         vscode_service = context.vscode_service
         tool_preload_service = ToolPreloadService() if config.preload_tools else None
@@ -329,7 +324,6 @@ async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
         # after `async with service` so terminal events are still accepted.
         if secret_resolution is not None:
             secret_resolution.__exit__(None, None, None)
-        unseal_tool_catalog()
         backend_manager = getattr(api.state, "canvas_extension_backend_manager", None)
         if backend_manager is not None:
             await backend_manager.shutdown()
@@ -506,8 +500,6 @@ def _add_api_routes(app: FastAPI) -> None:
     api_router.include_router(settings_router)
     api_router.include_router(workspaces_router)
     api_router.include_router(agent_profiles_router)
-    api_router.include_router(tool_router)
-    api_router.include_router(sub_agents_router)
     api_router.include_router(profiles_router)
     api_router.include_router(provider_connections_router)
     api_router.include_router(meta_profiles_router)

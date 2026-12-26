@@ -22,7 +22,6 @@ from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.plugin.types import CommandDefinition, PluginManifest
 from openhands.sdk.skills.skill import Skill, SkillResources, load_skills_from_dir
 from openhands.sdk.skills.utils import find_skill_md
-from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.utils.path import resolves_within, to_posix_path
 
 
@@ -79,10 +78,6 @@ class PluginFormat(ABC):
     @abstractmethod
     def load_hooks(self, plugin_dir: Path) -> HookConfig | None:
         """Load the plugin's hook configuration (or None if absent)."""
-
-    @abstractmethod
-    def load_agents(self, plugin_dir: Path) -> list[AgentDefinition]:
-        """Load the plugin's agent definitions."""
 
     @abstractmethod
     def load_commands(self, plugin_dir: Path) -> list[CommandDefinition]:
@@ -157,7 +152,6 @@ class PluginFormat(ABC):
         if hooks is not None:
             _bind_plugin_root(hooks, plugin_dir)
         mcp_config = self.load_mcp_config(plugin_dir)
-        agents = self.load_agents(plugin_dir)
         commands = self.load_commands(plugin_dir)
 
         return Plugin(
@@ -166,7 +160,6 @@ class PluginFormat(ABC):
             skills=skills,
             hooks=hooks,
             mcp_config=mcp_config,
-            agents=agents,
             commands=commands,
         )
 

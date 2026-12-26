@@ -8,9 +8,7 @@ from enum import Enum
 from pathlib import Path
 from typing import (
     TYPE_CHECKING,
-    Annotated,
     Any,
-    ClassVar,
     Literal,
     Self,
     TypeVar,
@@ -21,10 +19,8 @@ from uuid import UUID
 
 from pydantic import (
     BaseModel,
-    Discriminator,
     Field,
     SecretStr,
-    Tag,
     TypeAdapter,
     model_validator,
 )
@@ -39,7 +35,6 @@ from openhands.sdk.conversation.types import (
     ConversationObservabilityTags,
 )
 from openhands.sdk.hooks import HookConfig
-from openhands.sdk.llm import LLM
 from openhands.sdk.llm.utils.openhands_provider import (
     canonicalize_openhands_llm_payload,
 )
@@ -50,12 +45,7 @@ from openhands.sdk.mcp.config import (
     drop_mcp_servers_without_endpoint,
 )
 from openhands.sdk.plugin import PluginSource
-from openhands.sdk.subagent.schema import AgentDefinition
-from openhands.sdk.tool.defaults import (
-    drop_retired_tool_switches,
-    fold_retired_tool_switches,
-)
-from openhands.sdk.utils.pydantic_secrets import SecretField, client_context
+from openhands.sdk.utils.pydantic_secrets import client_context
 from openhands.sdk.workspace import LocalWorkspace
 
 from .acp_providers import (
@@ -75,10 +65,17 @@ from .metadata import (
 
 if TYPE_CHECKING:
     from openhands.sdk.agent import ACPAgent
-    from openhands.sdk.context.condenser import CondenserBase, LLMSummarizingCondenser
 
 
 logger = get_logger(__name__)
+
+
+# Switches of the retired built-in agent's tools that old payloads still carry.
+_RETIRED_TOOL_SWITCHES = ("enable_sub_agents", "enable_switch_llm_tool")
+
+
+def _drop_retired_tool_switches(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if k not in _RETIRED_TOOL_SWITCHES}
 
 
 SettingsValueType = Literal[
@@ -140,8 +137,6 @@ class SettingsSchema(BaseModel):
     sections: list[SettingsSectionSchema]
 
 
-CriticMode = Literal["finish_and_message", "all_actions"]
-SecurityAnalyzerType = Literal["llm", "none"]
 WorktreeBase = Literal["default_branch", "head", "ref"]
 """What a conversation worktree branches from: the repository's default branch
 (fetched from ``origin`` when there is one), the checkout's current ``HEAD``, or
@@ -165,334 +160,6 @@ MIN_CONTAINER_CPUS = 0.01
 
 
 type CondenserKind = Literal["llm_summarizing", "no_op"]
-
-
-class CondenserSettings(BaseModel):
-    """Shared base for condenser-settings variants.
-
-    Use :data:`CondenserSettingsConfig` for fields that may hold any supported
-    condenser-settings variant.
-    """
-
-    condenser_kind: CondenserKind = Field(
-        default="llm_summarizing",
-        description="Discriminator for the condenser settings union.",
-        json_schema_extra={SETTINGS_METADATA_KEY: SettingsFieldMetadata().model_dump()},
-    )
-    enabled: bool = Field(
-        default=True,
-        description="Enable conversation memory condensation.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Enable memory condensation",
-                prominence=SettingProminence.CRITICAL,
-            ).model_dump()
-        },
-    )
-    max_size: int = Field(
-        default=240,
-        ge=20,
-        description=(
-            "Maximum number of events kept before the condenser runs. "
-            "Kept on the base settings class for compatibility; concrete "
-            "condenser-settings variants may opt out when this does not apply."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Max size",
-                prominence=SettingProminence.MINOR,
-                depends_on=("enabled",),
-            ).model_dump()
-        },
-    )
-
-    def build_condenser(self, llm: LLM) -> CondenserBase | None:
-        """Create a condenser from these settings, or ``None`` if disabled."""
-        raise NotImplementedError(
-            f"{type(self).__name__} must implement build_condenser()"
-        )
-
-
-class LLMSummarizingCondenserSettings(CondenserSettings):
-    """Settings for the default LLM summarizing condenser."""
-
-    condenser_kind: Literal["llm_summarizing"] = Field(  # type: ignore[reportIncompatibleVariableOverride]
-        default="llm_summarizing",
-        description=(
-            "Discriminator for the condenser settings union. ``'llm_summarizing'`` "
-            "selects the default LLM summarizing condenser."
-        ),
-        json_schema_extra={SETTINGS_METADATA_KEY: SettingsFieldMetadata().model_dump()},
-    )
-    max_tokens: int | None = Field(
-        default=None,
-        gt=0,
-        description=(
-            "Maximum number of tokens allowed before the condenser runs. "
-            "When unset, condensation is only based on event count."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Max tokens",
-                prominence=SettingProminence.MINOR,
-                depends_on=("enabled",),
-            ).model_dump()
-        },
-    )
-    keep_first: int = Field(
-        default=2,
-        ge=0,
-        description="Minimum number of initial events to preserve before condensation.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Keep first",
-                prominence=SettingProminence.MINOR,
-                depends_on=("enabled",),
-            ).model_dump()
-        },
-    )
-    minimum_progress: float = Field(
-        default=0.1,
-        gt=0.0,
-        lt=1.0,
-        description=(
-            "Minimum fraction of events that must be condensed for condensation "
-            "to be considered successful."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Minimum progress",
-                prominence=SettingProminence.MINOR,
-                depends_on=("enabled",),
-            ).model_dump()
-        },
-    )
-    hard_context_reset_max_retries: int = Field(
-        default=5,
-        gt=0,
-        description="Number of hard context reset attempts before raising an error.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Hard reset retries",
-                prominence=SettingProminence.MINOR,
-                depends_on=("enabled",),
-            ).model_dump()
-        },
-    )
-    hard_context_reset_context_scaling: float = Field(
-        default=0.8,
-        gt=0.0,
-        lt=1.0,
-        description=(
-            "Factor used to reduce event string size after a hard context reset "
-            "summarization failure."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Hard reset scaling",
-                prominence=SettingProminence.MINOR,
-                depends_on=("enabled",),
-            ).model_dump()
-        },
-    )
-
-    def build_condenser(self, llm: LLM) -> LLMSummarizingCondenser | None:
-        """Create a condenser from these settings, or ``None`` if disabled."""
-        if not self.enabled:
-            return None
-
-        from openhands.sdk.context.condenser import LLMSummarizingCondenser
-
-        condenser_llm = llm.model_copy(update={"usage_id": "condenser"})
-        condenser_kwargs = self.model_dump(
-            exclude={"enabled", "condenser_kind"},
-            exclude_none=True,
-        )
-        # If the user didn't explicitly configure a condenser token limit, inherit
-        # the agent LLM's effective max input tokens so condensation can be
-        # triggered by token count, not just event count.
-        if "max_tokens" not in self.model_fields_set:
-            effective_max_input_tokens = llm.effective_max_input_tokens
-            if effective_max_input_tokens is not None:
-                condenser_kwargs["max_tokens"] = effective_max_input_tokens
-        return LLMSummarizingCondenser(llm=condenser_llm, **condenser_kwargs)
-
-
-class NoOpCondenserSettings(CondenserSettings):
-    """Settings for a condenser that leaves conversation views unchanged."""
-
-    max_size: ClassVar[int] = 240  # type: ignore[reportIncompatibleVariableOverride]
-    condenser_kind: Literal["no_op"] = Field(  # type: ignore[reportIncompatibleVariableOverride]
-        default="no_op",
-        description=(
-            "Discriminator for the condenser settings union. ``'no_op'`` selects "
-            "a condenser that leaves conversation views unchanged."
-        ),
-        json_schema_extra={SETTINGS_METADATA_KEY: SettingsFieldMetadata().model_dump()},
-    )
-
-    def build_condenser(self, llm: LLM) -> CondenserBase | None:  # noqa: ARG002
-        """Create a condenser from these settings, or ``None`` if disabled."""
-        if not self.enabled:
-            return None
-
-        from openhands.sdk.context.condenser import NoOpCondenser
-
-        return NoOpCondenser()
-
-
-def _condenser_settings_discriminator(value: Any) -> str:
-    """Discriminator for :data:`CondenserSettingsConfig`.
-
-    Existing payloads predate ``condenser_kind`` and carried only the default
-    LLM summarizing condenser fields. Treat missing discriminators as
-    ``'llm_summarizing'`` so those payloads continue to validate.
-    """
-    if isinstance(value, CondenserSettings):
-        return value.condenser_kind
-    if isinstance(value, dict):
-        return value.get("condenser_kind", "llm_summarizing")
-    return "llm_summarizing"
-
-
-CondenserSettingsConfig = Annotated[
-    Annotated[LLMSummarizingCondenserSettings, Tag("llm_summarizing")]
-    | Annotated[NoOpCondenserSettings, Tag("no_op")],
-    Discriminator(_condenser_settings_discriminator),
-]
-"""Discriminated union over the condenser-settings variants."""
-
-
-class VerificationSettings(BaseModel):
-    """Critic and iterative-refinement settings for the agent."""
-
-    # -- Critic --
-    critic_enabled: bool = Field(
-        default=False,
-        description="Enable critic evaluation for the agent.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Enable critic",
-                prominence=SettingProminence.CRITICAL,
-            ).model_dump()
-        },
-    )
-    critic_mode: CriticMode = Field(
-        default="finish_and_message",
-        description="When critic evaluation should run.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Critic mode",
-                prominence=SettingProminence.MINOR,
-                depends_on=("critic_enabled",),
-            ).model_dump()
-        },
-    )
-    enable_iterative_refinement: bool = Field(
-        default=False,
-        description=(
-            "Automatically retry tasks when critic scores fall below the threshold."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Enable iterative refinement",
-                prominence=SettingProminence.CRITICAL,
-                depends_on=("critic_enabled",),
-            ).model_dump()
-        },
-    )
-    critic_threshold: float = Field(
-        default=0.6,
-        ge=0.0,
-        le=1.0,
-        description="Critic success threshold used for iterative refinement.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Critic threshold",
-                prominence=SettingProminence.MINOR,
-                depends_on=("critic_enabled", "enable_iterative_refinement"),
-            ).model_dump()
-        },
-    )
-    max_refinement_iterations: int = Field(
-        default=3,
-        ge=1,
-        description="Maximum number of refinement attempts after critic feedback.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Max refinement iterations",
-                prominence=SettingProminence.MINOR,
-                depends_on=("critic_enabled", "enable_iterative_refinement"),
-            ).model_dump()
-        },
-    )
-
-    # -- Critic deployment --
-    critic_server_url: str | None = Field(
-        default=None,
-        description=(
-            "Override the critic service URL. "
-            "When None, the APIBasedCritic default is used."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Critic server URL",
-                prominence=SettingProminence.MINOR,
-                depends_on=("critic_enabled",),
-            ).model_dump()
-        },
-    )
-    critic_model_name: str | None = Field(
-        default=None,
-        description=(
-            "Override the critic model name. "
-            "When None, the APIBasedCritic default is used."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Critic model name",
-                prominence=SettingProminence.MINOR,
-                depends_on=("critic_enabled",),
-            ).model_dump()
-        },
-    )
-    critic_api_key: Annotated[
-        str | SecretStr | None, SecretField(serialized_as=Any)
-    ] = Field(
-        default=None,
-        description=(
-            "API key used to authenticate with the critic service. "
-            "When None, the LLM's ``api_key`` is reused, which preserves "
-            "the auto-configuration path for the All-Hands LLM proxy."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Critic API Key",
-                prominence=SettingProminence.CRITICAL,
-                depends_on=("critic_enabled",),
-            ).model_dump()
-        },
-    )
-
-
-class ACPVerificationSettings(BaseModel):
-    """The server-wide part of :class:`VerificationSettings`."""
-
-    critic_api_key: Annotated[
-        str | SecretStr | None, SecretField(serialized_as=Any)
-    ] = Field(
-        default=None,
-        description=(
-            "API key used to authenticate with the critic service. ACP agents "
-            "run no critic; the key is kept for OpenHands profiles on this server."
-        ),
-    )
-
-
-def _default_llm_settings() -> LLM:
-    model = LLM.model_fields["model"].get_default()
-    assert isinstance(model, str)
-    return LLM(model=model)
 
 
 _RequestT = TypeVar("_RequestT")
@@ -744,18 +411,15 @@ def _migrate_agent_settings_v6_to_v7(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _migrate_agent_settings_v7_to_v8(payload: dict[str, Any]) -> dict[str, Any]:
-    """Fold the retired tool switches into ``tools``."""
-    if payload.get("agent_kind", "openhands") == "acp":
-        migrated = drop_retired_tool_switches(payload)
-    else:
-        migrated = fold_retired_tool_switches(payload)
+    """Drop the retired tool switches."""
+    migrated = _drop_retired_tool_switches(payload)
     migrated["schema_version"] = 8
     return migrated
 
 
 def _migrate_agent_settings_v8_to_v9(payload: dict[str, Any]) -> dict[str, Any]:
     """Discard retired input fields without restoring their former behavior."""
-    migrated = drop_retired_tool_switches(payload)
+    migrated = _drop_retired_tool_switches(payload)
     if payload.get("agent_kind", "openhands") == "acp":
         migrated.pop("llm", None)
     migrated["schema_version"] = 9
@@ -1167,16 +831,6 @@ class ConversationSettings(BaseModel):
         exclude=True,
         description="Initial message to send to the agent.",
     )
-    tool_module_qualnames: dict[str, str] = Field(
-        default_factory=dict,
-        exclude=True,
-        description="Mapping of tool names to module qualnames.",
-    )
-    agent_definitions: list[AgentDefinition] = Field(
-        default_factory=list,
-        exclude=True,
-        description="Agent definitions for task tools.",
-    )
     plugins: list[PluginSource] | None = Field(
         default=None,
         exclude=True,
@@ -1220,35 +874,6 @@ class ConversationSettings(BaseModel):
                 label="Max iterations",
                 prominence=SettingProminence.MAJOR,
             ).model_dump()
-        },
-    )
-    confirmation_mode: bool = Field(
-        default=False,
-        description="Require user confirmation before executing risky actions.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Confirmation mode",
-                prominence=SettingProminence.CRITICAL,
-            ).model_dump(),
-            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
-                key="verification",
-                label="Verification",
-            ).model_dump(),
-        },
-    )
-    security_analyzer: SecurityAnalyzerType | None = Field(
-        default="llm",
-        description="Security analyzer that evaluates actions before execution.",
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Security analyzer",
-                prominence=SettingProminence.MAJOR,
-                depends_on=("confirmation_mode",),
-            ).model_dump(),
-            SETTINGS_SECTION_METADATA_KEY: SettingsSectionMetadata(
-                key="verification",
-                label="Verification",
-            ).model_dump(),
         },
     )
     default_runtime: DefaultRuntime = Field(
@@ -1346,21 +971,6 @@ class ConversationSettings(BaseModel):
             SETTINGS_SECTION_METADATA_KEY: _RUNTIME_SECTION_METADATA,
         },
     )
-    container_browser: bool = Field(
-        default=True,
-        description=(
-            "Run a browser in new Docker conversations' containers. Has no "
-            "effect when the server's image ships without one."
-        ),
-        json_schema_extra={
-            SETTINGS_METADATA_KEY: SettingsFieldMetadata(
-                label="Browser in containers",
-                prominence=SettingProminence.MAJOR,
-                depends_on=("default_runtime=docker",),
-            ).model_dump(),
-            SETTINGS_SECTION_METADATA_KEY: _RUNTIME_SECTION_METADATA,
-        },
-    )
 
     @model_validator(mode="after")
     def _ref_for_ref_base(self) -> ConversationSettings:
@@ -1383,29 +993,6 @@ class ConversationSettings(BaseModel):
             payload_name="ConversationSettings",
         )
         return cls.model_validate(payload)
-
-    def _build_confirmation_policy(self):
-        from openhands.sdk.security.confirmation_policy import (
-            AlwaysConfirm,
-            ConfirmRisky,
-            NeverConfirm,
-        )
-
-        if not self.confirmation_mode:
-            return NeverConfirm()
-        if (self.security_analyzer or "").lower() == "llm":
-            return ConfirmRisky()
-        return AlwaysConfirm()
-
-    def _build_security_analyzer(self):
-        analyzer_kind = (self.security_analyzer or "").lower()
-        if not analyzer_kind or analyzer_kind == "none":
-            return None
-        if analyzer_kind == "llm":
-            from openhands.sdk.security.llm_analyzer import LLMSecurityAnalyzer
-
-            return LLMSecurityAnalyzer()
-        return None
 
     def _start_request_kwargs(self, **kwargs: Any) -> dict[str, Any]:
         payload = dict(kwargs)
@@ -1440,10 +1027,6 @@ class ConversationSettings(BaseModel):
             payload.setdefault("conversation_id", self.conversation_id)
         if self.initial_message is not None:
             payload.setdefault("initial_message", self.initial_message)
-        if self.tool_module_qualnames:
-            payload.setdefault("tool_module_qualnames", self.tool_module_qualnames)
-        if self.agent_definitions:
-            payload.setdefault("agent_definitions", self.agent_definitions)
         if self.plugins is not None:
             payload.setdefault("plugins", self.plugins)
         if self.hook_config is not None:
@@ -1456,8 +1039,6 @@ class ConversationSettings(BaseModel):
             payload.setdefault("observability_span_name", self.observability_span_name)
 
         # --- persisted defaults ---------------------------------------------
-        payload.setdefault("confirmation_policy", self._build_confirmation_policy())
-        payload.setdefault("security_analyzer", self._build_security_analyzer())
         payload.setdefault("max_iterations", self.max_iterations)
         return payload
 
@@ -1757,11 +1338,6 @@ class ACPAgentSettings(AgentSettingsBase):
             "credentials belong here (or in ``request.secrets``) keyed by the "
             "provider's env var name."
         ),
-    )
-
-    verification: ACPVerificationSettings = Field(
-        default_factory=ACPVerificationSettings,
-        description="Verification state shared with OpenHands profiles.",
     )
 
     @model_validator(mode="before")

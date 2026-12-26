@@ -13,7 +13,6 @@ from openhands.agent_server.server_context import (
     get_server_context,
 )
 from openhands.sdk.settings.model import ConversationRuntime
-from openhands.sdk.tool.registry import list_usable_tools
 
 
 server_details_router = APIRouter(prefix="", tags=["Server Details"])
@@ -53,7 +52,6 @@ class ServerInfo(BaseModel):
         default_factory=lambda: os.environ.get("OPENHANDS_BUILD_GIT_REF", "unknown")
     )
     python_version: str = Field(default_factory=lambda: sys.version)
-    usable_tools: list[str] = Field(default_factory=lambda: list_usable_tools())
     conversation_runtime: Literal["local", "docker"] = "local"
     available_conversation_runtimes: list[ConversationRuntime] = Field(
         default_factory=list,
@@ -74,7 +72,6 @@ class ServerInfo(BaseModel):
             # the conversation's lifecycle lock, so a client may safely re-send
             # a create whose response it never saw.
             "idempotent_conversation_create_v1",
-            "tool_catalog_v1",
             "agent_profile_draft_materialize_v1",
             "agent_launch_pipeline_v1",
             "profile_public_skills_v1",

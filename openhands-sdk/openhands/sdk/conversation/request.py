@@ -44,7 +44,6 @@ from openhands.sdk.settings.model import (
     validate_agent_settings,
 )
 from openhands.sdk.skills import Skill
-from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.workspace import LocalWorkspace
 
 
@@ -200,13 +199,6 @@ class ConversationContainerOptions(BaseModel):
             "replaces the server's limit and is not capped by it."
         ),
     )
-    browser: bool = Field(
-        default=True,
-        description=(
-            "False turns the browser off. True cannot turn it on for an image "
-            "without one."
-        ),
-    )
 
 
 class ConversationWorktreeOptions(BaseModel):
@@ -237,7 +229,7 @@ class ConversationWorktreeOptions(BaseModel):
 
 
 # Fields of the retired built-in agent: its confirmation mode, security
-# analyzer, stuck detection and client-side tools.
+# analyzer, stuck detection, client-side tools and subagent definitions.
 _RETIRED_CONFIG_FIELDS = frozenset(
     {
         "confirmation_policy",
@@ -245,6 +237,7 @@ _RETIRED_CONFIG_FIELDS = frozenset(
         "stuck_detection",
         "tool_module_qualnames",
         "client_tools",
+        "agent_definitions",
     }
 )
 
@@ -331,14 +324,6 @@ class ConversationConfig(BaseModel):
         description=(
             "Deployment context applied after agent or Agent Profile "
             "resolution. The stored Agent Profile is not modified."
-        ),
-    )
-    agent_definitions: list[AgentDefinition] = Field(
-        default_factory=list,
-        description=(
-            "Agent definitions from the client's registry. These are "
-            "registered on the server so that task tools "
-            "can see user-registered subagents."
         ),
     )
     plugins: list[PluginSource] | None = Field(

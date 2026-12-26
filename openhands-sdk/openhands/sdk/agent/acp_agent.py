@@ -2932,8 +2932,8 @@ class ACPAgent(AgentBase):
 
         # Emit a placeholder system prompt so the visualizer shows a section
         # even though the real system prompt is managed by the ACP server.
-        # dynamic_context mirrors agent.py's SystemPromptEvent so that tooling
-        # (UI, tests) can inspect what suffix was installed.
+        # dynamic_context lets tooling (UI, tests) inspect what suffix was
+        # installed.
         on_event(
             SystemPromptEvent(
                 source="agent",
@@ -2947,7 +2947,6 @@ class ACPAgent(AgentBase):
                 dynamic_context=TextContent(text=self._installed_suffix)
                 if self._installed_suffix
                 else None,
-                tools=[],
             )
         )
         if self.acp_elicitation:

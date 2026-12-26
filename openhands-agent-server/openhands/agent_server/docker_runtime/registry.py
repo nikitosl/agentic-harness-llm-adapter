@@ -24,7 +24,6 @@ from openhands.agent_server.docker_runtime.storage import DockerRuntimeStorage
 from openhands.agent_server.experimental_features import (
     RUNTIME_EXPERIMENTAL_FEATURES_ENV,
 )
-from openhands.agent_server.launch import container_browser_enabled
 from openhands.agent_server.local_storage import remove_conversation_worktree
 from openhands.agent_server.models import (
     ConversationRuntimeInfo,
@@ -656,11 +655,6 @@ class DockerConversationRegistry(ConversationRegistry):
                 "OH_PERSISTENCE_DIR": _PERSISTENCE_DIR,
                 "OH_CONVERSATION_RUNTIME": "local",
                 "OH_CONVERSATION_WORKTREE_ROOT": str(worktrees_dir),
-                "OH_ENABLE_BROWSER": (
-                    "1"
-                    if container_browser_enabled(self.config) and options.browser
-                    else "0"
-                ),
                 "OH_SECRET_KEY": identity.encryption_key.get_secret_value(),
                 V1_SESSION_API_KEY_ENV: identity.api_key.get_secret_value(),
                 "OH_RUNTIME_LAUNCHED_PROFILE": (

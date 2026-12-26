@@ -25,10 +25,6 @@ from openhands.sdk.settings.model import (
     ACPServerKind,
     AgentKind,
 )
-from openhands.sdk.tool.defaults import (
-    drop_retired_tool_switches,
-    fold_retired_tool_switches,
-)
 
 
 AGENT_PROFILE_SCHEMA_VERSION = 4
@@ -302,6 +298,14 @@ AgentProfile = ACPAgentProfile
 """The only supported agent-profile variant."""
 
 
+# Switches of the retired built-in agent's tools that old payloads still carry.
+_RETIRED_TOOL_SWITCHES = ("enable_sub_agents", "enable_switch_llm_tool")
+
+
+def _drop_retired_tool_switches(payload: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in payload.items() if k not in _RETIRED_TOOL_SWITCHES}
+
+
 PersistedProfileMigrator = Callable[[dict[str, Any]], dict[str, Any]]
 
 
@@ -324,18 +328,15 @@ def _migrate_v1_to_v2(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _migrate_v2_to_v3(payload: dict[str, Any]) -> dict[str, Any]:
-    """Fold the retired tool switches into ``tools``."""
-    if payload.get("agent_kind", "openhands") == "openhands":
-        migrated = fold_retired_tool_switches(payload)
-    else:
-        migrated = drop_retired_tool_switches(payload)
+    """Drop the retired tool switches."""
+    migrated = _drop_retired_tool_switches(payload)
     migrated["schema_version"] = 3
     return migrated
 
 
 def _migrate_v3_to_v4(payload: dict[str, Any]) -> dict[str, Any]:
     """Discard retired switch inputs saved by v3."""
-    migrated = drop_retired_tool_switches(payload)
+    migrated = _drop_retired_tool_switches(payload)
     migrated["schema_version"] = 4
     return migrated
 

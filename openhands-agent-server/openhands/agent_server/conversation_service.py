@@ -54,9 +54,6 @@ from openhands.agent_server.local_storage import (
     conversation_worktree_dir,
     remove_conversation_worktree,
 )
-from openhands.agent_server.mcp_oauth_store import (
-    create_settings_backed_mcp_tool_provider,
-)
 from openhands.agent_server.message_sender import sender_message_header
 from openhands.agent_server.models import (
     BrokenConversationInfo,
@@ -136,7 +133,6 @@ from openhands.sdk.launch import (
 from openhands.sdk.llm.call_context import LLMCallContext
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.marketplace import MarketplaceRegistration
-from openhands.sdk.mcp.utils import MCPToolProvider
 from openhands.sdk.observability import OPERATION_METADATA_KEY, observe
 from openhands.sdk.secret import SecretSource
 from openhands.sdk.tool.builtins.finish import FinishAction
@@ -639,7 +635,6 @@ class ConversationService:
     session_api_key: str | None = field(default=None)
     cipher: Cipher | None = None
     runtime_cipher_resolver: Callable[[UUID], Cipher] | None = None
-    mcp_tool_provider: MCPToolProvider | None = None
     # The persistent stores of the server this service belongs to. ``None``
     # is a service without any: it starts conversations with default settings
     # and cannot launch from a profile.
@@ -652,7 +647,6 @@ class ConversationService:
         default=Path("/tmp/conversation-worktrees")
     )
     acp_skill_sourcing: ACPSkillSourcing = "native"
-    enable_browser: bool = True
     registered_marketplaces: list[MarketplaceRegistration] = field(default_factory=list)
     _event_services: dict[UUID, EventService] | None = field(default=None, init=False)
     _conversation_records: dict[UUID, _ConversationRecord] = field(
@@ -1856,9 +1850,7 @@ class ConversationService:
         launched = await asyncio.to_thread(
             lambda: finalize(
                 source,
-                live_launch_runtime(
-                    self.acp_skill_sourcing, enable_browser=self.enable_browser
-                ),
+                live_launch_runtime(self.acp_skill_sourcing),
                 additions=additions,
                 extra_suffixes=extra_suffixes,
                 acp_elicitation=is_enabled(experimental_features, ACP_QUESTIONS.key),
@@ -2259,7 +2251,7 @@ class ConversationService:
 
             # _start_event_service will resume from the persisted fork directory.
             # Copy the source's stored metadata so request-level configuration
-            # (agent_definitions, plugins, secrets, ...) is preserved on the
+            # (plugins, secrets, ...) is preserved on the
             # fork, then override only the fork-specific fields.
             # Note: the agent is NOT stored in meta.json (StoredConversation) — the
             # fork's agent is already persisted to the fork's base_state.json by
@@ -2370,9 +2362,7 @@ class ConversationService:
                 launched = await asyncio.to_thread(
                     lambda: finalize(
                         parent_agent,
-                        live_launch_runtime(
-                            self.acp_skill_sourcing, enable_browser=self.enable_browser
-                        ),
+                        live_launch_runtime(self.acp_skill_sourcing),
                         extra_suffixes=extra_suffixes,
                     )
                 )
@@ -2804,16 +2794,12 @@ class ConversationService:
             webhook_specs=config.webhooks,
             session_api_key=primary_session_api_key(config),
             cipher=config.cipher,
-            mcp_tool_provider=create_settings_backed_mcp_tool_provider(
-                config, stores.settings
-            ),
             stores=stores,
             max_concurrent_runs=config.max_concurrent_runs,
             lease_ttl_seconds=config.lease_ttl_seconds,
             conversation_idle_ttl_seconds=config.conversation_idle_ttl_seconds,
             conversation_worktree_root=config.conversation_worktree_root,
             acp_skill_sourcing=config.acp_skill_sourcing,
-            enable_browser=config.enable_browser,
             registered_marketplaces=config.registered_marketplaces,
         )
 
@@ -2844,7 +2830,6 @@ class ConversationService:
             agent=launched.agent if launched is not None else None,
             initial_max_budget_per_run=max_budget_per_run,
             cipher=self._cipher_for(stored.id),
-            mcp_tool_provider=self.mcp_tool_provider,
             credential_bindings=credential_bindings,
             owner_instance_id=self.owner_instance_id,
             lease_ttl_seconds=self.lease_ttl_seconds,

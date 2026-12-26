@@ -110,13 +110,7 @@ class AgentBase(DiscriminatedUnionMixin, ABC):
     def _drop_retired_fields(cls, data: Any) -> Any:
         if not isinstance(data, dict):
             return data
-        data = {k: v for k, v in data.items() if k not in _RETIRED_AGENT_FIELDS}
-        llm = data.get("llm")
-        if isinstance(llm, dict) and "llms_for_routing" in llm:
-            from openhands.sdk.llm.router import RouterLLM
-
-            data["llm"] = RouterLLM.model_validate_router(llm)
-        return data
+        return {k: v for k, v in data.items() if k not in _RETIRED_AGENT_FIELDS}
 
     @property
     def name(self) -> str:

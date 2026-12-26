@@ -113,11 +113,6 @@ class AgentProfileDiagnostics(BaseModel):
     acp_base_url_secret_name: str | None = None
     acp_file_secret_names: list[str] = Field(default_factory=list)
 
-    # Meta-profile routing (OpenHands only).
-    meta_profile_ref: str | None = None
-    dangling_meta_profile_ref: str | None = None
-    dangling_meta_profile_llm_refs: list[str] = Field(default_factory=list)
-
     # Redacted resolved settings, present iff ``valid``.
     resolved_settings: dict[str, Any] | None = None
 

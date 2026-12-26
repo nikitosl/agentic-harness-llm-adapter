@@ -593,9 +593,6 @@ class EventService:
         cls, stored: StoredConversation, conversations_dir: Path
     ) -> "EventService":
         """Open append-only history without starting a conversation runtime."""
-        # Import wire schemas for retired tools before reading their discriminators.
-        from openhands.agent_server import historical_events  # noqa: F401
-
         service = cls(stored=stored, conversations_dir=conversations_dir)
         conversation_dir = conversations_dir / stored.id.hex
         service._persisted_events = EventLog(

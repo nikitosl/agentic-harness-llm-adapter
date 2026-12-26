@@ -49,8 +49,6 @@ def preview_launch(
     except UnresolvedProfileReferences as exc:
         diagnostics.errors.extend(exc.problems)
         diagnostics.dangling_mcp_server_refs = exc.mcp_server_refs
-        diagnostics.dangling_meta_profile_ref = exc.meta_profile_ref
-        diagnostics.dangling_meta_profile_llm_refs = exc.meta_profile_llm_refs
         return diagnostics
     except (AgentLaunchError, LaunchStoreError) as exc:
         diagnostics.errors.append(f"Failed to build agent settings: {exc}")

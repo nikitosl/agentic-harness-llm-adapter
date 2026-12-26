@@ -38,10 +38,6 @@ from openhands.sdk.errors import (
 )
 from openhands.sdk.llm import LLM
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
-from openhands.sdk.llm.meta_profile_store import (
-    MetaProfileStore,
-    default_meta_profile_dir,
-)
 from openhands.sdk.logger import get_logger
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
@@ -200,7 +196,6 @@ async def get_settings(
             llm_api_key_is_set=settings.llm_api_key_is_set,
             active_profile=settings.active_profile,
             active_agent_profile_id=settings.active_agent_profile_id,
-            active_meta_profile=settings.active_meta_profile,
             misc_settings=settings.misc_settings,
         )
 
@@ -240,14 +235,13 @@ def update_settings(
 
     Uses file locking to prevent concurrent updates from overwriting each other.
 
-    A non-null ``active_agent_profile_id`` or ``active_meta_profile`` must
-    name a stored profile, as with their ``/activate`` routes; ``null``
-    clears the pointer.
+    A non-null ``active_agent_profile_id`` must name a stored profile, as with
+    its ``/activate`` route; ``null`` clears the pointer.
 
     Raises:
         HTTPException: 400 if the update payload contains invalid values;
-            404 if ``active_profile``, ``active_agent_profile_id`` or
-            ``active_meta_profile`` names a profile that does not exist.
+            404 if ``active_profile`` or ``active_agent_profile_id`` names a
+            profile that does not exist.
     """
     update_data = payload.model_dump(exclude_none=True)
     # exclude_none drops an explicit null, so re-add nullable pointers when the
@@ -256,15 +250,12 @@ def update_settings(
         update_data["active_profile"] = payload.active_profile
     if "active_agent_profile_id" in payload.model_fields_set:
         update_data["active_agent_profile_id"] = payload.active_agent_profile_id
-    if "active_meta_profile" in payload.model_fields_set:
-        update_data["active_meta_profile"] = payload.active_meta_profile
     if not update_data:
         # No updates provided - this is a client error
         raise Invalid(
             "At least one of agent_settings_diff, "
             "conversation_settings_diff, misc_settings_diff, "
-            "active_profile, active_agent_profile_id, or active_meta_profile "
-            "must be provided"
+            "active_profile, or active_agent_profile_id must be provided"
         )
 
     _require_pointer_targets(stores, update_data)
@@ -277,23 +268,15 @@ def update_settings(
 
 
 def _require_pointer_targets(stores: ServerStores, update_data: dict) -> None:
-    """Refuse agent-profile / meta-profile pointers that name nothing.
+    """Refuse an agent-profile pointer that names nothing.
 
-    Mirrors ``POST /api/agent-profiles/{id}/activate`` and
-    ``POST /api/meta-profiles/{name}/activate`` (404). ``None`` clears.
+    Mirrors ``POST /api/agent-profiles/{id}/activate`` (404). ``None`` clears.
     """
     profile_id = update_data.get("active_agent_profile_id")
     if profile_id is not None:
         known = stores.agent_profiles.name_for_id(profile_id) is not None
         if not known:
             raise NotFound(f"Agent profile with id '{profile_id}' not found")
-
-    meta_name = update_data.get("active_meta_profile")
-    if meta_name is not None:
-        try:
-            MetaProfileStore(base_dir=default_meta_profile_dir()).load(meta_name)
-        except FileNotFoundError:
-            raise NotFound(f"Meta-profile '{meta_name}' not found")
 
 
 def _load_active_profile_llm(
@@ -419,7 +402,6 @@ def _apply_settings_update(
         llm_api_key_is_set=settings.llm_api_key_is_set,
         active_profile=settings.active_profile,
         active_agent_profile_id=settings.active_agent_profile_id,
-        active_meta_profile=settings.active_meta_profile,
         misc_settings=settings.misc_settings,
     )
 

@@ -3,7 +3,6 @@
     "active_profile": "fixture-v2-profile",
     "agent_settings.agent_kind": "acp",
     "conversation_settings.max_iterations": 240,
-    "conversation_settings.confirmation_mode": true,
     "misc_settings.theme": "dark",
     "misc_settings.ui.sidebar": "open",
     "misc_settings.ui.tags": [

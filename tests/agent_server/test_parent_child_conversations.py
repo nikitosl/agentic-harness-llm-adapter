@@ -62,7 +62,7 @@ def _start_request(
     conversation_id: UUID | None = None,
 ) -> StartConversationRequest:
     return StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
         parent_conversation_id=parent_conversation_id,
         conversation_id=conversation_id,
@@ -263,6 +263,7 @@ def test_router_maps_invalid_parent_to_422(tmp_path):
     payload = _start_request(tmp_path, parent_conversation_id=uuid4()).model_dump(
         mode="json", exclude_defaults=False
     )
+    payload["agent"] = ACPAgent(acp_command=["echo", "test"]).model_dump(mode="json")
     response = client.post("/api/conversations", json=payload)
 
     assert response.status_code == 422
@@ -310,7 +311,6 @@ def _event_service_factory(services: dict[UUID, Any]):
             agent=agent,
             workspace=stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored.confirmation_policy,
         )
         services[stored.id] = event_service
         return event_service
@@ -700,6 +700,7 @@ def test_router_maps_an_unknown_sender_to_422(tmp_path):
     client = TestClient(app)
 
     payload = _first_message_from(tmp_path, uuid4()).model_dump(mode="json")
+    payload["agent"] = ACPAgent(acp_command=["echo", "test"]).model_dump(mode="json")
     response = client.post("/api/conversations", json=payload)
 
     assert response.status_code == 422
@@ -1006,7 +1007,7 @@ async def _start_echo_parent(
 ):
     info, _ = await service.start_conversation(
         StartConversationRequest(
-            agent=agent_cls(llm=LLM(model="gpt-4o", usage_id="echo"), tools=[]),
+            agent=agent_cls(llm=LLM(model="gpt-4o", usage_id="echo")),
             workspace=LocalWorkspace(working_dir=str(workspace_dir)),
             autotitle=False,
         )
@@ -1112,7 +1113,7 @@ async def test_run_without_new_input_or_answer_is_not_reported(
         assert len(_messages_from(parent, result.conversation_id)) == 1
 
         child.get_conversation().agent = quiet_agent(
-            llm=LLM(model="gpt-4o", usage_id="quiet"), tools=[]
+            llm=LLM(model="gpt-4o", usage_id="quiet")
         )
         for _ in range(2):
             await child.run()
@@ -1178,7 +1179,7 @@ async def test_run_for_a_new_message_is_reported_even_without_an_answer(
         await _settle(child, parent)
 
         child.get_conversation().agent = _SilentAgent(
-            llm=LLM(model="gpt-4o", usage_id="silent"), tools=[]
+            llm=LLM(model="gpt-4o", usage_id="silent")
         )
         await child.send_message(
             Message(role="user", content=[TextContent(text="Check abc123")]), True
@@ -1328,7 +1329,7 @@ async def test_child_of_a_deleted_parent_still_finishes(tmp_path, workspace_dir)
             {"acp_agent_name": "OpenCode"},
             "opencode",
         ),
-        (_EchoAgent(llm=LLM(model="gpt-4o", usage_id="echo"), tools=[]), {}, None),
+        (_EchoAgent(llm=LLM(model="gpt-4o", usage_id="echo")), {}, None),
     ],
 )
 def test_subtask_report_names_the_childs_cli(agent, agent_state, expected):

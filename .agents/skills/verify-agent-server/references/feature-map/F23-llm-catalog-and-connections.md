@@ -91,9 +91,7 @@ Routes: `GET /api/llm/providers`, `GET /api/llm/models`,
   draft (`F23.validate-linked-draft`).
 - SDK: no Python client calls these routes. In-process code uses
   `ProviderConnectionStore` and `LLMProfileStore(provider_store=...)`
-  (`openhands-sdk/openhands/sdk/llm/`). `RemoteWorkspace.get_llm()` of a
-  linked profile resolves the connection through its plaintext profile read
-  (`F20.sdk-get-llm-linked`, fixed by #4952).
+  (`openhands-sdk/openhands/sdk/llm/`).
 - TypeScript client: `LLMMetadataClient.getProviders()`, `getModels(provider?)`
   and `getVerifiedModels()` (`clients/typescript/src/client/llm-client.ts`);
   provider connections have only generated types

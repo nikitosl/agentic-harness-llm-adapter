@@ -13,7 +13,6 @@ from pydantic import SecretStr
 from openhands.agent_server.api import create_app
 from openhands.agent_server.config import Config
 from openhands.agent_server.launch import (
-    container_browser_enabled,
     forward_to_runtime,
     launch_source,
     server_launch_stores,
@@ -97,33 +96,32 @@ def _launch(client: TestClient, workspace: str, **source: Any) -> dict[str, Any]
     return response.json()
 
 
-def _tool_view(agent: dict[str, Any]) -> tuple[list[str], list[str]]:
-    return [tool["name"] for tool in agent["tools"]], agent["include_default_tools"]
+def _launch_view(agent: dict[str, Any]) -> tuple[str, str, list[str]]:
+    return agent["kind"], agent["acp_model"], sorted(agent["mcp_config"])
 
 
-def _preview_tool_view(preview_settings: dict[str, Any]) -> tuple[list[str], list[str]]:
+def _preview_launch_view(
+    preview_settings: dict[str, Any],
+) -> tuple[str, str, list[str]]:
     agent = validate_agent_settings(preview_settings).create_agent()
-    return _tool_view(agent.model_dump(mode="json"))
+    return _launch_view(agent.model_dump(mode="json"))
 
 
 def _agent_view(agent: dict[str, Any]) -> dict[str, Any]:
-    return {key: agent[key] for key in ("kind", "acp_model", "tools", "mcp_config")}
+    return {key: agent[key] for key in ("kind", "acp_model", "mcp_config")}
 
 
-@pytest.mark.parametrize("browser", [True, False])
-def test_materialize_matches_a_stored_profile_launch(server, tmp_path, browser):
+def test_materialize_matches_a_stored_profile_launch(server, tmp_path):
     profile = _save(_profile("named"))
-    with patch("openhands.agent_server.launch.is_tool_usable", return_value=browser):
-        preview = server.post(f"/api/agent-profiles/{profile.name}/materialize").json()
-        launched = _launch(
-            server, str(tmp_path / "workspace"), agent_profile_id=str(profile.id)
-        )
+    preview = server.post(f"/api/agent-profiles/{profile.name}/materialize").json()
+    launched = _launch(
+        server, str(tmp_path / "workspace"), agent_profile_id=str(profile.id)
+    )
 
     agent = launched["agent"]
     assert preview["valid"] is True
     settings = preview["resolved_settings"]
-    assert _preview_tool_view(settings) == _tool_view(agent)
-    assert "browser_tool_set" not in _tool_view(agent)[0]
+    assert _preview_launch_view(settings) == _launch_view(agent)
     assert preview["resolved_skills"] == [
         skill["name"] for skill in agent["agent_context"]["skills"]
     ]
@@ -155,26 +153,17 @@ def test_inline_stored_and_agent_settings_sources_launch_the_same_agent(
         mode="json", context={"expose_secrets": True}
     )
 
-    with patch("openhands.agent_server.launch.is_tool_usable", return_value=True):
-        from_stored = _launch(server, workspace, agent_profile_id=str(stored.id))
-        from_settings = _launch(server, workspace, agent_settings=agent_settings)
+    from_stored = _launch(server, workspace, agent_profile_id=str(stored.id))
+    from_settings = _launch(server, workspace, agent_settings=agent_settings)
 
     assert _agent_view(from_settings["agent"]) == _agent_view(from_stored["agent"])
     assert from_settings["launched_agent_profile"] is None
 
 
-@pytest.mark.parametrize("image_has_browser", [True, False])
-def test_a_docker_host_preview_matches_what_the_container_launches(
-    server, tmp_path, image_has_browser
-):
+def test_a_docker_host_preview_matches_what_the_container_launches(server, tmp_path):
     profile = _save(_profile("named"))
     context = client_context(server)
-    host = context.config.model_copy(
-        update={
-            "conversation_runtime": "docker",
-            "conversation_image_has_browser": image_has_browser,
-        }
-    )
+    host = context.config.model_copy(update={"conversation_runtime": "docker"})
     settings = context.stores.settings.load()
     assert settings is not None
     stores = server_launch_stores(settings, context.stores, host.cipher, ())
@@ -197,18 +186,16 @@ def test_a_docker_host_preview_matches_what_the_container_launches(
         update={
             "conversation_runtime": "local",
             "acp_skill_sourcing": "openhands_managed",
-            "enable_browser": container_browser_enabled(host),
         }
     )
-    with patch("openhands.agent_server.launch.is_tool_usable", return_value=True):
-        agent = finalize(
-            launch_source(received, lambda: stores, container_cipher),
-            target_launch_runtime(container),
-        ).agent
+    agent = finalize(
+        launch_source(received, lambda: stores, container_cipher),
+        target_launch_runtime(container),
+    ).agent
 
     assert preview.resolved_settings is not None
-    launched_tools = _tool_view(agent.model_dump(mode="json"))
-    assert _preview_tool_view(preview.resolved_settings) == launched_tools
-    assert "browser_tool_set" not in launched_tools[0]
+    assert _preview_launch_view(preview.resolved_settings) == _launch_view(
+        agent.model_dump(mode="json")
+    )
     assert agent.agent_context is not None
     assert preview.resolved_skills == [s.name for s in agent.agent_context.skills]

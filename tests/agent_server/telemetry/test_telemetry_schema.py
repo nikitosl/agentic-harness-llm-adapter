@@ -146,7 +146,6 @@ def test_payload_carries_schema_version_and_excludes_distinct_id():
         runtime=m.RuntimeProperties(
             server_version="1.0.0",
             sdk_version="1.0.0",
-            tools_version="1.0.0",
             build_git_sha="unknown",
             build_git_ref="unknown",
             python_version="3.13",

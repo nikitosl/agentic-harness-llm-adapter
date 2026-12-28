@@ -14,7 +14,6 @@ from openhands.agent_server.dependencies import get_settings_store
 from openhands.agent_server.experimental_features import (
     RUNTIME_EXPERIMENTAL_FEATURES_ENV,
     ExperimentalFeatureDefinition,
-    experimental_feature_tools,
     host_experimental_features,
 )
 from openhands.agent_server.experimental_features_router import (
@@ -170,53 +169,17 @@ async def test_features_are_listed_and_off(client):
     response = await client.get("/api/settings/experimental")
 
     assert [(f["key"], f["enabled"]) for f in response.json()] == [
-        ("conversation_reactions", False),
-        ("ask_user", False),
-        ("conversation_mentions", False),
-        ("message_edits", False),
         ("factories", False),
         ("acp_questions", False),
     ]
 
 
-def test_feature_tools_follow_the_flags():
-    assert experimental_feature_tools({}) == []
-    assert [
-        t.name for t in experimental_feature_tools({"conversation_reactions": True})
-    ] == [
-        "react",
-        "unreact",
-    ]
-    assert [t.name for t in experimental_feature_tools({"ask_user": True})] == [
-        "ask_user"
-    ]
-    assert [
-        t.name for t in experimental_feature_tools({"conversation_mentions": True})
-    ] == ["find_conversations", "read_conversation"]
-    # Each flag adds only its own tools.
-    assert [
-        t.name
-        for t in experimental_feature_tools(
-            {"conversation_reactions": True, "conversation_mentions": True}
-        )
-    ] == ["react", "unreact", "find_conversations", "read_conversation"]
-    assert [t.name for t in experimental_feature_tools({"message_edits": True})] == [
-        "edit_message"
-    ]
-    # A client-only feature gives the agent nothing.
-    assert experimental_feature_tools({"factories": True}) == []
-
-
 def _runtime() -> LaunchRuntime:
-    return LaunchRuntime(acp_skill_sourcing="native", browser_available=False)
-
-
-def test_acp_questions_give_no_tools():
-    assert experimental_feature_tools({"acp_questions": True}) == []
+    return LaunchRuntime(acp_skill_sourcing="native")
 
 
 def test_finalize_lets_only_acp_agents_ask_through_forms():
-    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"))
     acp = ACPAgent(acp_command=["echo"])
 
     assert not finalize(acp, _runtime()).agent.acp_elicitation  # type: ignore[union-attr]
@@ -224,7 +187,7 @@ def test_finalize_lets_only_acp_agents_ask_through_forms():
     launched = finalize(agent, _runtime(), acp_elicitation=True)
 
     assert launched_acp.agent.acp_elicitation  # type: ignore[union-attr]
-    assert launched.agent == agent.model_copy(update={"tools": launched.agent.tools})
+    assert launched.agent == agent
 
 
 @pytest.mark.asyncio
@@ -264,102 +227,19 @@ async def test_new_acp_conversations_ask_through_forms_only_while_on(
     assert flags == {off.id: False, on.id: True}
 
 
-def test_finalize_adds_feature_tools_to_openhands_agents_only():
-    tools = experimental_feature_tools({"conversation_reactions": True})
-    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
-    acp = ACPAgent(acp_command=["echo"])
-
-    launched = finalize(agent, _runtime(), experimental_feature_tools=tools)
-    launched_acp = finalize(acp, _runtime(), experimental_feature_tools=tools)
-
-    assert [t.name for t in launched.agent.tools] == ["react", "unreact"]
-    assert launched_acp.agent.tools == acp.tools
-
-
-@pytest.mark.asyncio
-async def test_new_conversations_get_feature_tools_only_while_on(
-    tmp_path, server_stores
-):
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-
-    def request() -> StartConversationRequest:
-        return StartConversationRequest(
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
-            workspace=LocalWorkspace(working_dir=str(workspace)),
-        )
-
-    async with ConversationService(
-        conversations_dir=tmp_path / "conversations", stores=server_stores
-    ) as service:
-        off, _ = await service.start_conversation(request())
-
-        def turn_on(settings: PersistedSettings) -> PersistedSettings:
-            settings.experimental_features = {"conversation_reactions": True}
-            return settings
-
-        server_stores.settings.update(turn_on)
-        on, _ = await service.start_conversation(request())
-
-        def turn_on_mentions(settings: PersistedSettings) -> PersistedSettings:
-            settings.experimental_features = {"conversation_mentions": True}
-            return settings
-
-        server_stores.settings.update(turn_on_mentions)
-        mentions, _ = await service.start_conversation(request())
-
-        tool_names = {}
-        for info in (off, on, mentions):
-            event_service = await service.get_event_service(info.id)
-            assert event_service is not None
-            agent = event_service.get_conversation().agent
-            tool_names[info.id] = [t.name for t in agent.tools]
-
-    assert tool_names[off.id] == []
-    assert tool_names[on.id] == ["react", "unreact"]
-    assert tool_names[mentions.id] == ["find_conversations", "read_conversation"]
-
-
 def test_host_switches_are_read_only_inside_a_runtime(monkeypatch):
     monkeypatch.delenv(RUNTIME_EXPERIMENTAL_FEATURES_ENV, raising=False)
     assert host_experimental_features() is None
 
     monkeypatch.setenv(
         RUNTIME_EXPERIMENTAL_FEATURES_ENV,
-        json.dumps({"conversation_reactions": True, "unknown": True}),
+        json.dumps({"acp_questions": True, "unknown": True}),
     )
-    assert host_experimental_features() == {"conversation_reactions": True}
+    assert host_experimental_features() == {"acp_questions": True}
 
-    for broken in ("", "not json", "[1]", '{"conversation_reactions": "yes"}'):
+    for broken in ("", "not json", "[1]", '{"acp_questions": "yes"}'):
         monkeypatch.setenv(RUNTIME_EXPERIMENTAL_FEATURES_ENV, broken)
         assert host_experimental_features() == {}
-
-
-@pytest.mark.asyncio
-async def test_a_runtime_takes_its_tools_from_the_host_switches(tmp_path, monkeypatch):
-    # The runtime container's own settings are empty (flag off); the host
-    # passes the user's switches in the environment.
-    monkeypatch.setenv(
-        RUNTIME_EXPERIMENTAL_FEATURES_ENV, json.dumps({"conversation_reactions": True})
-    )
-    workspace = tmp_path / "workspace"
-    workspace.mkdir()
-    async with ConversationService(
-        conversations_dir=tmp_path / "conversations"
-    ) as service:
-        info, _ = await service.start_conversation(
-            StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
-                workspace=LocalWorkspace(working_dir=str(workspace)),
-            )
-        )
-        event_service = await service.get_event_service(info.id)
-        assert event_service is not None
-        agent = event_service.get_conversation().agent
-
-    assert [t.name for t in agent.tools] == ["react", "unreact"]
 
 
 def test_a_flag_check_reads_the_settings_file_only_when_it_changed(tmp_path):

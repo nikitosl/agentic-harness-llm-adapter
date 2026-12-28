@@ -1188,8 +1188,7 @@ class EventService:
         """Configure LLM log callbacks to stream logs via events.
 
         Set on the conversation's registry, so it covers every LLM session of
-        the conversation, including those opened by a later ``switch_llm`` /
-        ``switch_profile``. Only LLMs with ``log_completions_to_file`` on
+        the conversation. Only LLMs with ``log_completions_to_file`` on
         produce logs.
         """
 
@@ -1792,11 +1791,10 @@ class EventService:
                     if self._explicit_interrupt_generation != run_generation:
                         return
 
-                    # A Task/Delegate dispatch blocks on a child conversation
-                    # without emitting a durable event or touching this
-                    # process's HTTP endpoints, so idle_time would otherwise
-                    # climb for the whole wait (#5384). Pulse it instead for
-                    # the life of the run.
+                    # A long agent turn can run without emitting a durable
+                    # event or touching this process's HTTP endpoints, so
+                    # idle_time would otherwise climb for the whole wait
+                    # (#5384). Pulse it instead for the life of the run.
                     heartbeat_stop = asyncio.Event()
                     self._run_heartbeat_task = asyncio.create_task(
                         _pulse_execution_activity(heartbeat_stop)
@@ -1805,14 +1803,6 @@ class EventService:
                         try:
                             await conversation.arun()
                         finally:
-                            # CAVEAT: on interrupt(), the CancelledError that
-                            # stops arun() stops the heartbeat here too, but
-                            # Task/Delegate have no real interrupt() (default
-                            # is a no-op), so their dispatch thread can keep
-                            # running after this. Fixing that needs a real
-                            # Task/Delegate interrupt() -- out of scope here.
-                            # On normal completion this is exact: every
-                            # dispatched tool call has already finished.
                             heartbeat_stop.set()
                     else:
                         worker = loop.run_in_executor(

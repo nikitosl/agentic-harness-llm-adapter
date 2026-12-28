@@ -6,7 +6,6 @@ completion, failing open (returning the original text) whenever the profile is
 missing or the call errors.
 """
 
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, cast
 
@@ -26,39 +25,28 @@ from openhands.sdk.llm import (
 from openhands.sdk.llm.llm import LLMCallContext
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.llm.streaming import TokenCallbackType
-from openhands.sdk.testing import TestLLM
-from openhands.sdk.tool import ToolDefinition
+from tests.fixtures.test_llm import TestLLM
 
 
 class CapturingTestLLM(TestLLM):
-    """TestLLM that records the messages and tools of the last completion."""
+    """TestLLM that records the messages of the last completion."""
 
     _last_messages: list[Message] = PrivateAttr(default_factory=list)
-    _last_tools: Sequence[ToolDefinition] | None = PrivateAttr(default=None)
 
     @property
     def last_messages(self) -> list[Message]:
         return self._last_messages
 
-    @property
-    def last_tools(self) -> Sequence[ToolDefinition] | None:
-        return self._last_tools
-
     def completion(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: TokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs: Any,
     ) -> LLMResponse:
         self._last_messages = list(messages)
-        self._last_tools = tools
         return super().completion(
             messages=messages,
-            tools=tools,
-            add_security_risk_prediction=add_security_risk_prediction,
             on_token=on_token,
             call_context=call_context,
             **kwargs,
@@ -101,9 +89,8 @@ def test_returns_cleaned_text_from_cleanup_profile(
     result = clean_outward_text(original)
 
     assert result == "Done! I appreciate the nudge."
-    # Stateless call: only a system + user message, no tools, no history.
+    # Stateless call: only a system + user message, no history.
     assert [message.role for message in cleanup_llm.last_messages] == ["system", "user"]
-    assert cleanup_llm.last_tools is None
     assert "repair" in _message_text(cleanup_llm.last_messages[0]).lower()
     assert original in _message_text(cleanup_llm.last_messages[1])
 

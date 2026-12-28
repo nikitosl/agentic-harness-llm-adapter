@@ -83,11 +83,9 @@ def build_subscriber(sink, user_id: str | None = "canvas-user-7"):
             user_id=user_id,
             llm_model_family="anthropic",
             agent_kind="agent",
-            tool_count=4,
             is_fork=False,
             has_agent_profile=False,
             workspace_kind="localworkspace",
-            confirmation_policy="neverconfirm",
         ),
     )
 
@@ -178,7 +176,9 @@ async def test_opted_in_session_reports_useful_diagnostics():
         started["$insert_id"] == f"conversation_created:{started['conversation_ref']}"
     )
     assert started["llm_model_family"] == "anthropic"
-    assert started["tool_count"] == 4
+    # Facts of the retired built-in agent are no longer reported.
+    assert "tool_count" not in started
+    assert "confirmation_policy" not in started
 
     error = by_name[m.EventName.CONVERSATION_ERROR]
     assert error["error_category"] == "tool_execution"

@@ -317,43 +317,6 @@ Body.
         hooks = [*plugin.hooks.pre_tool_use[0].hooks, *plugin.hooks.stop[0].hooks]
         assert [h.plugin_root for h in hooks] == [str(plugin_dir.resolve())] * 2
 
-    def test_load_plugin_with_agents(self, tmp_path: Path):
-        """Test loading a plugin with agent definitions."""
-        plugin_dir = tmp_path / "agent-plugin"
-        plugin_dir.mkdir()
-
-        # Create agents directory
-        agents_dir = plugin_dir / "agents"
-        agents_dir.mkdir()
-
-        # Create an agent
-        agent_md = agents_dir / "test-agent.md"
-        agent_md.write_text(
-            """---
-name: test-agent
-description: A test agent. <example>When user asks about testing</example>
-model: inherit
-tools:
-  - Read
-  - Write
----
-
-You are a test agent. Help users with testing.
-"""
-        )
-
-        plugin = Plugin.load(plugin_dir)
-
-        assert len(plugin.agents) == 1
-        agent = plugin.agents[0]
-        assert agent.name == "test-agent"
-        assert agent.model == "inherit"
-        assert "Read" in agent.tools
-        assert "Write" in agent.tools
-        assert len(agent.when_to_use_examples) == 1
-        assert "When user asks about testing" in agent.when_to_use_examples[0]
-        assert "You are a test agent" in agent.system_prompt
-
     def test_load_plugin_with_commands(self, tmp_path: Path):
         """Test loading a plugin with command definitions."""
         plugin_dir = tmp_path / "command-plugin"
@@ -1293,9 +1256,6 @@ class TestDetectFormat:
                     raise NotImplementedError
 
                 def load_hooks(self, plugin_dir: Path):
-                    raise NotImplementedError
-
-                def load_agents(self, plugin_dir: Path):
                     raise NotImplementedError
 
                 def load_commands(self, plugin_dir: Path):

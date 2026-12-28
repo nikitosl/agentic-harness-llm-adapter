@@ -43,12 +43,10 @@ Routes: none
 - `F34.events-search-kind`: `RemoteEventsList.search({kind: 'MessageEvent'})` and `count({kind: 'MessageEvent'})`, the short kind its own docs show (`ActionEvent, MessageEvent`), find the same events as the fully-qualified kind.
 - `F34.event-stream`: `ConversationEventStream` on Node's global `WebSocket` authenticates with the first frame, replays the stored events with `resend_mode: 'all'`, sends a user message that runs the agent to `finished` on the same socket, and reports a wrong key as a 4001 close.
 - `F34.ws-callback-client`: `RemoteConversation.startWebSocketClient()` in Node delivers the conversation's events to the conversation callback without errors.
-- `F34.conversation-controls`: `setTitle` and `setConfirmationPolicy` change the server's title and policy.
-- `F34.conversation-confirm`: under `AlwaysConfirm`, `sendConfirmationResponse(false, reason)` records one `UserRejectObservation` with that reason and leaves the command unrun, `sendConfirmationResponse(true)` runs the pending command, and `updateSecrets` (a string and a function value) puts both values into that command's shell without any event containing them.
+- `F34.conversation-controls`: `setTitle` changes the server's title.
 - `F34.conversation-branching`: `fork({title})` returns a `RemoteConversation` bound to the fork (its id, the fork's workspace and agent, the copied events), `navigateTo` refreshes the cached state to the new `leaf_event_id`, and `askAgent` answers without adding a message or action to the source: the one event it adds (just after the call resolves) is a `stats` `ConversationStateUpdateEvent` that reports the call's usage under `ask-agent-llm`.
 - `F34.manager`: `ConversationManager` searches with paging, counts by status, batch-gets (unknown ids are `null`), lists all, loads a conversation with its server working directory, creates and deletes one, and an unknown id rejects with 404.
 - `F34.manager-update-result`: `ConversationManager.updateConversation` stores the new title and resolves with the updated `ConversationInfo` it is typed to return.
-- `F34.manager-create-options`: `ConversationManager.createConversation(agent, {maxIterations, stuckDetection})` creates the conversation with those settings.
 - `F34.manager-batch-over-limit`: `getConversations` on `ConversationManager`, `ConversationClient` and the ACP namespace splits a list of more than 99 ids into requests the server accepts (it refuses 100 with 422) and returns every entry in input order, `null` for unknown ids.
 - `F34.manager-acp`: `ConversationManager.acp` creates a conversation for an inline ACP agent (with its `maxIterations`) and gets, batch-gets, lists and counts it with its ACP agent fields.
 - `F34.hooks-client`: `HooksClient.loadHooks` and `RemoteConversation.loadHooks` read a project's `.openhands/hooks.json` as a snake_case `HookConfig` the client's hook helpers understand, and `null` for a directory without hooks.
@@ -81,8 +79,7 @@ Routes: none
 - Conversations: `RemoteConversation.start()` (`POST /api/conversations`, or
   `GET /api/conversations/{id}` when constructed with `conversationId`),
   `sendMessage` (`POST .../events` with `run: false`), `run`, `pause`,
-  `setTitle` (`PATCH`), `setConfirmationPolicy`, `sendConfirmationResponse`
-  (`POST .../events/respond_to_confirmation`), `updateSecrets` (`POST
+  `setTitle` (`PATCH`), `updateSecrets` (`POST
   .../secrets`, every value wrapped as a `StaticSecret`, a function value
   called first), `fork` (`POST .../fork`, returns a new `RemoteConversation`
   bound to the fork), `navigateTo` (`POST .../navigate`, then refreshes the
@@ -731,7 +728,6 @@ Preconditions:
   assert.equal(await state.getAgentStatus(), 'finished');
   assert.equal((await state.getAgent()).llm.model, 'deepseek/deepseek-flash');
   assert.deepEqual(await state.getWorkspace(), { kind: 'LocalWorkspace', working_dir: `${F34}/work` });
-  assert.deepEqual(await state.getConfirmationPolicy(), { kind: 'NeverConfirm' });
   assert.ok((await state.getPersistenceDir()).endsWith(cid.replaceAll('-', '')));
   assert.equal(JSON.parse(await state.modelDumpJson()).id, cid);
   assert.ok(Array.isArray(await state.getActivatedKnowledgeSkills()));
@@ -739,7 +735,7 @@ Preconditions:
   console.log('QA_F34_STATE_OK');
   JS
   control-agent-server exec --timeout 60 --expect-output QA_F34_STATE_OK --save F34.conversation-run/state -- node "$F34/state.mjs" "$CID"
-  control-agent-server api GET "/api/conversations/$CID" --max-chars 300 --check execution_status eq finished --check confirmation_policy.kind eq NeverConfirm
+  control-agent-server api GET "/api/conversations/$CID" --max-chars 300 --check execution_status eq finished
   ```
   `start()` with an id rebinds the workspace to the server's working
   directory; the message alone leaves the conversation `idle`; `run()`
@@ -751,7 +747,7 @@ Preconditions:
   hook config, one user message, a `file_editor` observation naming the file
   and a `HookExecutionEvent` for `echo qa-f34-hook`. A third program reads
   every `RemoteState` accessor back (status, agent model, workspace,
-  `NeverConfirm`, a persistence directory named after the id) and
+  a persistence directory named after the id) and
   `setAgentStatus` rejects with `Setting execution_status on RemoteState has
   no effect`.
 - **Events list (`F34.events-list`).** Count, filters, pages and lookups
@@ -929,8 +925,8 @@ Preconditions:
   ```
   Expected: the snapshot reaches the conversation callback and `onError` is
   never called.
-- **Title and confirmation policy (`F34.conversation-controls`).** Two
-  mutations, each read back through REST; the policy is restored.
+- **Title (`F34.conversation-controls`).** One mutation, read back
+  through REST.
 
   Requires: `F34.conversation-create`
   ```sh
@@ -940,18 +936,13 @@ Preconditions:
     new m.RemoteWorkspace({ host, apiKey, workingDir: '/x' }), { conversationId: process.argv[2] });
   await conversation.start();
   await conversation.setTitle('qa-f34-title');
-  await conversation.setConfirmationPolicy({ kind: 'AlwaysConfirm' });
-  assert.deepEqual((await conversation.state.refresh()).confirmation_policy, { kind: 'AlwaysConfirm' });
   console.log('QA_F34_CONTROLS_OK');
   JS
   control-agent-server exec --timeout 60 --expect-output QA_F34_CONTROLS_OK --save F34.conversation-controls/program -- node "$F34/controls.mjs" "$CID"
   control-agent-server api GET "/api/conversations/$CID" --max-chars 300 --check title eq qa-f34-title \
-    --check confirmation_policy.kind eq AlwaysConfirm --save F34.conversation-controls/server
-  control-agent-server api POST "/api/conversations/$CID/confirmation_policy" --json '{"policy": {"kind": "NeverConfirm"}}' --expect 200
-  control-agent-server api GET "/api/conversations/$CID" --max-chars 300 --check confirmation_policy.kind eq NeverConfirm
+    --save F34.conversation-controls/server
   ```
-  The server reports the new title and `AlwaysConfirm`; the REST restore
-  puts `NeverConfirm` back.
+  The server reports the new title.
 - **Conversation manager (`F34.manager`).** Listing, lookups, loading,
   creating and deleting.
 
@@ -1057,39 +1048,6 @@ Preconditions:
   ```
   Expected: the stored title and a `ConversationInfo` with the conversation's
   `id` and new title.
-- **Create options (`F34.manager-create-options`).**
-  `ConversationManager.createConversation` forwards `maxIterations` and
-  `stuckDetection` to `start()`, so the server stores the caller's
-  `max_iterations` and `stuck_detection`, the same as
-  `RemoteConversation.start({maxIterations, stuckDetection})`, which the
-  program checks first (positive control). It records what the
-  server stored for the manager's conversation, deletes both conversations,
-  and REST confirms they are gone.
-  ```sh
-  cat > "$F34/create-options.mjs" <<'JS'
-  import { writeFileSync } from 'node:fs';
-  import { m, host, apiKey, F34, assert } from './lib.mjs';
-  const manager = new m.ConversationManager({ host, apiKey });
-  const agent = new m.Agent({ llm: { model: 'qa-f34/unreachable' } });
-  const direct = new m.RemoteConversation(agent, new m.RemoteWorkspace({ host, apiKey, workingDir: `${F34}/scoped` }));
-  await direct.start({ maxIterations: 7, stuckDetection: false });
-  const control = await manager.getConversation(direct.id);
-  await manager.deleteConversation(direct.id);
-  assert.deepEqual([control.max_iterations, control.stuck_detection], [7, false]);
-  const created = await manager.createConversation(agent, { workingDir: `${F34}/scoped`, maxIterations: 7, stuckDetection: false });
-  const info = await manager.getConversation(created.id);
-  await manager.deleteConversation(created.id);
-  writeFileSync(`${F34}/create-options.json`, JSON.stringify({ ids: [direct.id, created.id],
-    max_iterations: info.max_iterations, stuck_detection: info.stuck_detection }));
-  console.log('QA_F34_CREATE_OPTIONS_READ');
-  JS
-  control-agent-server exec --timeout 60 --expect-output QA_F34_CREATE_OPTIONS_READ --save F34.manager-create-options/program -- node "$F34/create-options.mjs"
-  for ID in $(jq -r '.ids[]' "$F34/create-options.json"); do control-agent-server api GET "/api/conversations/$ID" --expect 404; done
-  cat "$F34/create-options.json"
-  control-agent-server assert --json "$F34/create-options.json" --check max_iterations eq 7 --check stuck_detection eq false
-  ```
-  Expected: `max_iterations` 7 and `stuck_detection: false`, as the
-  direct `start()` gets. Both conversations are deleted.
 - **ACP conversations (`F34.manager-acp`).** `ConversationManager.acp` with
   the inline ACP Codex agent F12 uses; the ACP subprocess only starts on
   the first run, so nothing runs and no Codex binary is needed.
@@ -1188,89 +1146,6 @@ Preconditions:
   `ask-agent-llm` entry with the call's tokens, and the counts of every
   other kind are unchanged (the client's counts and REST agree: one more
   event, from source `environment`).
-- **Confirmation and secrets (`F34.conversation-confirm`).** A DeepSeek
-  conversation with the `terminal` tool under `AlwaysConfirm`; two runtime
-  secrets (a string and a function value) whose hashes the first command
-  writes. The program accepts every proposal of the first task until the
-  agent finishes, then rejects the proposal of a second, harmless task (a
-  real model asked to retry a rejected command often refuses, so the
-  reject comes last). It only waits on statuses and observation counts,
-  never on the model's wording.
-  ```sh
-  export QA_F34_SECRET="qa-f34-secret-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
-  mkdir -p "$F34/confirm"
-  cat > "$F34/confirm.mjs" <<'JS'
-  import { writeFileSync } from 'node:fs';
-  import { m, host, apiKey, F34, assert, waitFor } from './lib.mjs';
-  const secret = process.env.QA_F34_SECRET;
-  const REJECT = 'openhands.sdk.event.llm_convertible.observation.UserRejectObservation';
-  const OBSERVATION = 'openhands.sdk.event.llm_convertible.observation.ObservationEvent';
-  const agent = new m.Agent({
-    llm: { model: 'deepseek/deepseek-flash', api_key: process.env.DEEPSEEK_API_KEY, usage_id: 'agent' },
-    tools: [{ name: 'terminal' }],
-  });
-  const conversation = new m.RemoteConversation(agent, new m.RemoteWorkspace({ host, apiKey, workingDir: `${F34}/confirm` }));
-  await conversation.start({ maxIterations: 20 });
-  writeFileSync(`${F34}/confirm-id`, conversation.id);
-  await conversation.setConfirmationPolicy({ kind: 'AlwaysConfirm' });
-  await conversation.updateSecrets({ QA_F34_TOKEN: secret, QA_F34_TOKEN_FN: () => `${secret}-fn` });
-  const settled = (wanted) => waitFor(async () => {
-    const status = (await conversation.state.refresh()).execution_status;
-    if (['error', 'stuck'].includes(status)) throw new Error(`conversation ${status}`);
-    return wanted.includes(status) && status;
-  }, 240000, 500);
-  const observations = () => conversation.state.events.count({ kind: OBSERVATION });
-  const command = 'printf %s "$QA_F34_TOKEN" | sha256sum | cut -c1-16 > qa-f34-confirm.txt; ' +
-    'printf %s "$QA_F34_TOKEN_FN" | sha256sum | cut -c1-16 >> qa-f34-confirm.txt';
-  await conversation.sendMessage(`Use the terminal tool to run exactly this one command, then finish: ${command}`);
-  await conversation.run();
-  let accepted = 0;
-  while ((await settled(['waiting_for_confirmation', 'finished'])) === 'waiting_for_confirmation' && accepted < 8) {
-    const observed = await observations();
-    await conversation.sendConfirmationResponse(true);
-    accepted += 1;
-    await waitFor(async () => (await observations()) > observed, 120000, 500);
-  }
-  assert.ok(accepted >= 1, 'the agent never asked for confirmation');
-  assert.equal((await conversation.state.refresh()).execution_status, 'finished');
-  const before = await observations();
-  await conversation.sendMessage('Use the terminal tool to run exactly this one command, then finish: echo qa-f34-rejected > qa-f34-rejected.txt');
-  await conversation.run();
-  assert.equal(await settled(['waiting_for_confirmation', 'finished']), 'waiting_for_confirmation');
-  await conversation.sendConfirmationResponse(false, 'qa-f34 rejected');
-  assert.equal(await settled(['idle']), 'idle');
-  const rejected = await conversation.state.events.search({ kind: REJECT });
-  assert.deepEqual(rejected.items.map((e) => e.rejection_reason), ['qa-f34 rejected']);
-  assert.equal(await observations(), before);
-  console.log('QA_F34_CONFIRM_OK');
-  JS
-  control-agent-server exec --timeout 600 --env QA_F34_SECRET="$QA_F34_SECRET" --expect-output QA_F34_CONFIRM_OK \
-    --save F34.conversation-confirm/program -- node "$F34/confirm.mjs"
-  CFID=$(cat "$F34/confirm-id")
-  control-agent-server api GET "/api/conversations/$CFID" --max-chars 300 --check execution_status eq idle \
-    --check confirmation_policy.kind eq AlwaysConfirm --save F34.conversation-confirm/server
-  control-agent-server api GET "/api/conversations/$CFID/events/search" \
-    --query kind=openhands.sdk.event.llm_convertible.observation.UserRejectObservation \
-    --check items len-eq 1 --check items.0.rejection_reason eq 'qa-f34 rejected' --check items.0.tool_name eq terminal \
-    --save F34.conversation-confirm/rejected
-  control-agent-server conversation events "$CFID" --kinds ActionEvent --contains qa-f34-rejected.txt --expect-min 1
-  test ! -e "$F34/confirm/qa-f34-rejected.txt"
-  test "$(wc -l < "$F34/confirm/qa-f34-confirm.txt")" -eq 2
-  test "$(sed -n 1p "$F34/confirm/qa-f34-confirm.txt")" = "$(printf %s "$QA_F34_SECRET" | sha256sum | cut -c1-16)"
-  test "$(sed -n 2p "$F34/confirm/qa-f34-confirm.txt")" = "$(printf %s "$QA_F34_SECRET-fn" | sha256sum | cut -c1-16)"
-  control-agent-server conversation events "$CFID" --kinds ActionEvent --contains QA_F34_TOKEN_FN --expect-min 1
-  control-agent-server conversation events "$CFID" --contains "$QA_F34_SECRET" --expect-count 0
-  control-agent-server state grep --env-value QA_F34_SECRET --glob 'server/**/*' --expect-none
-  control-agent-server state grep --env-value QA_F34_SECRET --glob 'home/**/*' --expect-none
-  ```
-  Every accept runs the pending command and the agent finishes; the file
-  holds the 16-character SHA-256 prefixes of both secret values, so the
-  string and the function value both reached the shell, while the proposal
-  names only the variables: no event and no file the server persisted
-  contains the value. The second task's proposal waits for confirmation;
-  the reject records one `UserRejectObservation` with `qa-f34 rejected`
-  (REST agrees: terminal tool), runs nothing (no new observation, no
-  `qa-f34-rejected.txt`) and leaves the conversation `idle`.
 - **Hooks (`F34.hooks-client`).** Project hooks through `HooksClient` and
   `RemoteConversation.loadHooks`.
 
@@ -1735,11 +1610,6 @@ Preconditions:
   either. `ConversationEventStream` treats `error` before `open` as the end
   of the attempt, so it reconnects on either transport
   (`F34.event-stream-reconnect-native`, `F34.event-stream-reconnect`).
-- A real model shown a `UserRejectObservation` often refuses to propose
-  the same command again ("a deliberate block"), so a recipe that needs
-  both an accept and a reject accepts first and rejects a later, different
-  proposal (`F34.conversation-confirm`). After a reject the conversation is
-  `idle`, not `finished`.
 - A message sent over the events socket always runs the agent (the server
   ignores `run`), unlike `sendMessage`, which posts `run: false`. Do not send
   socket frames to a conversation whose agent cannot reach a model.
@@ -1769,7 +1639,8 @@ Preconditions:
 - `Agent` copies extra options into the request, so `tools` (and any other
   agent field) can be passed directly; without `tools` the server agent has
   none. `RemoteConversation.start()` sends `max_iterations` 500 and
-  `stuck_detection: true` unless told otherwise.
+  `stuck_detection: true` unless told otherwise; the server drops
+  `stuck_detection`.
 - `PATCH /api/conversations/{id}` answers only `{success: true}`;
   `updateConversation` reads the conversation back with a second `GET`
   (`F34.manager-update-result`).

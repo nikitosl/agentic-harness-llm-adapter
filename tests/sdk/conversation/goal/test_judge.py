@@ -7,7 +7,7 @@ from pydantic import PrivateAttr
 
 from openhands.sdk.conversation.goal import GoalVerdict, judge_goal
 from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.testing import TestLLM
+from tests.fixtures.test_llm import TestLLM
 
 
 def _judge(text: str) -> TestLLM:
@@ -27,22 +27,13 @@ class _StreamGuardLLM(TestLLM):
     def completion(
         self,
         messages,
-        tools=None,
-        add_security_risk_prediction=False,
         on_token=None,
         call_context=None,
         **kwargs,
     ):
         if self.stream and on_token is None:
             raise ValueError("Streaming requires an on_token callback")
-        return super().completion(
-            messages,
-            tools,
-            add_security_risk_prediction,
-            on_token,
-            call_context,
-            **kwargs,
-        )
+        return super().completion(messages, on_token, call_context, **kwargs)
 
 
 @pytest.mark.parametrize(

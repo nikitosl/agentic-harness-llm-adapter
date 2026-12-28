@@ -88,11 +88,10 @@ def _make_acp_profile(**kwargs) -> ACPAgentProfile:
 
 
 def _make_agent() -> FixtureAgent:
-    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"), tools=[])
+    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"))
 
 
 _STORES_PATH = "openhands.agent_server.conversation_service.server_launch_stores"
-_BROWSER_PATH = "openhands.agent_server.launch.is_tool_usable"
 
 
 def _server_stores(persisted: PersistedSettings | None = None) -> ServerStores:
@@ -112,7 +111,6 @@ def _event_service_for(stored: StoredConversation, agent: AgentBase) -> AsyncMoc
     )
     event_service.stored = MagicMock(
         launched_agent_profile=stored.launched_agent_profile,
-        client_tools=[],
         title=None,
         metrics=None,
         created_at=datetime.now(UTC),
@@ -130,7 +128,6 @@ async def _start(
     *,
     stores: LaunchStores | None = None,
     persisted: PersistedSettings | None = None,
-    browser: bool = False,
 ) -> tuple[StoredConversation, LaunchedAgent]:
     """Start ``request`` through the real pipeline; return what reached the service."""
     captured: dict[str, Any] = {}
@@ -146,7 +143,6 @@ async def _start(
     service._event_services = {}
     with (
         patch(_STORES_PATH, return_value=stores or fakes.stores()),
-        patch(_BROWSER_PATH, return_value=browser),
         patch.object(
             service,
             "_start_event_service",
@@ -326,18 +322,16 @@ class TestProfileLaunch:
         assert exc_info.value.mcp_server_refs == ["mcp-server-x"]
 
     @pytest.mark.asyncio
-    async def test_an_acp_profile_launches_an_acp_agent_without_browser(self, tmp_path):
+    async def test_an_acp_profile_launches_an_acp_agent(self, tmp_path):
         profile = _make_acp_profile()
 
         _, launched = await _start(
             tmp_path,
             _profile_request(tmp_path, profile),
             stores=fakes.stores(profile),
-            browser=True,
         )
 
         assert isinstance(launched.agent, ACPAgent)
-        assert launched.agent.tools == []
 
     @pytest.mark.parametrize(
         ("sourcing", "expected"),
@@ -421,7 +415,6 @@ async def _start_with_agent(
     *,
     agent: FixtureAgent | None = None,
     agent_settings: dict[str, Any] | None = None,
-    browser: bool = False,
 ) -> AgentBase:
     request = StartConversationRequest(
         agent=cast(AgentBase, agent),
@@ -429,9 +422,7 @@ async def _start_with_agent(
         workspace=LocalWorkspace(working_dir=str(tmp_path)),
     )
     with patch(_STORES_PATH, side_effect=_no_stores):
-        _, launched = await _start(
-            tmp_path, request, persisted=persisted, browser=browser
-        )
+        _, launched = await _start(tmp_path, request, persisted=persisted)
     return launched.agent
 
 
@@ -484,7 +475,6 @@ class TestDirectAgentLaunch:
     async def test_the_memory_stamp_keeps_the_rest_of_the_context(self, tmp_path):
         agent_with_context = FixtureAgent(
             llm=LLM(model="gpt-4o", usage_id="llm"),
-            tools=[],
             agent_context=AgentContext(
                 load_memory=True, skills=[], system_message_suffix="client-set suffix"
             ),
@@ -523,19 +513,6 @@ class TestDirectAgentLaunch:
         assert context is not None
         assert isinstance(context.current_datetime, datetime)
         assert context.current_datetime >= before
-
-    @pytest.mark.asyncio
-    async def test_acp_agent_settings_keep_browser_with_the_external_agent(
-        self, tmp_path
-    ):
-        agent = await _start_with_agent(
-            tmp_path,
-            PersistedSettings(),
-            agent_settings=_SETTINGS_PAYLOAD,
-            browser=True,
-        )
-
-        assert "browser_tool_set" not in {tool.name for tool in agent.tools}
 
 
 # ---------------------------------------------------------------------------

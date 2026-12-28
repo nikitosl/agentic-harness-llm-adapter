@@ -1,15 +1,12 @@
 """Tests for event immutability."""
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Self
 
 import pytest
 
 from openhands.sdk.event import (
     ActionEvent,
     AgentErrorEvent,
-    Condensation,
-    CondensationRequest,
     Event,
     MessageEvent,
     ObservationEvent,
@@ -23,12 +20,7 @@ from openhands.sdk.llm import (
     MessageToolCall,
     TextContent,
 )
-from openhands.sdk.tool import ToolDefinition, ToolExecutor
 from openhands.sdk.tool.schema import Action, Observation
-
-
-if TYPE_CHECKING:
-    from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 
 
 class EventsImmutabilityMockAction(Action):
@@ -45,34 +37,6 @@ class EventsImmutabilityMockObservation(Observation):
     @property
     def to_llm_content(self) -> Sequence[TextContent | ImageContent]:
         return [TextContent(text=self.result)]
-
-
-class EventsImmutabilityMockExecutor(ToolExecutor):
-    """Mock executor for testing."""
-
-    def __call__(
-        self,
-        action: EventsImmutabilityMockAction,
-        conversation: "LocalConversation | None" = None,
-    ) -> EventsImmutabilityMockObservation:
-        return EventsImmutabilityMockObservation.from_text("test")
-
-
-class EventsImmutabilityMockTool(
-    ToolDefinition[EventsImmutabilityMockAction, EventsImmutabilityMockObservation]
-):
-    """Mock tool for testing."""
-
-    @classmethod
-    def create(cls, *args, **kwargs) -> Sequence[Self]:
-        return [
-            cls(
-                description="Test tool",
-                action_type=EventsImmutabilityMockAction,
-                observation_type=EventsImmutabilityMockObservation,
-                executor=EventsImmutabilityMockExecutor(),
-            )
-        ]
 
 
 class _TestEventForImmutability(Event):
@@ -107,11 +71,9 @@ def test_event_base_is_frozen():
 
 def test_system_prompt_event_is_frozen():
     """Test that SystemPromptEvent instances are frozen."""
-    tool = EventsImmutabilityMockTool.create()[0]
-
     event = SystemPromptEvent(
         system_prompt=TextContent(text="Test system prompt"),
-        tools=[tool],
+        dynamic_context=TextContent(text="Test dynamic context"),
     )
 
     # Test that we cannot modify any field
@@ -119,7 +81,7 @@ def test_system_prompt_event_is_frozen():
         event.system_prompt = TextContent(text="Modified prompt")
 
     with pytest.raises(Exception):
-        event.tools = []
+        event.dynamic_context = None
 
     with pytest.raises(Exception):
         event.id = "modified_id"
@@ -276,37 +238,6 @@ def test_pause_event_is_frozen():
         event.id = "modified_id"
 
 
-def test_condensation_is_frozen():
-    """Test that Condensation instances are frozen."""
-    event = Condensation(
-        forgotten_event_ids={"event1", "event2"},
-        summary="Test summary",
-        llm_response_id="condensation_response_1",
-    )
-
-    # Test that we cannot modify any field
-    with pytest.raises(Exception):
-        event.forgotten_event_ids = {"modified_event"}
-
-    with pytest.raises(Exception):
-        event.summary = "Modified summary"
-
-    with pytest.raises(Exception):
-        event.summary_offset = 10
-
-
-def test_condensation_request_is_frozen():
-    """Test that CondensationRequest instances are frozen."""
-    event = CondensationRequest()
-
-    # Test that we cannot modify any field
-    with pytest.raises(Exception):
-        event.source = "agent"
-
-    with pytest.raises(Exception):
-        event.id = "modified_id"
-
-
 def test_event_model_copy_creates_new_instance():
     """Test that model_copy can create modified versions of frozen events."""
     event = PauseEvent()
@@ -320,29 +251,3 @@ def test_event_model_copy_creates_new_instance():
     assert event.id == original_id
     assert modified_event.id == "new_id"
     assert modified_event.source == event.source
-
-
-def test_event_immutability_prevents_mutation_bugs():
-    """Test that frozen events prevent the type of mutation bugs fixed in PR #226."""
-    tool = EventsImmutabilityMockTool.create()[0]
-
-    event = SystemPromptEvent(
-        system_prompt=TextContent(text="Test system prompt"),
-        tools=[tool],
-    )
-
-    # Store original tool data
-    original_tool_name = event.tools[0].name
-    original_tool_description = event.tools[0].description
-
-    # Call visualize multiple times (this used to cause mutations)
-    for _ in range(3):
-        _ = event.visualize
-
-    # Verify no mutation occurred - the event data should be unchanged
-    assert event.tools[0].name == original_tool_name
-    assert event.tools[0].description == original_tool_description
-
-    # Verify that attempting to modify the event fields directly fails
-    with pytest.raises(Exception):
-        event.tools = []  # This should fail because the event is frozen

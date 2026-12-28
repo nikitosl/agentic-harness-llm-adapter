@@ -32,7 +32,6 @@ from openhands.sdk.errors import (
     Unprocessable,
 )
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
-from openhands.sdk.llm.meta_profile_store import MetaProfileStore
 from openhands.sdk.llm.provider_connection_store import ProviderConnectionNotFound
 from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
 
@@ -168,13 +167,12 @@ def test_error_responses_reads_the_table() -> None:
     [
         (LLMProfileStore, "Profile store is busy. Please retry."),
         (AgentProfileStore, "Profile store is busy. Please retry."),
-        (MetaProfileStore, "Meta-profile store is busy. Please retry."),
     ],
-    ids=["llm-profiles", "agent-profiles", "meta-profiles"],
+    ids=["llm-profiles", "agent-profiles"],
 )
 def test_store_lock_timeouts_are_busy_with_the_old_detail(
     tmp_path: Path,
-    make_store: type[LLMProfileStore | AgentProfileStore | MetaProfileStore],
+    make_store: type[LLMProfileStore | AgentProfileStore],
     detail: str,
 ) -> None:
     store = make_store(base_dir=tmp_path)

@@ -5,10 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.context.memory import MEMORY_INDEX_RELPATH, load_memory
-from openhands.sdk.llm import LLM
-from tests.fixtures.agents import FixtureAgent
+from openhands.sdk.context.prompts.section import PromptContext
+from openhands.sdk.context.prompts.sections.static import MemorySection
 
 
 @pytest.fixture(autouse=True)
@@ -151,26 +150,23 @@ def test_load_memory_treats_unreadable_index_as_absent(
 _USER_MEMORY_RE = re.compile(r"\* User memory: `([^`]+)`")
 
 
-def _advertised_user_memory_dir(agent: FixtureAgent) -> Path:
-    """The user-memory directory the agent is instructed to write to.
+def _memory_block(memory_enabled: bool = True) -> str:
+    ctx = PromptContext(template_kwargs={"memory_enabled": memory_enabled})
+    return MemorySection().render(ctx) or ""
+
+
+def _advertised_user_memory_dir() -> Path:
+    """The user-memory directory the <MEMORY> guidance instructs writes to.
 
     Parsed out of the rendered static ``<MEMORY>`` block -- i.e. the exact text
     the model sees, not an internal helper -- so the test proves the instructed
     write path stays aligned with ``load_memory``'s read path. A leading ``~`` is
     expanded so the returned path is comparable to the loader's resolved path.
     """
-    static = agent.static_system_message
-    match = _USER_MEMORY_RE.search(static)
-    assert match, f"no user-memory bullet in static <MEMORY> block:\n{static}"
+    block = _memory_block()
+    match = _USER_MEMORY_RE.search(block)
+    assert match, f"no user-memory bullet in static <MEMORY> block:\n{block}"
     return Path(match.group(1)).expanduser()
-
-
-def _memory_agent() -> FixtureAgent:
-    return FixtureAgent(
-        llm=LLM(model="claude-sonnet-5-5", usage_id="memory-align"),
-        tools=[],
-        agent_context=AgentContext(load_memory=True),
-    )
 
 
 def test_instructed_write_path_matches_loader_read_path_with_persistence_dir(
@@ -181,7 +177,7 @@ def test_instructed_write_path_matches_loader_read_path_with_persistence_dir(
     persistence = tmp_path / "persistent"
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(persistence))
 
-    write_dir = _advertised_user_memory_dir(_memory_agent())
+    write_dir = _advertised_user_memory_dir()
     # The instruction points into OH_PERSISTENCE_DIR, not the ephemeral $HOME.
     assert write_dir == persistence / "memory"
     assert str(tmp_path / "home") not in str(write_dir)
@@ -204,7 +200,7 @@ def test_instructed_write_path_matches_loader_read_path_home_fallback(
     """Without OH_PERSISTENCE_DIR, both halves fall back to ~/.openhands/memory."""
     monkeypatch.delenv("OH_PERSISTENCE_DIR", raising=False)
 
-    write_dir = _advertised_user_memory_dir(_memory_agent())
+    write_dir = _advertised_user_memory_dir()
     assert write_dir == isolated_home / ".openhands" / "memory"
 
     memory_md = write_dir / "MEMORY.md"
@@ -256,23 +252,16 @@ def test_user_memory_line_absent_when_memory_disabled(
 ) -> None:
     """No user-memory directory is advertised unless memory is enabled."""
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "persistent"))
-    agent = FixtureAgent(
-        llm=LLM(model="claude-sonnet-5-5", usage_id="memory-off"),
-        tools=[],
-        agent_context=AgentContext(load_memory=False),
-    )
-    assert "* User memory:" not in agent.static_system_message
+    assert "* User memory:" not in _memory_block(memory_enabled=False)
 
 
 def test_instructed_write_path_resolved_at_call_time(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The path is resolved per render, so setting OH_PERSISTENCE_DIR after the
-    agent is constructed is still honored (matches get_user_persistence_dir)."""
-    agent = _memory_agent()
-
+    """The path is resolved per render, so setting OH_PERSISTENCE_DIR after
+    import is still honored (matches get_user_persistence_dir)."""
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "late"))
-    assert _advertised_user_memory_dir(agent) == tmp_path / "late" / "memory"
+    assert _advertised_user_memory_dir() == tmp_path / "late" / "memory"
 
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "later"))
-    assert _advertised_user_memory_dir(agent) == tmp_path / "later" / "memory"
+    assert _advertised_user_memory_dir() == tmp_path / "later" / "memory"

@@ -452,9 +452,6 @@ def _migrate_agent_settings_v10_to_v11(payload: dict[str, Any]) -> dict[str, Any
     for key in ("mcp_config", "agent_context"):
         if key in payload:
             migrated[key] = payload[key]
-    verification = payload.get("verification")
-    if isinstance(verification, Mapping) and "critic_api_key" in verification:
-        migrated["verification"] = {"critic_api_key": verification["critic_api_key"]}
     return migrated
 
 
@@ -1281,10 +1278,9 @@ class ACPAgentSettings(AgentSettingsBase):
     mcp_config: dict[str, MCPServer] = Field(
         default_factory=dict,
         description=(
-            "MCP servers to make available to the ACP subprocess. Unlike the "
-            "OpenHands agent — where these become in-process MCP tools — the "
-            "servers are forwarded to the ACP server at session creation and it "
-            "owns the connection. Remote (http/sse) servers are only forwarded "
+            "MCP servers to make available to the ACP subprocess. The servers "
+            "are forwarded to the ACP server at session creation and it owns "
+            "the connection. Remote (http/sse) servers are only forwarded "
             "when the ACP server advertises support for that transport; stdio "
             "servers (which run inside the runtime) are always forwarded."
         ),

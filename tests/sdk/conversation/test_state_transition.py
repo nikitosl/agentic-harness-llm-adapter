@@ -24,7 +24,7 @@ Status = ConversationExecutionStatus
 def state(tmp_path) -> ConversationState:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
     conversation = Conversation(
-        agent=FixtureAgent(llm=llm, tools=[]), persistence_dir=str(tmp_path)
+        agent=FixtureAgent(llm=llm), persistence_dir=str(tmp_path)
     )
     assert isinstance(conversation, LocalConversation)
     return conversation._state

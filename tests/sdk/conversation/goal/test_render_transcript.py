@@ -1,65 +1,78 @@
-"""One complete test of the exact transcript the judge sees, over a REAL trace.
+"""The exact transcript the goal judge sees for an ACP agent's turn.
 
-``fixtures/events.jsonl`` is a trimmed slice of the persisted events of an actual
-conversation (a PR-review automation run: ``terminal`` tool calls + observations
-+ state updates), loaded with the SDK's real deserializer
-(``Event.model_validate_json``). ``fixtures/expected_transcript.txt`` is the
-byte-for-byte golden of exactly what ``judge_goal`` feeds the judge -- so this
-also guards the rendering and the persisted event format.
+An ACP turn persists the user's message, the ACP server's tool calls (which
+are not LLM-convertible), state updates, and the FinishAction/FinishObservation
+pair that closes the turn. The judge sees only the messages and the finish.
 """
 
-from collections import Counter
-from pathlib import Path
-
-import pytest
+import json
 
 from openhands.sdk.conversation.goal import judge_goal
 from openhands.sdk.conversation.goal.judge import _render_transcript
-from openhands.sdk.event import Event, LLMConvertibleEvent, SystemPromptEvent
-from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.testing import TestLLM
+from openhands.sdk.event import (
+    ACPToolCallEvent,
+    ActionEvent,
+    ConversationStateUpdateEvent,
+    LLMConvertibleEvent,
+    MessageEvent,
+    ObservationEvent,
+    SystemPromptEvent,
+)
+from openhands.sdk.llm import Message, MessageToolCall, TextContent
+from openhands.sdk.tool import FinishAction, FinishObservation
+from tests.fixtures.test_llm import TestLLM
 
 
-# The trace's `terminal` tool actions need openhands-tools to deserialize their
-# kinds; skip in isolated openhands-sdk runs where it is not installed.
-pytest.importorskip("openhands.tools.terminal")
-
-
-_FIXTURES = Path(__file__).parent / "fixtures"
-
-
-def _load_trace() -> list[Event]:
-    lines = (_FIXTURES / "events.jsonl").read_text().splitlines()
-    return [Event.model_validate_json(line) for line in lines if line.strip()]
+def _acp_turn() -> list:
+    answer = "Fixed the failing test; token <secret-hidden> was not logged."
+    finish = ActionEvent(
+        thought=[],
+        action=FinishAction(message=answer),
+        tool_name="finish",
+        tool_call_id="call-1",
+        tool_call=MessageToolCall(
+            id="call-1",
+            name="finish",
+            arguments=json.dumps({"message": answer}),
+            origin="completion",
+        ),
+        llm_response_id="response-1",
+    )
+    return [
+        SystemPromptEvent(
+            system_prompt=TextContent(text="<SOUL>...big system prompt...</SOUL>")
+        ),
+        MessageEvent(
+            source="user",
+            llm_message=Message(
+                role="user", content=[TextContent(text="Fix the failing test")]
+            ),
+        ),
+        ACPToolCallEvent(tool_call_id="acp-1", title="uv run pytest", status="done"),
+        ConversationStateUpdateEvent(key="execution_status", value="running"),
+        finish,
+        ObservationEvent(
+            observation=FinishObservation.from_text(text=answer),
+            action_id=finish.id,
+            tool_name="finish",
+            tool_call_id="call-1",
+        ),
+    ]
 
 
 def test_render_transcript_for_judge():
-    events = _load_trace()
-
-    # A real trace: agent tool calls + observations + (non-rendered) state updates.
-    kinds = Counter(type(e).__name__ for e in events)
-    assert kinds["ActionEvent"] and kinds["ObservationEvent"]
-    assert kinds["ConversationStateUpdateEvent"]  # present, but NOT LLM-convertible
-
+    events = _acp_turn()
     convertible = [e for e in events if isinstance(e, LLMConvertibleEvent)]
+
     transcript = _render_transcript(convertible)
 
-    # Tool calls render as: ActionEvent -> assistant reasoning turn,
-    # ObservationEvent -> `tool:` turn.
-    assert "assistant: <think>" in transcript
-    assert "\n\ntool: " in transcript
-    # Secrets are redacted in what the judge sees.
-    assert "<secret-hidden>" in transcript
-
-    # The (large) system prompt is excluded by design: prepending a
-    # SystemPromptEvent does not change the rendered transcript.
-    system_event = SystemPromptEvent(
-        system_prompt=TextContent(text="<SOUL>...big system prompt...</SOUL>"),
-        tools=[],
+    # The system prompt and the ACP server's own tool calls are left out; the
+    # user's request and the finished turn are what the judge audits.
+    assert transcript == (
+        "user: Fix the failing test\n\n"
+        "tool: Fixed the failing test; token <secret-hidden> was not logged."
     )
-    assert _render_transcript([system_event, *convertible]) == transcript
 
-    # The full kernel turns this transcript into a verdict (the judge's feedback).
     judge = TestLLM.from_messages(
         [
             Message(
@@ -68,10 +81,6 @@ def test_render_transcript_for_judge():
             )
         ]
     )
-    verdict = judge_goal(judge, "Review PR #3745", events)
+    verdict = judge_goal(judge, "Fix the failing test", events)
     assert verdict.complete is True
     assert verdict.score == 0.8
-
-    # Byte-for-byte: EXACTLY what judge_goal feeds the judge over the real trace.
-    expected = (_FIXTURES / "expected_transcript.txt").read_text()
-    assert transcript == expected

@@ -45,6 +45,17 @@ def _response(content: str, response_id: str = "chatcmpl-test") -> ModelResponse
     )
 
 
+class _EmptyRetryReplyAgent(FixtureAgent):
+    """One LLM call per turn; its reply finishes the turn."""
+
+    def step(self, conversation, on_event, on_token=None) -> None:
+        response = self.llm.completion(
+            [Message(role="user", content=[TextContent(text="continue")])]
+        )
+        on_event(MessageEvent(source="agent", llm_message=response.message))
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "reply")
+
+
 def _conversation(tmpdir: str, *, num_retries: int) -> LocalConversation:
     llm = LLM(
         usage_id="test-llm",
@@ -56,7 +67,7 @@ def _conversation(tmpdir: str, *, num_retries: int) -> LocalConversation:
         temperature=0.0,
     )
     conversation = Conversation(
-        agent=FixtureAgent(llm=llm, tools=[]),
+        agent=_EmptyRetryReplyAgent(llm=llm),
         persistence_dir=tmpdir,
         workspace=tmpdir,
     )
@@ -76,7 +87,7 @@ def _message_events(conversation: LocalConversation) -> list[MessageEvent]:
 @patch("openhands.sdk.llm.llm.litellm_completion")
 def test_empty_completions_retry_without_persisting_or_sticking(mock_completion):
     """Three empty completions then a normal reply: the run finishes with no
-    empty agent turn, no nudge, and no stuck detection."""
+    empty agent turn and no nudge."""
     mock_completion.side_effect = [
         _response(""),
         _response(""),

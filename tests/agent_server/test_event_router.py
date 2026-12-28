@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 
 from openhands.agent_server import event_router as event_router_module
 from openhands.agent_server.api import add_domain_error_handler
-from openhands.agent_server.dependencies import get_event_service
+from openhands.agent_server.dependencies import get_event_reader, get_event_service
 from openhands.agent_server.event_router import (
     event_router,
     normalize_datetime_to_server_timezone,
@@ -515,7 +515,7 @@ class TestSearchEventsEndpoint:
     ):
         """Test search events with naive datetime (no timezone)."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the search_events method to return a sample result
@@ -552,7 +552,7 @@ class TestSearchEventsEndpoint:
     ):
         """Test search events with timezone-aware datetime."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the search_events method to return a sample result
@@ -589,7 +589,7 @@ class TestSearchEventsEndpoint:
         """Test search events with both timestamp filters using
         timezone-aware datetimes."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the search_events method to return a sample result
@@ -626,7 +626,7 @@ class TestSearchEventsEndpoint:
     ):
         """Test count events with timezone-aware datetime."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the count_events method to return a sample result
@@ -659,7 +659,7 @@ class TestSearchEventsEndpoint:
     ):
         """Test count events with source filter."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the count_events method to return a sample result
@@ -693,7 +693,7 @@ class TestSearchEventsEndpoint:
         """Test that different timezone representations of the same moment
         normalize consistently."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the search_events method to return a sample result
@@ -748,7 +748,7 @@ class TestSearchEventsEndpoint:
     ):
         """Test search events with source filter."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the search_events method to return a sample result
@@ -783,7 +783,7 @@ class TestSearchEventsEndpoint:
     ):
         """Test search events with multiple filters including source."""
         # Override the dependency to return our mock
-        client.app.dependency_overrides[get_event_service] = lambda: mock_event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: mock_event_service
 
         try:
             # Mock the search_events method to return a sample result
@@ -869,7 +869,7 @@ class TestSearchEventsEndpoint:
         conversation._state = state
         event_service._conversation = conversation
 
-        client.app.dependency_overrides[get_event_service] = lambda: event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: event_service
 
         try:
             # Test filtering by source="user" - should return 2 events
@@ -942,7 +942,7 @@ class TestSearchEventsEndpoint:
         conversation._state = state
         event_service._conversation = conversation
 
-        client.app.dependency_overrides[get_event_service] = lambda: event_service
+        client.app.dependency_overrides[get_event_reader] = lambda: event_service
 
         try:
             # Test filtering by body="hello" (case-insensitive) - should return 2 events
@@ -975,7 +975,7 @@ def test_unknown_event_id_is_404_and_null_in_batch(client, sample_conversation_i
     conversation = MagicMock()
     conversation._state.events = event_log
     event_service._conversation = conversation
-    client.app.dependency_overrides[get_event_service] = lambda: event_service
+    client.app.dependency_overrides[get_event_reader] = lambda: event_service
     url = f"/api/conversations/{sample_conversation_id}/events"
 
     try:

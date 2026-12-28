@@ -64,7 +64,6 @@ def mock_event_service():
                         model="test-model",
                         api_key=SecretStr("test-key"),
                     ),
-                    tools=[],
                 ),
                 conversations_dir=temp_path / "conversations_dir",
             )
@@ -1408,7 +1407,7 @@ class TestConversationWebhookSubscriber:
         # Create sample conversation info
         conversation_info = ConversationInfo(
             id=uuid4(),
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=mock_event_service.stored.workspace,
             created_at=utc_now(),
             updated_at=utc_now(),
@@ -1456,7 +1455,7 @@ class TestConversationWebhookSubscriber:
         # Create sample conversation info
         conversation_info = ConversationInfo(
             id=uuid4(),
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=mock_event_service.stored.workspace,
             created_at=utc_now(),
             updated_at=utc_now(),
@@ -1497,7 +1496,7 @@ class TestConversationWebhookSubscriber:
         # Create sample conversation info
         conversation_info = ConversationInfo(
             id=uuid4(),
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=mock_event_service.stored.workspace,
             created_at=utc_now(),
             updated_at=utc_now(),

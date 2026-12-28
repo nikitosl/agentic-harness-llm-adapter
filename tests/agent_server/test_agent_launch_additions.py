@@ -22,7 +22,6 @@ from openhands.sdk.conversation.state import (
 from openhands.sdk.launch import LaunchRuntime, finalize
 from openhands.sdk.profiles import ACPAgentProfile
 from openhands.sdk.skills import Skill
-from openhands.sdk.tool.client_tool import ClientToolSpec
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import FixtureAgent
 from tests.sdk.launch import fakes
@@ -31,18 +30,11 @@ from tests.sdk.launch import fakes
 _RUNTIME_SERVICES = """<RUNTIME_SERVICES>
 * Automation: http://localhost:18001
 </RUNTIME_SERVICES>"""
-_CANVAS_UI = ClientToolSpec(
-    name="canvas_ui_client",
-    description="Control the Canvas UI.",
-    parameters={"type": "object", "properties": {}},
-)
 
 
 def _agent(suffix: str | None = None) -> FixtureAgent:
     context = AgentContext(system_message_suffix=suffix) if suffix else None
-    return FixtureAgent(
-        llm=LLM(model="gpt-4o", usage_id="llm"), tools=[], agent_context=context
-    )
+    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"), agent_context=context)
 
 
 def _mock_event_service(state: ConversationState) -> AsyncMock:
@@ -50,7 +42,6 @@ def _mock_event_service(state: ConversationState) -> AsyncMock:
     event_service.get_state.return_value = state
     event_service.stored = MagicMock(
         launched_agent_profile=None,
-        client_tools=[],
         title=None,
         metrics=None,
         created_at=datetime.now(UTC),
@@ -113,14 +104,12 @@ async def test_launch_additions_apply_after_agent_resolution(
             agent_profile_id=profile.id,
             workspace=LocalWorkspace(working_dir=str(tmp_path)),
             agent_launch_additions=additions,
-            client_tools=[_CANVAS_UI],
         )
         if profile_launch
         else StartConversationRequest(
             agent=raw_agent,
             workspace=LocalWorkspace(working_dir=str(tmp_path)),
             agent_launch_additions=additions,
-            client_tools=[_CANVAS_UI],
         )
     )
     state = ConversationState(
@@ -161,10 +150,7 @@ async def test_launch_additions_apply_after_agent_resolution(
         if profile_launch
         else f"PROFILE_BASELINE\n\n{_RUNTIME_SERVICES}"
     )
-    assert [tool.name for tool in agent.tools] == ["canvas_ui_client"]
     assert stored.agent_launch_additions is None
-    assert stored.client_tools == [_CANVAS_UI]
-    assert stored.tool_module_qualnames == {}
     assert (stored.launched_agent_profile is not None) is profile_launch
 
     restored_agent = type(agent).model_validate(agent.model_dump(mode="json"))
@@ -172,9 +158,8 @@ async def test_launch_additions_apply_after_agent_resolution(
     restored_suffix = restored_agent.agent_context.system_message_suffix
     assert restored_suffix is not None
     assert restored_suffix.count("<RUNTIME_SERVICES>") == 1
-    assert [tool.name for tool in restored_agent.tools] == ["canvas_ui_client"]
     restored = StoredConversation.model_validate(stored.model_dump(mode="json"))
-    assert restored.client_tools == [_CANVAS_UI]
+    assert restored.agent_launch_additions is None
 
 
 def _skill(name: str, content: str | None = None) -> Skill:
@@ -184,7 +169,6 @@ def _skill(name: str, content: str | None = None) -> Skill:
 def _agent_with(skills: list[Skill], disabled: list[str] | None = None) -> FixtureAgent:
     return FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="llm"),
-        tools=[],
         agent_context=AgentContext(skills=skills, disabled_skills=disabled or []),
     )
 
@@ -236,7 +220,7 @@ class TestLaunchSkills:
         ]
 
     def test_an_agent_without_a_context_still_receives_them(self):
-        agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"), tools=[])
+        agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="llm"))
         assert sorted(_launched_skills(agent, [_skill("docker")])) == ["docker"]
 
     def test_the_field_defaults_to_none(self):

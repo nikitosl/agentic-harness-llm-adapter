@@ -13,16 +13,14 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-import uvicorn
 from fastmcp import FastMCP
 from fastmcp.client.auth import OAuth
 from fastmcp.mcp_config import MCPConfig as FastMCPConfig, RemoteMCPServer
 from key_value.aio.stores.memory import MemoryStore
 from pydantic import SecretStr
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import PlainTextResponse
 
 from openhands.sdk.mcp import create_mcp_tools
+from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.config import (
     MCPApiKeyAuthCredential,
     MCPBasicAuthCredential,
@@ -101,6 +99,14 @@ def stdio_fetch_mcp_config() -> dict:
 )
 def test_mcp_auth_credentials_to_http_headers(credential, expected):
     assert credential.to_http_headers() == expected
+
+
+def _call_text(client: MCPClient, name: str, arguments: dict) -> str:
+    """Call an MCP tool through the connected client; return its text output."""
+    result = client.call_async_from_sync(
+        client.call_tool, name, arguments, timeout=10.0
+    )
+    return "".join(getattr(block, "text", "") for block in result.content)
 
 
 def _find_free_port() -> int:
@@ -504,10 +510,7 @@ def test_create_mcp_tools_http_server(http_mcp_server: MCPTestServer):
 
     # Verify tool schemas are properly loaded
     greet_tool = next(t for t in tools if t.name == "greet")
-    openai_schema = greet_tool.to_openai_tool()
-    assert openai_schema["type"] == "function"
-    assert "parameters" in openai_schema["function"]
-    assert "name" in openai_schema["function"]["parameters"]["properties"]
+    assert "name" in greet_tool.input_schema["properties"]
 
 
 def test_create_mcp_tools_sse_server(sse_mcp_server: MCPTestServer):
@@ -571,25 +574,11 @@ def test_create_mcp_tools_http_schema_validation(http_mcp_server: MCPTestServer)
     tools = create_mcp_tools(native_mcp_config(config), timeout=10.0)
     add_tool = next(t for t in tools if t.name == "add_numbers")
 
-    openai_schema = add_tool.to_openai_tool()
-    params = openai_schema["function"].get("parameters", {})
+    params = add_tool.input_schema
     assert params["properties"]["a"]["type"] == "integer"
     assert params["properties"]["b"]["type"] == "integer"
     assert "a" in params["required"]
     assert "b" in params["required"]
-
-    responses_schema = add_tool.to_responses_tool()
-    responses_params = responses_schema["parameters"]
-    assert isinstance(responses_params, dict)
-    responses_properties = responses_params["properties"]
-    assert isinstance(responses_properties, dict)
-    responses_required = responses_params["required"]
-    assert isinstance(responses_required, list)
-    assert responses_properties["a"]["type"] == "integer"
-    assert responses_properties["b"]["type"] == "integer"
-    assert "a" in responses_required
-    assert "b" in responses_required
-    assert "data" not in responses_properties
 
 
 def test_create_mcp_tools_transport_inferred_from_url(http_mcp_server: MCPTestServer):
@@ -633,15 +622,9 @@ def test_execute_http_tool(http_mcp_server: MCPTestServer):
         }
     }
 
-    tools = create_mcp_tools(native_mcp_config(config), timeout=10.0)
-    greet_tool = next(t for t in tools if t.name == "greet")
-
-    action = greet_tool.action_from_arguments({"name": "World"})
-    assert greet_tool.executor is not None
-    observation = greet_tool.executor(action)
-
-    assert observation is not None
-    assert "Hello, World!" in observation.text
+    with create_mcp_tools(native_mcp_config(config), timeout=10.0) as client:
+        assert "greet" in {t.name for t in client}
+        assert "Hello, World!" in _call_text(client, "greet", {"name": "World"})
 
 
 def test_execute_sse_tool(sse_mcp_server: MCPTestServer):
@@ -655,15 +638,9 @@ def test_execute_sse_tool(sse_mcp_server: MCPTestServer):
         }
     }
 
-    tools = create_mcp_tools(native_mcp_config(config), timeout=10.0)
-    multiply_tool = next(t for t in tools if t.name == "multiply")
-
-    action = multiply_tool.action_from_arguments({"x": 6, "y": 7})
-    assert multiply_tool.executor is not None
-    observation = multiply_tool.executor(action)
-
-    assert observation is not None
-    assert "42" in observation.text
+    with create_mcp_tools(native_mcp_config(config), timeout=10.0) as client:
+        assert "multiply" in {t.name for t in client}
+        assert "42" in _call_text(client, "multiply", {"x": 6, "y": 7})
 
 
 def test_create_mcp_tools_connection_to_nonexistent_server():
@@ -730,51 +707,10 @@ def test_create_mcp_tools_stdio_server():
     assert len(tools) == 1
     assert tools[0].name == "fetch"
 
-    # Get the schema from the OpenAI tool since MCPToolAction now uses dynamic
-    # schema
-    openai_tool = tools[0].to_openai_tool()
-    assert openai_tool["type"] == "function"
-    assert "parameters" in openai_tool["function"]
-    input_schema = openai_tool["function"]["parameters"]
-
-    assert "type" in input_schema
+    input_schema = tools[0].input_schema
     assert input_schema["type"] == "object"
-    assert "properties" in input_schema
-    assert "url" in input_schema["properties"]
     assert input_schema["properties"]["url"]["type"] == "string"
-    assert "required" in input_schema
     assert "url" in input_schema["required"]
-
-    # security_risk should NOT be in the schema when no security analyzer is enabled
-    assert "security_risk" not in input_schema["required"]
-    assert "security_risk" not in input_schema["properties"]
-
-    mcp_tool = tools[0].to_mcp_tool()
-    mcp_schema = mcp_tool["inputSchema"]
-
-    # Check that both schemas have the same essential structure
-    assert mcp_schema["type"] == input_schema["type"]
-    assert set(mcp_schema["required"]) == set(input_schema["required"])
-
-    # Check that all properties from input_schema exist in mcp_schema
-    # (excluding meta fields like 'summary' which are for LLM, not tool interface)
-    for prop_name, prop_def in input_schema["properties"].items():
-        if prop_name == "summary":
-            continue  # summary is a meta field for LLM, not part of tool interface
-        assert prop_name in mcp_schema["properties"]
-        assert mcp_schema["properties"][prop_name]["type"] == prop_def["type"]
-        assert (
-            mcp_schema["properties"][prop_name]["description"]
-            == prop_def["description"]
-        )
-
-    assert openai_tool["function"]["name"] == "fetch"
-
-    # security_risk should NOT be in the OpenAI tool schema when no security analyzer is enabled  # noqa: E501
-    assert "security_risk" not in input_schema["required"]
-    assert "security_risk" not in input_schema["properties"]
-
-    assert tools[0].executor is not None
 
 
 def test_create_mcp_tools_timeout_error_message():
@@ -815,53 +751,3 @@ def test_create_mcp_tools_timeout_error_message():
 
         assert exc_info.value.timeout == 30.0
         assert exc_info.value.config is not None
-
-
-def test_mcp_tool_reconnects_after_http_error():
-    mcp = FastMCP("http-error-test-server")
-
-    @mcp.tool()
-    def ping() -> str:
-        return "pong"
-
-    class FailFirstToolCall(BaseHTTPMiddleware):
-        failed = False
-
-        async def dispatch(self, request, call_next):
-            body = (await request.body()).replace(b" ", b"")
-            if not self.failed and b'"method":"tools/call"' in body:
-                self.failed = True
-                return PlainTextResponse("gateway timeout", status_code=504)
-            return await call_next(request)
-
-    port = _find_free_port()
-    app = mcp.http_app(path="/mcp")
-    app.add_middleware(FailFirstToolCall)
-    server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error")
-    )
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    _wait_for_port(port)
-
-    try:
-        config = {
-            "server": {"transport": "http", "url": f"http://127.0.0.1:{port}/mcp"}
-        }
-        with create_mcp_tools(coerce_mcp_config(config), timeout=5) as client:
-            tool = next(tool for tool in client if tool.name == "ping")
-            assert tool.executor is not None
-            action = tool.action_from_arguments({})
-
-            first = tool.executor(action)
-            second = tool.executor(action)
-
-            assert first.is_error
-            # mcp 2 reports a non-2xx HTTP answer as a JSON-RPC error without
-            # the status line, so only the failed call itself is checked.
-            assert "Error calling MCP tool ping" in first.text
-            assert not second.is_error
-            assert "pong" in second.text
-    finally:
-        server.should_exit = True
-        thread.join(timeout=5)

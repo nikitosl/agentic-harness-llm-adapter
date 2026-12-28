@@ -4,14 +4,12 @@ import base64
 from enum import Enum
 from typing import Literal, NamedTuple
 
-import mcp.types
 from pydantic import BaseModel, SecretStr
 
 from openhands.sdk.conversation.secret_registry import SecretRegistry
-from openhands.sdk.event import Event
-from openhands.sdk.event.security import SecurityAnalysisEvent
+from openhands.sdk.event import Event, ObservationEvent
 from openhands.sdk.llm import ImageContent
-from openhands.sdk.mcp import MCPToolObservation
+from openhands.sdk.tool.builtins.finish import FinishObservation
 
 
 SECRET = "sk-supersecret-value"
@@ -112,12 +110,17 @@ def test_preserves_literal_values():
 
 
 def test_masked_event_source_still_loads():
-    event = SecurityAnalysisEvent(analyzer="iron", policy="p", risks={})
+    event = ObservationEvent(
+        observation=FinishObservation.from_text("iron"),
+        tool_name="tool",
+        tool_call_id="call-1",
+        action_id="action-1",
+    )
 
     masked = _registry("iron").mask_secrets_in_model(event)
 
     assert masked.source == "environment"
-    assert masked.analyzer == MASK
+    assert masked.observation.text == MASK
     assert Event.model_validate_json(masked.model_dump_json()) == masked
 
 
@@ -182,22 +185,3 @@ def test_preserves_data_image_urls_but_masks_regular_image_urls():
         f"data:image/png;base64,{payload}",
         f"https://example.com/{MASK}.png",
     ]
-
-
-def test_preserves_mcp_image_data_url():
-    payload = _base64_payload()
-    registry = SecretRegistry()
-    registry.update_secrets({"TOKEN": payload})
-    registry.get_secret_value("TOKEN")
-    result = mcp.types.CallToolResult(
-        content=[
-            mcp.types.ImageContent(type="image", data=payload, mime_type="image/png")
-        ]
-    )
-    observation = MCPToolObservation.from_call_tool_result("image_tool", result)
-
-    masked = registry.mask_secrets_in_model(observation)
-
-    image_content = masked.content[-1]
-    assert isinstance(image_content, ImageContent)
-    assert image_content.image_urls == [f"data:image/png;base64,{payload}"]

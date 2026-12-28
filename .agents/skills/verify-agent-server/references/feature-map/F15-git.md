@@ -19,7 +19,7 @@ pull-request status reads one GitHub pull request's state and the combined CI
 result of its head commit with the same token (409 `missing_provider_token`
 when there is none), for status badges.
 
-Source: `openhands-agent-server/openhands/agent_server/git_router.py`, `openhands-agent-server/openhands/agent_server/git_provider_service.py`, `openhands-agent-server/openhands/agent_server/runtime_router.py`, `openhands-sdk/openhands/sdk/git/`, `openhands-sdk/openhands/sdk/workspace/remote/remote_workspace_mixin.py`, `clients/typescript/src/workspace/remote-workspace.ts`, `clients/typescript/src/client/git-client.ts`
+Source: `openhands-agent-server/openhands/agent_server/git_router.py`, `openhands-agent-server/openhands/agent_server/git_provider_service.py`, `openhands-agent-server/openhands/agent_server/runtime_router.py`, `openhands-sdk/openhands/sdk/git/`, `clients/typescript/src/workspace/remote-workspace.ts`, `clients/typescript/src/client/git-client.ts`
 
 Needs: `llm`, `git`, `node`
 
@@ -53,7 +53,6 @@ Routes: `GET /api/conversations/{runtime_conversation_id}/git/changes`,
 - `F15.scoped`: the four conversation-scoped routes on a conversation whose workspace is the fixture repository return exactly what the global routes return.
 - `F15.scoped-guard`: scoped routes refuse a `path` outside the workspace (another directory, a same-prefix sibling, `..`, a symlink escape, a relative path, a second `path` parameter pointing outside) with 422 while the global route serves it; an unknown conversation is 404, a malformed id 422, and there is no scoped repository search.
 - `F15.scoped-restart`: after a restart the scoped routes still resolve the conversation's workspace and return the same changes.
-- `F15.sdk-workspace`: the Python SDK's `RemoteWorkspace.git_changes` and `git_diff` join relative paths to `working_dir` and return the same results plain and scoped (`runtime_conversation_id`), and the scoped workspace refuses a path outside it with 422.
 - `F15.ts-client`: the TypeScript client's `RemoteWorkspace.gitChanges` (with `ref`) and `gitDiff` return the same results plain and with `conversationId`, the scoped one rejects a path outside the workspace, and `GitClient.searchRepositories` returns the `missing_token` page.
 - `F15.agent-changes`: after a real model run writes a file in a repository workspace, the scoped `changes` lists it as `ADDED` and the scoped `diff` shows the written text, and the event stream has the file editor's observation.
 - `F15.repo-search-token`: without a stored token, GitHub search is 200 `{"items": [], "next_page_id": null, "missing_token": true}`; a secret named `github_token` or `GH_TOKEN` is picked up (a malformed `page_id` is then validated and refused with 400), and deleting it restores `missing_token`.
@@ -84,8 +83,7 @@ Routes: `GET /api/conversations/{runtime_conversation_id}/git/changes`,
   `bind_local_conversation_runtime` dependency refuses a `path` that is not
   absolute or does not resolve inside `workspace.working_dir`. Driven by
   `F15.auth`, `F15.scoped`, `F15.scoped-guard`, `F15.scoped-restart` and
-  `F15.agent-changes`, and through the clients by `F15.sdk-workspace` and
-  `F15.ts-client`.
+  `F15.agent-changes`, and through the TypeScript client by `F15.ts-client`.
 - REST, provider search (global only):
   `GET /api/git/repositories/search?provider=github&query=...&limit=1..100&page_id=...`;
   the token comes from the server's secrets store (`PUT /api/settings/secrets`,
@@ -98,12 +96,6 @@ Routes: `GET /api/conversations/{runtime_conversation_id}/git/changes`,
   TypeScript client method calls it yet. Driven by the `F15.pr-status-*`
   bullets; the provider-dependent ones go through a local TLS stand-in for
   `api.github.com` (translated), and `F15.pr-status-github` is the real one.
-- SDK: `RemoteWorkspace.git_changes(path)` and `git_diff(path)` (and the
-  `AsyncRemoteWorkspace` versions) join a relative `path` to `working_dir` and
-  call the global routes, or the scoped ones when the workspace has
-  `runtime_conversation_id`. They send neither `ref` nor `commit`, and there is
-  no SDK method for `commits` or repository search. Driven by
-  `F15.sdk-workspace` (an `exec` program).
 - TypeScript client: `RemoteWorkspace.gitChanges(path, {ref})` and
   `gitDiff(path, {ref})` (scoped through the runtime transport when a
   `conversationId` is set); `GitClient.searchRepositories({provider, query,
@@ -586,42 +578,6 @@ Preconditions:
   ```
   The restored conversation still binds its workspace; the scoped changes are
   byte-identical to before the restart.
-- **Python SDK workspace (`F15.sdk-workspace`).** `RemoteWorkspace` with
-  `working_dir` set to the fixture, once plain and once scoped to `CID`
-  (`runtime_conversation_id`), through `exec`.
-  ```sh
-  cat > "$F/sdk_git.py" <<'PY'
-  import os
-  import sys
-  from uuid import UUID
-
-  import httpx
-
-  from openhands.sdk.workspace.remote.base import RemoteWorkspace
-
-  repo, cid = sys.argv[1], sys.argv[2]
-  host, key = os.environ["AGENT_SERVER_URL"], os.environ["SESSION_API_KEY"]
-  plain = RemoteWorkspace(host=host, api_key=key, working_dir=repo)
-  scoped = RemoteWorkspace(host=host, api_key=key, working_dir=repo, runtime_conversation_id=UUID(cid))
-  for ws in (plain, scoped):
-      changes = [(c.status.value, c.path.as_posix()) for c in ws.git_changes(".")]
-      assert changes == [("UPDATED", "README.md"), ("ADDED", "notes.txt")], changes
-      diff = ws.git_diff("README.md")
-      assert diff.original == "# QA fixture repo\n\nCreated by control-agent-server.", diff
-      assert diff.modified == "# QA fixture repo\n\nModified, not committed.", diff
-  try:
-      scoped.git_changes("/")
-  except httpx.HTTPStatusError as e:
-      assert e.response.status_code == 422, e
-  else:
-      raise AssertionError("scoped git_changes('/') was not refused")
-  print("SDK_GIT_OK")
-  PY
-  control-agent-server exec --expect-output SDK_GIT_OK --save F15.sdk-workspace/program -- uv run python "$F/sdk_git.py" "$REPO" "$CID"
-  ```
-  Relative paths (`"."`, `"README.md"`) are joined to `working_dir` before
-  the call, both workspaces return the fixture's two changes and the README
-  diff, and the scoped one raises a 422 `HTTPStatusError` for `/`.
 - **TypeScript client (`F15.ts-client`).** `RemoteWorkspace.gitChanges` and
   `gitDiff` plain and with `conversationId`, and
   `GitClient.searchRepositories`, from the built client in
@@ -1211,8 +1167,7 @@ Preconditions:
   under `/var/tmp`) or have its owner remove the stray `.git`.
 - A relative `path` on the global routes resolves against the server
   process's working directory (the run directory for `launch`); always send
-  absolute paths. The SDK joins relative paths to `working_dir` before
-  calling.
+  absolute paths.
 - Both diff sides drop the final newline and line endings are normalized
   (`\r\n` becomes `\n`, so a file whose only change is LF to CRLF is listed as
   `UPDATED` but diffs to identical sides). Other leading and trailing

@@ -22,7 +22,7 @@ from tests.fixtures.agents import FixtureAgent
 
 
 def _agent(model: str, usage_id: str = "default") -> FixtureAgent:
-    return FixtureAgent(llm=LLM(model=model, usage_id=usage_id), tools=[])
+    return FixtureAgent(llm=LLM(model=model, usage_id=usage_id))
 
 
 def test_resume_with_agent_none_keeps_persisted_agent(tmp_path):
@@ -93,7 +93,6 @@ def test_resume_drops_stored_mcp_server_without_command_or_url(tmp_path):
     cid = uuid.uuid4()
     agent = FixtureAgent(
         llm=LLM(model="model-a", usage_id="default"),
-        tools=[],
         mcp_config={"good": MCPServer(command="uvx", args=["fetch"])},
     )
     ConversationState.create(

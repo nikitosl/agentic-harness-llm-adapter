@@ -22,6 +22,21 @@ from openhands.sdk.settings import ACPAgentSettings
 from openhands.sdk.utils.cipher import Cipher
 
 
+_MCP_SECRET_ONLY_SETTINGS = {
+    "agent_settings": {
+        "mcp_config": {
+            "mcpServers": {
+                "github": {
+                    "command": "uvx",
+                    "args": ["mcp-server-github"],
+                    "env": {"GITHUB_TOKEN": "ghp-test"},
+                }
+            }
+        }
+    }
+}
+
+
 @pytest.fixture
 def persistence_dir():
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -31,21 +46,6 @@ def persistence_dir():
 @pytest.fixture
 def cipher():
     return Cipher(urlsafe_b64encode(b"a" * 32).decode("ascii"))
-
-
-def test_has_any_secret_detects_llm_api_key():
-    settings = PersistedSettings.model_validate(
-        {"agent_settings": {"llm": {"model": "gpt-4o", "api_key": "sk-test"}}}
-    )
-    assert settings.has_any_secret
-
-
-def test_has_any_secret_detects_critic_api_key():
-    """critic_api_key is a separate secret from llm.api_key."""
-    settings = PersistedSettings.model_validate(
-        {"agent_settings": {"verification": {"critic_api_key": "sk-critic"}}}
-    )
-    assert settings.has_any_secret
 
 
 def test_has_any_secret_detects_mcp_server_secret():
@@ -94,17 +94,15 @@ def test_secrets_has_any_secret_false_for_empty_secrets():
     assert not Secrets().has_any_secret
 
 
-def test_settings_save_warns_for_critic_key_only_without_cipher(
+def test_settings_save_warns_for_mcp_secret_only_without_cipher(
     persistence_dir, caplog
 ):
     """Regression test: before has_any_secret, the plaintext warning was
-    gated on llm_api_key_is_set alone, so a critic_api_key-only settings
-    object triggered no warning at all."""
+    gated on llm_api_key_is_set alone, so a settings object whose only
+    secret is outside the LLM triggered no warning at all."""
     caplog.set_level(logging.WARNING)
     store = FileSettingsStore(persistence_dir=persistence_dir)
-    settings = PersistedSettings.model_validate(
-        {"agent_settings": {"verification": {"critic_api_key": "sk-critic"}}}
-    )
+    settings = PersistedSettings.model_validate(_MCP_SECRET_ONLY_SETTINGS)
 
     store.save(settings)
 
@@ -120,11 +118,9 @@ def test_settings_save_no_warning_when_no_secrets_present(persistence_dir, caplo
     assert "PLAINTEXT" not in caplog.text
 
 
-def test_settings_save_with_cipher_round_trips_critic_key(persistence_dir, cipher):
+def test_settings_save_with_cipher_round_trips_mcp_secret(persistence_dir, cipher):
     store = FileSettingsStore(persistence_dir=persistence_dir, cipher=cipher)
-    settings = PersistedSettings.model_validate(
-        {"agent_settings": {"verification": {"critic_api_key": "sk-critic"}}}
-    )
+    settings = PersistedSettings.model_validate(_MCP_SECRET_ONLY_SETTINGS)
 
     store.save(settings)
 

@@ -55,7 +55,7 @@ class SelfEmittingFailingAgent(AgentBase):
 
 def test_run_raises_conversation_run_error_with_id():
     llm = LLM(model="gpt-4o-mini", api_key=None, usage_id="test-llm")
-    agent = FailingAgent(llm=llm, tools=[])
+    agent = FailingAgent(llm=llm)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         conv = Conversation(agent=agent, persistence_dir=tmpdir, workspace=tmpdir)
@@ -78,7 +78,7 @@ def test_run_raises_conversation_run_error_with_id():
 def test_run_error_includes_persistence_dir_and_issue_url():
     """Test that ConversationRunError includes persistence_dir and issue URL."""
     llm = LLM(model="gpt-4o-mini", api_key=None, usage_id="test-llm")
-    agent = FailingAgent(llm=llm, tools=[])
+    agent = FailingAgent(llm=llm)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         conv = Conversation(agent=agent, persistence_dir=tmpdir, workspace=tmpdir)
@@ -170,7 +170,7 @@ def test_run_does_not_duplicate_agent_emitted_error():
     must not append a generic str(exc) duplicate that would clobber it in clients
     showing the most recent error."""
     llm = LLM(model="gpt-4o-mini", api_key=None, usage_id="test-llm")
-    agent = SelfEmittingFailingAgent(llm=llm, tools=[])
+    agent = SelfEmittingFailingAgent(llm=llm)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         conv = Conversation(agent=agent, workspace=tmpdir)
@@ -189,7 +189,7 @@ def test_run_emits_generic_error_when_agent_did_not():
     """Control: an agent that raises WITHOUT self-emitting still gets the run
     loop's generic ConversationErrorEvent (regular-agent behaviour unchanged)."""
     llm = LLM(model="gpt-4o-mini", api_key=None, usage_id="test-llm")
-    agent = FailingAgent(llm=llm, tools=[])
+    agent = FailingAgent(llm=llm)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         conv = Conversation(agent=agent, workspace=tmpdir)
@@ -205,7 +205,7 @@ def test_run_emits_generic_error_when_agent_did_not():
 def test_run_error_without_persistence_dir():
     """Test that ConversationRunError works without persistence_dir."""
     llm = LLM(model="gpt-4o-mini", api_key=None, usage_id="test-llm")
-    agent = FailingAgent(llm=llm, tools=[])
+    agent = FailingAgent(llm=llm)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         # No persistence_dir set

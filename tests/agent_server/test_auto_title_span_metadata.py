@@ -39,7 +39,6 @@ def _probe_auto_title_spans() -> dict[str, Any]:
     from openhands.sdk.conversation.impl.local_conversation import LocalConversation
     from openhands.sdk.event.llm_convertible import MessageEvent
     from openhands.sdk.llm import LLM, Message, TextContent
-    from openhands.sdk.security.confirmation_policy import NeverConfirm
     from openhands.sdk.workspace import LocalWorkspace
     from tests.fixtures.agents import FixtureAgent
 
@@ -62,7 +61,7 @@ def _probe_auto_title_spans() -> dict[str, Any]:
         return instrumented_completion(**{**kwargs, "mock_response": "Fix Auth Bug"})
 
     llm = LLM(usage_id="probe-llm", model="gpt-4o", api_key=SecretStr("test-key"))
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
     conversation = Conversation(
         agent=agent,
         callbacks=[],
@@ -73,7 +72,6 @@ def _probe_auto_title_spans() -> dict[str, Any]:
     stored = StoredConversation(
         id=uuid4(),
         workspace=LocalWorkspace(working_dir="workspace/project"),
-        confirmation_policy=NeverConfirm(),
         initial_message=None,
         metrics=None,
         title=None,
@@ -134,11 +132,16 @@ def _probe_auto_title_spans() -> dict[str, Any]:
 def test_auto_title_llm_span_joins_the_conversation_trace() -> None:
     # Subprocess: Laminar.initialize() flips process-global tracing on for good,
     # which would change every later test in this worker.
+    # Run as a script, it needs the repository root to import ``tests``.
+    repo_root = os.path.dirname(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
     result = subprocess.run(
         [sys.executable, __file__],
         capture_output=True,
         text=True,
         timeout=600,
+        env={**os.environ, "PYTHONPATH": repo_root},
     )
     assert result.returncode == 0, result.stderr[-4000:]
     probe = json.loads(result.stdout.splitlines()[-1])

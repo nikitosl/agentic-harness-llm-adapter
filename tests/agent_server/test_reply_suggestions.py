@@ -21,7 +21,6 @@ from openhands.sdk.conversation.state import (
 )
 from openhands.sdk.event import ActionEvent, ConversationStateUpdateEvent, MessageEvent
 from openhands.sdk.llm import Message, MessageToolCall, TextContent
-from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.tool.builtins.finish import FinishAction
 from openhands.sdk.workspace import LocalWorkspace
 
@@ -198,7 +197,6 @@ def test_conversation_info_carries_the_replies():
         agent=ACPAgent(acp_command=["echo"]),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.FINISHED,
-        confirmation_policy=NeverConfirm(),
     )
     stored = StoredConversation(
         id=state.id,

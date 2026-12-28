@@ -1,22 +1,12 @@
-"""Phase 2 oracle: the default registry reproduces the legacy dynamic suffix.
+"""Unit tests for the default registry's static and dynamic sections.
 
-The static-tier template (``system_prompt.j2``) has been removed: the registry is the
-only static renderer now, and its output is pinned byte-for-byte by
-``test_prompt_snapshot.py``. The dynamic tier still renders Jinja
-(``system_message_suffix.j2``) live, so it is compared to ``dynamic_context`` here.
-
-The registry canonicalizes inter-section spacing to a single blank line, while the
-legacy suffix leaves 2--5 blanks around guarded sections (un-trimmed ``{% if %}`` tags).
-:func:`_canonical_gaps` collapses exactly those ``</TAG>``..3+ blanks..``<TAG>``
-boundaries, so every section *body* is asserted byte-for-byte; the registry's
-single-blank policy is the only normalized difference.
+The registry's full static and dynamic output is pinned byte-for-byte by
+``test_prompt_snapshot.py``; the dynamic tier is what
+``AgentContext.get_system_message_suffix`` renders for ACP agents.
 """
 
-import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
-from uuid import uuid4
 
 import pytest
 
@@ -40,45 +30,10 @@ from openhands.sdk.context.prompts.sections.static import (
     SecuritySection,
     SoulSection,
 )
-from openhands.sdk.conversation.state import ConversationState
-from openhands.sdk.llm import LLM
 from openhands.sdk.skills import KeywordTrigger, Skill
 from openhands.sdk.utils.path import to_posix_path
-from openhands.sdk.workspace import LocalWorkspace
-from tests.fixtures.agents import FixtureAgent
 
-from .test_prompt_snapshot import (
-    DYNAMIC_CONTEXT,
-    FAMILY_MODELS,
-    MATRIX,
-    Cell,
-    _build_agent,
-)
-
-
-# The registry joins sections with one blank line; the legacy templates leave 2-5
-# from un-trimmed `{% if %}`/`{% for %}` tags. Collapse runs of 3+ newlines that
-# adjoin a tag (closing tag before, or opening tag after) -- i.e. the inter-section
-# gaps. Within-section runs touch no tag (the SRA tiers, REPO_CONTEXT's `[BEGIN`
-# loop), so they survive; the dynamic custom-suffix gaps adjoin exactly one tag and
-# are still caught.
-_GAP_AFTER_CLOSE: Final[re.Pattern[str]] = re.compile(r"(</[A-Z_]+>)\n{3,}")
-_GAP_BEFORE_OPEN: Final[re.Pattern[str]] = re.compile(r"\n{3,}(<[A-Z_]+>)")
-# The no-agent_context dynamic path stamps a render-time `datetime.now()` (a default
-# AgentContext()), so the two renderers can't share the exact instant; mask that one
-# line to assert the surrounding blocks byte-for-byte.
-_DATETIME_LINE: Final[re.Pattern[str]] = re.compile(
-    r"The current date and time is: [^\n]+"
-)
-
-
-def _canonical_gaps(text: str) -> str:
-    text = _GAP_AFTER_CLOSE.sub(r"\1\n\n", text)
-    return _GAP_BEFORE_OPEN.sub(r"\n\n\1", text)
-
-
-def _mask_datetime(text: str) -> str:
-    return _DATETIME_LINE.sub("The current date and time is: <NOW>", text)
+from .test_prompt_snapshot import FAMILY_MODELS
 
 
 def test_default_registry_is_all_static() -> None:
@@ -207,39 +162,6 @@ def test_model_specific_omitted_without_matching_body() -> None:
     assert section.guard(_ctx()) is False  # no model family resolved
     # Family resolved but no model_specific body -> nothing to add.
     assert section.render(_ctx(model_family="meta_llama")) is None
-
-
-# --- dynamic tier: byte-for-byte vs the legacy suffix renderer -------------------
-
-
-@pytest.mark.parametrize("cell", MATRIX, ids=[c.id for c in MATRIX])
-def test_registry_dynamic_matches_legacy(cell: Cell) -> None:
-    agent = _build_agent(cell)
-    ctx = agent._build_prompt_context()
-    registry = create_registry().build(ctx).dynamic or ""
-    assert _canonical_gaps(registry) == _canonical_gaps(agent.dynamic_context or "")
-
-
-def test_registry_dynamic_matches_legacy_with_secret_registry(tmp_path: Path) -> None:
-    # get_dynamic_context(state) merges secrets from state.secret_registry -- the
-    # <CUSTOM_SECRETS> path the bare dynamic_context property does not exercise.
-    llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(llm=llm, tools=[], agent_context=DYNAMIC_CONTEXT)
-    state = ConversationState(
-        id=uuid4(),
-        agent=agent,
-        workspace=LocalWorkspace(working_dir=str(tmp_path)),
-    )
-    state.secret_registry.update_secrets({"GITHUB_TOKEN": "unused-in-snapshot"})
-
-    additional = state.secret_registry.get_secret_infos()
-    ctx = agent._build_prompt_context(additional_secret_infos=additional)
-    registry = create_registry().build(ctx).dynamic or ""
-    legacy = (agent.agent_context or AgentContext()).get_system_message_suffix(
-        llm_model=agent.llm.model,
-        additional_secret_infos=state.secret_registry.get_secret_infos(),
-    ) or ""
-    assert _canonical_gaps(registry) == _canonical_gaps(legacy)
 
 
 # --- dynamic tier: per-section unit tests ---------------------------------------
@@ -441,10 +363,9 @@ def test_dynamic_sections_render_into_dynamic_block() -> None:
     assert "<CURRENT_DATETIME>" not in blocks.static
 
 
-def test_registry_dynamic_matches_legacy_with_available_skills() -> None:
-    # Triggered skills land in <available_skills>/<SKILLS> -- the section the matrix
-    # (legacy trigger=None skills -> REPO_CONTEXT) does not cover. Mirrors the
-    # test_agent_context block assertions, asserted against registry output.
+def test_suffix_lists_triggered_skills_as_available_skills() -> None:
+    # Triggered skills land in <available_skills>/<SKILLS> -- the section the
+    # snapshot matrix (trigger=None skills -> REPO_CONTEXT) does not cover.
     agent_context = AgentContext(
         skills=[
             Skill(
@@ -457,76 +378,25 @@ def test_registry_dynamic_matches_legacy_with_available_skills() -> None:
         ],
         current_datetime="2025-01-01T00:00:00+00:00",
     )
-    llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(llm=llm, tools=[], agent_context=agent_context)
-    ctx = agent._build_prompt_context()
-    registry = create_registry().build(ctx).dynamic or ""
-    assert "<SKILLS>" in registry
-    assert "<name>pdf-tools</name>" in registry
-    assert "<location>" not in registry  # invoke_skill is the only entry point
-    assert _canonical_gaps(registry) == _canonical_gaps(agent.dynamic_context or "")
+    suffix = (
+        agent_context.get_system_message_suffix(llm_model=FAMILY_MODELS["anthropic"])
+        or ""
+    )
+    assert "<SKILLS>" in suffix
+    assert "<name>pdf-tools</name>" in suffix
+    assert "<location>" not in suffix
 
 
-def test_build_prompt_context_formats_datetime_like_legacy() -> None:
-    # ctx.now matches get_formatted_datetime: a datetime object renders to the minute
-    # (no seconds or offset), a pre-formatted string passes through unchanged. Both
-    # paths share get_formatted_datetime(), so they stay byte-for-byte equal (#3683).
+def test_suffix_formats_datetime_object_to_the_minute() -> None:
+    # A datetime object renders to the minute with no UTC offset; a pre-formatted
+    # string passes through unchanged (#3683).
     dt = datetime(2025, 1, 1, 12, 34, 56, 789000, tzinfo=UTC)
-    agent = FixtureAgent(
-        llm=LLM(model="claude-sonnet-5-5", usage_id="x"),
-        tools=[],
-        agent_context=AgentContext(current_datetime=dt),
-    )
-    assert agent._build_prompt_context().now == "2025-01-01T12:34"
+    suffix = AgentContext(current_datetime=dt).get_system_message_suffix() or ""
+    assert "The current date and time is: 2025-01-01T12:34\n" in suffix
 
-    agent_str = FixtureAgent(
-        llm=LLM(model="claude-sonnet-5-5", usage_id="x"),
-        tools=[],
-        agent_context=AgentContext(current_datetime="2025-01-01T00:00:30+00:00"),
-    )
-    assert agent_str._build_prompt_context().now == "2025-01-01T00:00:30+00:00"
-
-
-def test_registry_dynamic_matches_legacy_with_datetime_object() -> None:
-    # End-to-end parity for the datetime-object path the string-only matrix never
-    # exercises: the registry reproduces dynamic_context byte-for-byte, datetime
-    # rendered to the minute with no UTC offset.
-    dt = datetime(2025, 1, 1, 12, 34, 56, 789000, tzinfo=UTC)
-    llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(
-        llm=llm, tools=[], agent_context=AgentContext(current_datetime=dt)
-    )
-    ctx = agent._build_prompt_context()
-    registry = create_registry().build(ctx).dynamic or ""
-    assert "The current date and time is: 2025-01-01T12:34" in registry
-    assert _canonical_gaps(registry) == _canonical_gaps(agent.dynamic_context or "")
-
-
-def test_registry_dynamic_matches_legacy_no_context_secrets(tmp_path: Path) -> None:
-    # No agent_context, but conversation secrets exist: get_dynamic_context builds a
-    # default AgentContext() whose default current_datetime renders <CURRENT_DATETIME>
-    # next to <CUSTOM_SECRETS>. The registry must reproduce BOTH blocks, not just the
-    # secrets one (#3683 QA). The datetime is a render-time `now()` each path stamps
-    # independently, so mask that single line and assert the rest byte-for-byte.
-    llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(llm=llm, tools=[])  # no agent_context
-    state = ConversationState(
-        id=uuid4(),
-        agent=agent,
-        workspace=LocalWorkspace(working_dir=str(tmp_path)),
-    )
-    state.secret_registry.update_secrets({"API_KEY": "unused-in-snapshot"})
-    additional = state.secret_registry.get_secret_infos()
-
-    ctx = agent._build_prompt_context(additional_secret_infos=additional)
-    registry = create_registry().build(ctx).dynamic or ""
-    legacy = (agent.agent_context or AgentContext()).get_system_message_suffix(
-        llm_model=agent.llm.model,
-        additional_secret_infos=state.secret_registry.get_secret_infos(),
-    ) or ""
-
-    assert "<CURRENT_DATETIME>" in registry
-    assert "<CUSTOM_SECRETS>" in registry
-    assert _mask_datetime(_canonical_gaps(registry)) == _mask_datetime(
-        _canonical_gaps(legacy)
+    preformatted = AgentContext(
+        current_datetime="2025-01-01T00:00:30+00:00"
+    ).get_system_message_suffix()
+    assert "The current date and time is: 2025-01-01T00:00:30+00:00" in (
+        preformatted or ""
     )

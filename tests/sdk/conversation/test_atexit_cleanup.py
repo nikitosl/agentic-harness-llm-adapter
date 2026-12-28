@@ -14,7 +14,7 @@ from tests.fixtures.agents import FixtureAgent
 
 def _make_conversation(workspace: str) -> LocalConversation:
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="test")
-    return LocalConversation(agent=FixtureAgent(llm=llm, tools=[]), workspace=workspace)
+    return LocalConversation(agent=FixtureAgent(llm=llm), workspace=workspace)
 
 
 def test_close_unregisters_atexit_handler():

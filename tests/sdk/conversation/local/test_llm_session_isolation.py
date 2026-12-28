@@ -2,7 +2,7 @@
 
 The usage metrics and telemetry callbacks used to sit on the ``LLM`` object, so
 they went wherever that object went: into a second conversation that reused
-the LLM, and away from the conversation when the LLM was switched.
+the LLM.
 """
 
 from collections.abc import Iterator
@@ -13,11 +13,9 @@ import pytest
 from litellm.types.utils import Choices, Message as LiteLLMMessage, ModelResponse, Usage
 from pydantic import SecretStr
 
-from openhands.sdk.context.condenser import LLMSummarizingCondenser
-from openhands.sdk.conversation.impl.local_conversation import (
-    ASK_AGENT_LLM_USAGE_ID,
-    LocalConversation,
-)
+from openhands.sdk.conversation.impl.local_conversation import LocalConversation
+from openhands.sdk.conversation.state import ConversationExecutionStatus
+from openhands.sdk.event import MessageEvent
 from openhands.sdk.llm import LLM, Message, TextContent
 from tests.fixtures.agents import FixtureAgent
 
@@ -29,14 +27,21 @@ def _llm(model: str = "gpt-4o") -> LLM:
     return LLM(model=model, api_key=SecretStr("k"), usage_id="agent")
 
 
+class _SessionIsolationReplyAgent(FixtureAgent):
+    """One LLM call per turn, made in the conversation's call context."""
+
+    def step(self, conversation, on_event, on_token=None) -> None:
+        response = self.llm.completion(
+            [Message(role="user", content=[TextContent(text="hi")])],
+            call_context=conversation.get_llm_call_context(),
+        )
+        on_event(MessageEvent(source="agent", llm_message=response.message))
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "reply")
+
+
 def _conversation(tmp_path: Path, llm: LLM, name: str = "conv") -> LocalConversation:
-    condenser = LLMSummarizingCondenser(
-        llm=llm.model_copy(update={"usage_id": "condenser"}), max_size=80
-    )
     return LocalConversation(
-        agent=FixtureAgent(llm=llm, tools=[], condenser=condenser),
-        workspace=tmp_path / name,
-        visualizer=None,
+        agent=_SessionIsolationReplyAgent(llm=llm), workspace=tmp_path / name
     )
 
 
@@ -116,57 +121,13 @@ def test_single_conversation_reports_through_the_llm_object(tmp_path):
     assert _prompt_tokens(conversation) == PROMPT_TOKENS
 
 
-def test_stats_callback_keeps_firing_after_switch_llm(tmp_path):
-    conversation = _conversation(tmp_path, _llm())
-    fired: list[str] = []
-    conversation.llm_registry.set_stats_update_callback(lambda: fired.append("stats"))
-    _run(conversation)
-
-    conversation.switch_llm(_llm("gpt-4o-mini"))
-    _run(conversation, "after the switch")
-
-    assert fired == ["stats", "stats"]
-    assert _prompt_tokens(conversation) == 2 * PROMPT_TOKENS
-
-
-def test_condenser_usage_is_counted_after_switch_llm(tmp_path):
-    conversation = _conversation(tmp_path, _llm())
-    _run(conversation)
-    assert _prompt_tokens(conversation, "condenser") == 0
-
-    conversation.switch_llm(_llm("gpt-4o-mini"))
-    condenser = conversation.agent.condenser
-    assert isinstance(condenser, LLMSummarizingCondenser)
-    assert condenser.llm.model == "gpt-4o-mini"
-    condenser.llm.completion(
-        [Message(role="user", content=[TextContent(text="summarise")])],
-        call_context=conversation.get_llm_call_context(),
-    )
-
-    assert _prompt_tokens(conversation, "condenser") == PROMPT_TOKENS
-
-
-def test_ask_agent_usage_is_counted_after_every_switch(tmp_path):
-    conversation = _conversation(tmp_path, _llm())
-    _run(conversation)
-
-    counted = []
-    for model in ("gpt-4o", "gpt-4o-mini", "gpt-4o"):
-        conversation.switch_llm(_llm(model))
-        conversation.ask_agent("what are you doing?")
-        counted.append(_prompt_tokens(conversation, ASK_AGENT_LLM_USAGE_ID))
-
-    assert counted == [PROMPT_TOKENS, 2 * PROMPT_TOKENS, 3 * PROMPT_TOKENS]
-
-
 def test_resumed_conversation_continues_from_its_persisted_usage(tmp_path):
     persistence = tmp_path / "persist"
     workspace = tmp_path / "ws"
     first = LocalConversation(
-        agent=FixtureAgent(llm=_llm(), tools=[]),
+        agent=_SessionIsolationReplyAgent(llm=_llm()),
         workspace=workspace,
         persistence_dir=persistence,
-        visualizer=None,
     )
     _run(first)
     conversation_id = first.id
@@ -174,11 +135,10 @@ def test_resumed_conversation_continues_from_its_persisted_usage(tmp_path):
 
     llm = _llm()
     resumed = LocalConversation(
-        agent=FixtureAgent(llm=llm, tools=[]),
+        agent=_SessionIsolationReplyAgent(llm=llm),
         workspace=workspace,
         persistence_dir=persistence,
         conversation_id=conversation_id,
-        visualizer=None,
     )
     _run(resumed, "again")
 

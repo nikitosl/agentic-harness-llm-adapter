@@ -343,14 +343,6 @@ class TestACPAgentInstantiation:
         agent = _make_agent()
         assert agent.llm.model == "acp-managed"
 
-    def test_creates_with_empty_tools(self):
-        agent = _make_agent()
-        assert agent.tools == []
-
-    def test_creates_with_empty_default_tools(self):
-        agent = _make_agent()
-        assert agent.include_default_tools == []
-
     def test_strip_inherited_npm_env_keeps_subprocesses_out_of_parent_context(self):
         env = {
             "INIT_CWD": "/repo",
@@ -491,7 +483,6 @@ class TestACPAgentValidation:
         # Should not raise; ACP receives MCP servers at session creation instead
         # of OpenHands creating in-process runtime MCP tools.
         self._init_with_patches(agent, tmp_path)
-        assert agent.supports_openhands_tools is False
 
     def test_allows_agent_context_for_prompt_extensions(self, tmp_path):
         agent = ACPAgent(
@@ -752,7 +743,6 @@ class TestACPAgentInitState:
         assert len(events) == 1
         assert isinstance(events[0], SystemPromptEvent)
         assert "ACP server" in events[0].system_prompt.text
-        assert events[0].tools == []
 
     def test_init_state_no_dynamic_context_without_agent_context(self, tmp_path):
         agent = _make_agent()
@@ -1684,7 +1674,6 @@ class TestACPActivityHeartbeat:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="sys"),
-                tools=[],
             )
         )
         state.events.append(
@@ -1837,7 +1826,6 @@ class TestACPAgentStep:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="ACP-managed agent"),
-                tools=[],
             )
         )
         state.events.append(
@@ -2337,7 +2325,6 @@ class TestACPAgentAstep:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="ACP-managed agent"),
-                tools=[],
             )
         )
         state.events.append(
@@ -3773,7 +3760,6 @@ class TestACPAgentTelemetry:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="ACP-managed agent"),
-                tools=[],
             )
         )
         state.events.append(
@@ -4486,7 +4472,6 @@ class TestACPCancelInflightToolCalls:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="sys"),
-                tools=[],
             )
         )
         state.events.append(
@@ -4580,7 +4565,6 @@ class TestACPToolCallEmission:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="ACP-managed agent"),
-                tools=[],
             )
         )
         state.events.append(
@@ -6107,7 +6091,6 @@ class TestACPPromptRetry:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="ACP-managed agent"),
-                tools=[],
             )
         )
         state.events.append(
@@ -7576,7 +7559,6 @@ class TestACPSessionIdPersistence:
                 persistence_dir=str(persistence_dir),
                 conversation_id=conv_id,
                 delete_on_close=False,
-                visualizer=None,
             )
             conv1._ensure_agent_ready()
             assert conv1.state.agent_state["acp_session_id"] == "roundtrip-sess"
@@ -7596,7 +7578,6 @@ class TestACPSessionIdPersistence:
                 persistence_dir=str(persistence_dir),
                 conversation_id=conv_id,
                 delete_on_close=True,
-                visualizer=None,
             )
             conv2._ensure_agent_ready()
             # base_state.json restored the id into agent_state.
@@ -9508,7 +9489,9 @@ class TestACPFileSecretMaterialisation:
         mock_warn.assert_not_called()
         conn.new_session.assert_called_once()
 
-    def test_terminal_only_auth_without_seeded_file_warns(self, tmp_path):
+    def test_terminal_only_auth_without_seeded_file_warns(self, tmp_path, monkeypatch):
+        # A host credential would make the warning correctly stay quiet.
+        monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
         agent = _make_agent()
         state = self._state(tmp_path)
         conn = self._make_conn(
@@ -9525,9 +9508,13 @@ class TestACPFileSecretMaterialisation:
         conn.authenticate.assert_not_called()
         mock_warn.assert_called_once()
 
-    def test_non_terminal_auth_still_warns_with_a_seeded_file(self, tmp_path):
+    def test_non_terminal_auth_still_warns_with_a_seeded_file(
+        self, tmp_path, monkeypatch
+    ):
         """The suppression is scoped to terminal-only servers: codex with an
         auth.json that isn't ChatGPT auth must keep warning."""
+        # A host credential would make the warning correctly stay quiet.
+        monkeypatch.delenv("GOOGLE_APPLICATION_CREDENTIALS", raising=False)
         from openhands.sdk.secret import StaticSecret
 
         agent = _make_agent()
@@ -10423,7 +10410,6 @@ class TestACPStepMasksPersistedTurn:
             SystemPromptEvent(
                 source="agent",
                 system_prompt=TextContent(text="ACP-managed agent"),
-                tools=[],
             )
         )
         state.events.append(

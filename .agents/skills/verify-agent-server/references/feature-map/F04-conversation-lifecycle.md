@@ -71,7 +71,7 @@ Routes: `GET /api/conversations/search`, `GET /api/conversations/count`,
   exactly one of `agent_settings`, `agent_profile_id` or `agent`, and optional
   `conversation_id`, `parent_conversation_id`, `initial_message`, `worktree`,
   `secrets`, `secrets_encrypted`, `tags`, `max_iterations`, `autotitle`,
-  `title_llm_profile`, `confirmation_policy`, `plugins`, `client_tools`,
+  `title_llm_profile`, `plugins`,
   `observability_span_name`, `observability_tags`, `observability_metadata`,
   `observability_parent_span_context`, ...; `initial_message` takes the
   message fields plus an optional `sender_conversation_id`; query
@@ -95,11 +95,6 @@ Routes: `GET /api/conversations/search`, `GET /api/conversations/count`,
   pushes `ConversationStateUpdateEvent` key `tags` on PATCH, closes an open
   socket with 4004 when its conversation is deleted, and closes with 4004 for
   a deleted id.
-- SDK: `RemoteConversation(agent=..., workspace=RemoteWorkspace(...))` posts
-  the create (and re-attaches with `conversation_id`), reads state with
-  `GET /api/conversations/{id}`, `set_title()` sends the PATCH, and `close()`
-  with `delete_on_close=True` sends the DELETE
-  (`openhands-sdk/openhands/sdk/conversation/impl/remote_conversation.py`).
 - TypeScript client (`clients/typescript/src/client/conversation-client.ts`):
   `createConversation` (retries once with the same `conversation_id` when the
   server advertises `idempotent_conversation_create_v1`),

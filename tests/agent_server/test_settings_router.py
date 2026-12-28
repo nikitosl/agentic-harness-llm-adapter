@@ -19,9 +19,10 @@ from openhands.agent_server.persistence import (
     ServerStores,
 )
 from openhands.agent_server.persistence.models import _deep_merge
+from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.errors import LockTimeout
 from openhands.sdk.llm import LLM
-from openhands.sdk.llm.meta_profile_store import MetaProfile, MetaProfileStore
+from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.profiles import ACPAgentProfile
 from openhands.sdk.settings import (
     AGENT_SETTINGS_SCHEMA_VERSION,
@@ -104,14 +105,7 @@ def test_get_conversation_settings_schema():
     assert body["model_name"] == "ConversationSettings"
 
     section_keys = [section["key"] for section in body["sections"]]
-    assert section_keys == ["general", "verification", "runtime"]
-
-    verification_section = next(
-        section for section in body["sections"] if section["key"] == "verification"
-    )
-    verification_field_keys = {field["key"] for field in verification_section["fields"]}
-    assert "confirmation_mode" in verification_field_keys
-    assert "security_analyzer" in verification_field_keys
+    assert section_keys == ["general", "runtime"]
 
 
 # ── GET /api/settings tests ─────────────────────────────────────────────
@@ -197,8 +191,8 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
         CONVERSATION_SETTINGS_SCHEMA_VERSION
     )
     assert loaded.conversation_settings.max_iterations == 42
-    assert loaded.conversation_settings.confirmation_mode is True
-    assert loaded.conversation_settings.security_analyzer == "llm"
+    assert not hasattr(loaded.conversation_settings, "confirmation_mode")
+    assert not hasattr(loaded.conversation_settings, "security_analyzer")
 
     response = client_with_settings.get(
         "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
@@ -220,15 +214,12 @@ def test_get_settings_migrates_legacy_openhands_settings_and_resaves_current(
     assert body["conversation_settings"] == {
         "schema_version": CONVERSATION_SETTINGS_SCHEMA_VERSION,
         "max_iterations": 42,
-        "confirmation_mode": True,
-        "security_analyzer": "llm",
         "default_runtime": "local",
         "worktree_base_ref": None,
         "worktree_branch_prefix": "openhands/",
         "worktree_base": "default_branch",
         "container_memory": None,
         "container_cpus": None,
-        "container_browser": True,
     }
 
     patch_response = client_with_settings.patch(
@@ -356,9 +347,11 @@ def test_get_settings_without_header_redacts_secrets(
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    settings.agent_settings.verification.critic_api_key = SecretStr(
-        "sk-test-secret-key"
-    )
+    settings.agent_settings.mcp_config = {
+        "github": MCPServer.model_validate(
+            {"command": "uvx", "env": {"GITHUB_TOKEN": "sk-test-secret-key"}}
+        )
+    }
     store.save(settings)
 
     response = client_with_settings.get("/api/settings")
@@ -366,7 +359,7 @@ def test_get_settings_without_header_redacts_secrets(
     assert response.status_code == 200
     body = response.json()
     # Secret should be redacted (Pydantic default behavior)
-    api_key = body["agent_settings"]["verification"]["critic_api_key"]
+    api_key = body["agent_settings"]["mcp_config"]["github"]["env"]["GITHUB_TOKEN"]
     assert api_key == "**********"
     assert body["llm_api_key_is_set"] is False
 
@@ -380,9 +373,11 @@ def test_get_settings_with_plaintext_header_exposes_secrets(
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    settings.agent_settings.verification.critic_api_key = SecretStr(
-        "sk-test-secret-key"
-    )
+    settings.agent_settings.mcp_config = {
+        "github": MCPServer.model_validate(
+            {"command": "uvx", "env": {"GITHUB_TOKEN": "sk-test-secret-key"}}
+        )
+    }
     store.save(settings)
 
     response = client_with_settings.get(
@@ -392,7 +387,7 @@ def test_get_settings_with_plaintext_header_exposes_secrets(
     assert response.status_code == 200
     body = response.json()
     # Secret should be exposed
-    api_key = body["agent_settings"]["verification"]["critic_api_key"]
+    api_key = body["agent_settings"]["mcp_config"]["github"]["env"]["GITHUB_TOKEN"]
     assert api_key == "sk-test-secret-key"
 
 
@@ -405,9 +400,11 @@ def test_get_settings_with_encrypted_header_encrypts_secrets(
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    settings.agent_settings.verification.critic_api_key = SecretStr(
-        "sk-test-secret-key"
-    )
+    settings.agent_settings.mcp_config = {
+        "github": MCPServer.model_validate(
+            {"command": "uvx", "env": {"GITHUB_TOKEN": "sk-test-secret-key"}}
+        )
+    }
     store.save(settings)
 
     response = client_with_settings.get(
@@ -416,7 +413,7 @@ def test_get_settings_with_encrypted_header_encrypts_secrets(
 
     assert response.status_code == 200
     body = response.json()
-    api_key = body["agent_settings"]["verification"]["critic_api_key"]
+    api_key = body["agent_settings"]["mcp_config"]["github"]["env"]["GITHUB_TOKEN"]
     # Should be encrypted (not plaintext, not redacted)
     assert api_key != "sk-test-secret-key"
     assert api_key != "**********"
@@ -557,9 +554,11 @@ def test_get_settings_with_true_header_treats_as_encrypted(
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=cipher)
     settings = PersistedSettings()
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    settings.agent_settings.verification.critic_api_key = SecretStr(
-        "sk-test-secret-key"
-    )
+    settings.agent_settings.mcp_config = {
+        "github": MCPServer.model_validate(
+            {"command": "uvx", "env": {"GITHUB_TOKEN": "sk-test-secret-key"}}
+        )
+    }
     store.save(settings)
 
     response = client_with_settings.get(
@@ -568,7 +567,7 @@ def test_get_settings_with_true_header_treats_as_encrypted(
 
     assert response.status_code == 200
     body = response.json()
-    api_key = body["agent_settings"]["verification"]["critic_api_key"]
+    api_key = body["agent_settings"]["mcp_config"]["github"]["env"]["GITHUB_TOKEN"]
     # Should be encrypted (not plaintext)
     assert api_key != "sk-test-secret-key"
     # Should be decryptable
@@ -761,42 +760,6 @@ def test_patch_settings_rejects_unknown_active_agent_profile_id(
         client_with_settings.get("/api/settings").json()["active_agent_profile_id"]
         is None
     )
-
-
-def test_patch_settings_active_meta_profile_must_exist(
-    client_with_settings, temp_persistence_dir
-):
-    """An unknown meta-profile is 404 and enables nothing; a stored one is
-    accepted and null clears it (#5847)."""
-    response = client_with_settings.patch(
-        "/api/settings", json={"active_meta_profile": "no-router"}
-    )
-    assert response.status_code == 404
-    assert response.json()["detail"] == "Meta-profile 'no-router' not found"
-    body = client_with_settings.get("/api/settings").json()
-    assert body["active_meta_profile"] is None
-    assert "enable_classify_and_switch_llm_tool" not in body["agent_settings"]
-
-    MetaProfileStore(base_dir=Path(temp_persistence_dir) / "meta-profiles").save(
-        "router",
-        MetaProfile.model_validate(
-            {
-                "classifier_model": "minimax",
-                "classes": [{"description": "UI", "model": "deepseek"}],
-            }
-        ),
-    )
-    response = client_with_settings.patch(
-        "/api/settings", json={"active_meta_profile": "router"}
-    )
-    assert response.status_code == 200
-    assert response.json()["active_meta_profile"] is None
-
-    response = client_with_settings.patch(
-        "/api/settings", json={"active_meta_profile": None}
-    )
-    assert response.status_code == 200
-    assert response.json()["active_meta_profile"] is None
 
 
 def test_existing_settings_load_with_null_active_agent_profile_id(
@@ -1082,8 +1045,7 @@ def test_patch_settings_empty_payload_returns_400(client_with_settings):
     assert response.json()["detail"] == (
         "At least one of agent_settings_diff, "
         "conversation_settings_diff, misc_settings_diff, "
-        "active_profile, active_agent_profile_id, or active_meta_profile "
-        "must be provided"
+        "active_profile, or active_agent_profile_id must be provided"
     )
 
 
@@ -1357,20 +1319,28 @@ def test_update_agent_settings_null_unsets_optional_field() -> None:
 def test_update_agent_settings_secret_survives_same_kind_merge() -> None:
     settings = PersistedSettings()
     settings.update(
-        {"agent_settings_diff": {"verification": {"critic_api_key": "fixture"}}}
+        {
+            "agent_settings_diff": {
+                "mcp_config": {
+                    "github": {"command": "uvx", "env": {"GITHUB_TOKEN": "fixture"}}
+                }
+            }
+        }
     )
     settings.update({"agent_settings_diff": {"acp_model": "next"}})
-    key = settings.agent_settings.verification.critic_api_key
+    env = settings.agent_settings.mcp_config["github"].env
+    assert env is not None
+    key = env["GITHUB_TOKEN"]
     assert isinstance(key, SecretStr) and key.get_secret_value() == "fixture"
 
 
 def test_patch_settings_null_on_scalar_field_fails_loudly(client_with_settings):
     """Regression guard against the silent-reset footgun: ``null`` on a
-    non-optional scalar like ``confirmation_mode`` is rejected (422), not
-    silently reverted to its (unsafe) default."""
+    non-optional scalar like ``max_iterations`` is rejected (422), not
+    silently reverted to its default."""
     response = client_with_settings.patch(
         "/api/settings",
-        json={"conversation_settings_diff": {"confirmation_mode": None}},
+        json={"conversation_settings_diff": {"max_iterations": None}},
     )
     assert response.status_code == 422
 
@@ -1488,7 +1458,9 @@ def test_patch_settings_kind_switch_preserves_server_wide_settings(
             "agent_settings_diff": {
                 **seed,
                 "agent_context": {"load_memory": True},
-                "verification": {"critic_api_key": "critic-key"},
+                "mcp_config": {
+                    "github": {"command": "uvx", "env": {"GITHUB_TOKEN": "mcp-key"}}
+                },
             }
         },
     )
@@ -1504,34 +1476,8 @@ def test_patch_settings_kind_switch_preserves_server_wide_settings(
     ).json()["agent_settings"]
     assert persisted["agent_kind"] == switch["agent_kind"]
     assert persisted["agent_context"]["load_memory"] is True
-    assert persisted["verification"]["critic_api_key"] == "critic-key"
-    assert "critic-key" not in (temp_persistence_dir / "settings.json").read_text()
-
-
-def test_patch_settings_stores_critic_key_on_acp_settings(
-    client_with_settings, temp_persistence_dir
-):
-    switched = client_with_settings.patch(
-        "/api/settings",
-        json={"agent_settings_diff": {"agent_kind": "acp", "acp_server": "codex"}},
-    )
-    assert switched.status_code == 200
-
-    saved = client_with_settings.patch(
-        "/api/settings",
-        json={"agent_settings_diff": {"verification": {"critic_api_key": "typed-key"}}},
-    )
-
-    assert saved.status_code == 200
-    assert saved.json()["agent_settings"]["verification"]["critic_api_key"] == (
-        "**********"
-    )
-    persisted = client_with_settings.get(
-        "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-    ).json()["agent_settings"]
-    assert persisted["agent_kind"] == "acp"
-    assert persisted["verification"]["critic_api_key"] == "typed-key"
-    assert "typed-key" not in (temp_persistence_dir / "settings.json").read_text()
+    assert persisted["mcp_config"]["github"]["env"]["GITHUB_TOKEN"] == "mcp-key"
+    assert "mcp-key" not in (temp_persistence_dir / "settings.json").read_text()
 
 
 def test_patch_settings_same_kind_merge_after_a_switch(client_with_settings):
@@ -1978,8 +1924,8 @@ def test_get_settings_encrypted_mode_without_cipher_returns_503(temp_persistence
     store = FileSettingsStore(persistence_dir=temp_persistence_dir, cipher=None)
     settings = PersistedSettings()
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    settings.agent_settings.verification.critic_api_key = SecretStr(
-        "sk-test-secret-key"
+    settings.agent_settings.agent_context = AgentContext(
+        secrets={"TOKEN": "sk-test-secret-key"}
     )
     store.save(settings)
 

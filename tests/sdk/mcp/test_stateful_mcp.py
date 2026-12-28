@@ -26,8 +26,16 @@ from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_context
 
 from openhands.sdk.mcp import create_mcp_tools
+from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.config import coerce_mcp_config
-from openhands.sdk.mcp.tool import MCPToolExecutor
+
+
+def _call(client: MCPClient, name: str, arguments: dict | None = None) -> str:
+    """Call an MCP tool through the kept-open client session; return its text."""
+    result = client.call_async_from_sync(
+        client.call_tool, name, arguments or {}, timeout=10.0
+    )
+    return "".join(getattr(block, "text", "") for block in result.content)
 
 
 def _find_free_port() -> int:
@@ -136,24 +144,15 @@ class TestStatefulMCPSessionPersistence:
         with create_mcp_tools(
             coerce_mcp_config(config["mcpServers"]), timeout=10.0
         ) as client:
-            increment_tool = next(t for t in client if t.name == "increment_counter")
-            get_tool = next(t for t in client if t.name == "get_counter")
-
-            executor = increment_tool.executor
-            assert isinstance(executor, MCPToolExecutor)
+            names = {t.name for t in client}
+            assert {"increment_counter", "get_counter"} <= names
 
             # Increment 3 times - all should use SAME session
             for i in range(3):
-                action = increment_tool.action_from_arguments({})
-                result = executor(action)
-                assert f"Counter is now {i + 1}" in result.text
+                assert f"Counter is now {i + 1}" in _call(client, "increment_counter")
 
             # Verify counter is at 3 (not reset due to new session)
-            get_executor = get_tool.executor
-            assert isinstance(get_executor, MCPToolExecutor)
-            action = get_tool.action_from_arguments({})
-            result = get_executor(action)
-            assert "Counter value is 3" in result.text
+            assert "Counter value is 3" in _call(client, "get_counter")
 
     def test_auth_token_persists_across_tools(self, stateful_server):
         """Test that authentication set in one call is available in subsequent calls.
@@ -177,28 +176,18 @@ class TestStatefulMCPSessionPersistence:
         with create_mcp_tools(
             coerce_mcp_config(config["mcpServers"]), timeout=10.0
         ) as client:
-            set_auth_tool = next(t for t in client if t.name == "set_auth_token")
-            get_auth_tool = next(t for t in client if t.name == "get_auth_token")
-
-            set_executor = set_auth_tool.executor
-            get_executor = get_auth_tool.executor
-            assert isinstance(set_executor, MCPToolExecutor)
-            assert isinstance(get_executor, MCPToolExecutor)
-
             # Set auth token
-            action = set_auth_tool.action_from_arguments({"token": "secret-123"})
-            result = set_executor(action)
-            assert "Auth token set to secret-123" in result.text
+            result = _call(client, "set_auth_token", {"token": "secret-123"})
+            assert "Auth token set to secret-123" in result
 
             # Verify auth token persists
             # WITH OLD CODE: This would fail with "ERROR - No auth token!"
             # WITH FIX: Same session is used, token is preserved
-            action = get_auth_tool.action_from_arguments({})
-            result = get_executor(action)
+            result = _call(client, "get_auth_token")
 
             # THE KEY ASSERTION: Token must still be there
-            assert "secret-123" in result.text
-            assert "ERROR" not in result.text  # No session reset error
+            assert "secret-123" in result
+            assert "ERROR" not in result  # No session reset error
 
     def test_multiple_operations_same_session(self, stateful_server):
         """Test a realistic workflow: authenticate, then perform multiple operations."""
@@ -217,35 +206,19 @@ class TestStatefulMCPSessionPersistence:
         with create_mcp_tools(
             coerce_mcp_config(config["mcpServers"]), timeout=10.0
         ) as client:
-            # Get all tools
-            set_auth = next(t for t in client if t.name == "set_auth_token")
-            get_auth = next(t for t in client if t.name == "get_auth_token")
-            increment = next(t for t in client if t.name == "increment_counter")
-            get_counter = next(t for t in client if t.name == "get_counter")
-
-            # Verify executors exist
-            assert set_auth.executor is not None
-            assert get_auth.executor is not None
-            assert increment.executor is not None
-            assert get_counter.executor is not None
-
             # Simulate realistic workflow:
             # 1. Authenticate
-            action = set_auth.action_from_arguments({"token": "my-api-key"})
-            result = set_auth.executor(action)
-            assert "my-api-key" in result.text
+            assert "my-api-key" in _call(
+                client, "set_auth_token", {"token": "my-api-key"}
+            )
 
             # 2. Do some operations (all should use same session)
             for _ in range(5):
-                action = increment.action_from_arguments({})
-                increment.executor(action)
+                _call(client, "increment_counter")
 
             # 3. Verify everything still works in same session
-            action = get_counter.action_from_arguments({})
-            result = get_counter.executor(action)
-            assert "Counter value is 5" in result.text
+            assert "Counter value is 5" in _call(client, "get_counter")
 
-            action = get_auth.action_from_arguments({})
-            result = get_auth.executor(action)
-            assert "my-api-key" in result.text  # Auth still there!
-            assert "ERROR" not in result.text
+            result = _call(client, "get_auth_token")
+            assert "my-api-key" in result  # Auth still there!
+            assert "ERROR" not in result

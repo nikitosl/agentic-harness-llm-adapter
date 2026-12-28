@@ -216,11 +216,9 @@ def _subscriber(sink):
             user_id=None,
             llm_model_family="anthropic",
             agent_kind="agent",
-            tool_count=0,
             is_fork=False,
             has_agent_profile=False,
             workspace_kind="localworkspace",
-            confirmation_policy="neverconfirm",
         ),
     )
 

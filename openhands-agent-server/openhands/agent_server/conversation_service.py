@@ -2992,22 +2992,14 @@ def _build_telemetry_context(
         type(workspace).__name__.lower() if workspace is not None else None
     )
 
-    tools = getattr(agent, "tools", None)
-    tool_count = len(tools) if isinstance(tools, (list, tuple)) else 0
-
     return ConversationTelemetryContext(
         conversation_ref=factory.conversation_ref(stored.id),
         user_id=getattr(stored, "user_id", None),
         llm_model_family=model_family(getattr(llm, "model", None)),
         agent_kind=safe_token(type(agent).__name__.lower() if agent else None),
-        tool_count=tool_count,
         is_fork=getattr(stored, "forked_from_conversation_id", None) is not None,
         has_agent_profile=getattr(stored, "launched_agent_profile", None) is not None,
         workspace_kind=workspace_kind,
-        # Policy kind, not a bool: a bool would collapse ConfirmRisky.
-        confirmation_policy=safe_token(
-            type(getattr(stored, "confirmation_policy", None)).__name__.lower()
-        ),
         is_automation=is_automation,
     )
 

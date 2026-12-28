@@ -34,14 +34,12 @@ from openhands.agent_server.event_service import (
     _log_emit_failure,
 )
 from openhands.agent_server.exceptions import (
-    CondensationUnavailable,
     ConversationAlreadyRunning,
     ConversationRunLimitExceeded,
     ServiceInactive,
 )
 from openhands.agent_server.file_router import _create_zip_from_directory
 from openhands.agent_server.models import (
-    ConfirmationResponseRequest,
     EventPage,
     EventSortOrder,
     StoredConversation,
@@ -50,7 +48,6 @@ from openhands.agent_server.pub_sub import Subscriber
 from openhands.sdk import LLM, AgentBase, Conversation, Message
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.context import AgentContext
-from openhands.sdk.context.condenser import NoOpCondenser
 from openhands.sdk.conversation.event_store import EventLog
 from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.conversation.fifo_lock import FIFOLock
@@ -78,15 +75,12 @@ from openhands.sdk.io.local import LocalFileStore
 from openhands.sdk.io.memory import InMemoryFileStore
 from openhands.sdk.llm import MessageToolCall, TextContent
 from openhands.sdk.llm.llm_registry import LLMRegistry
-from openhands.sdk.mcp.config import coerce_mcp_config
 from openhands.sdk.secret import StaticSecret
-from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.skills import Skill
-from openhands.sdk.subagent.schema import AgentDefinition
+from openhands.sdk.tool import FinishAction, FinishObservation
 from openhands.sdk.utils.cipher import FERNET_TOKEN_PREFIX, Cipher
 from openhands.sdk.utils.pydantic_secrets import REDACTED_SECRET_VALUE
 from openhands.sdk.workspace import LocalWorkspace
-from openhands.tools.terminal import TerminalAction, TerminalObservation
 from tests.agent_server.scripted_llm import (
     SlowTestLLM,
     start_conversation_with_test_llm,
@@ -99,7 +93,7 @@ from tests.fixtures.agents import FixtureAgent
 # the agent — base_state.json is its single source of truth — so tests pass it to
 # EventService separately.
 def _sample_agent() -> FixtureAgent:
-    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"))
 
 
 def _status_tracking_mock() -> MagicMock:
@@ -124,7 +118,6 @@ def sample_stored_conversation():
     return StoredConversation(
         id=uuid4(),
         workspace=LocalWorkspace(working_dir="workspace/project"),
-        confirmation_policy=NeverConfirm(),
         initial_message=None,
         metrics=None,
         created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -1052,7 +1045,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=4,
-            stuck_detection=False,
         )
         conversation.send_message("initial request")
         event_service._conversation = conversation
@@ -1124,7 +1116,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=4,
-            stuck_detection=False,
         )
         conversation.send_message("initial request")
         conversation.state.execution_status = ConversationExecutionStatus.RUNNING
@@ -1180,7 +1171,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=4,
-            stuck_detection=False,
         )
         conversation.send_message("initial request")
         conversation.state.execution_status = ConversationExecutionStatus.RUNNING
@@ -1261,7 +1251,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=4,
-            stuck_detection=False,
         )
         conversation.send_message("initial request")
         event_service._conversation = conversation
@@ -1289,7 +1278,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=4,
-            stuck_detection=False,
         )
         conversation.send_message("initial request")
         conversation.send_message("replacement request")
@@ -1372,7 +1360,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=3,
-            stuck_detection=False,
         )
         mock_arun = AsyncMock()
         event_service._conversation = conversation
@@ -1409,7 +1396,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=3,
-            stuck_detection=False,
         )
         mock_arun = AsyncMock()
         event_service._conversation = conversation
@@ -1452,7 +1438,6 @@ class TestEventServiceSendMessage:
             agent=agent,
             workspace=str(tmp_path),
             max_iteration_per_run=3,
-            stuck_detection=False,
         )
         event_service._conversation = conversation
         event_service._publish_state_update = AsyncMock()
@@ -1769,68 +1754,6 @@ class TestEventServiceSendMessage:
 
         with pytest.raises(ServiceInactive):
             await event_service.load_plugin("plugin@team")
-
-
-class TestEventServiceRespondToConfirmation:
-    """Test cases for confirmation responses and rejection handling."""
-
-    @pytest.mark.asyncio
-    async def test_respond_to_confirmation_accept_calls_run(self, event_service):
-        """Accepting confirmation should trigger run and not rejection."""
-        event_service._conversation = MagicMock()
-        event_service.run = AsyncMock()
-        event_service.reject_pending_actions = AsyncMock()
-
-        request = ConfirmationResponseRequest(accept=True, reason="ignored")
-
-        await event_service.respond_to_confirmation(request)
-
-        event_service.run.assert_awaited_once_with()
-        event_service.reject_pending_actions.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_respond_to_confirmation_rejects_actions(self, event_service):
-        """Rejecting confirmation should call reject_pending_actions with reason."""
-        event_service._conversation = MagicMock()
-        event_service.run = AsyncMock()
-        event_service.reject_pending_actions = AsyncMock()
-
-        reason = "User rejected actions"
-        request = ConfirmationResponseRequest(accept=False, reason=reason)
-
-        await event_service.respond_to_confirmation(request)
-
-        event_service.reject_pending_actions.assert_awaited_once_with(reason)
-        event_service.run.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_reject_pending_actions_inactive_service(self, event_service):
-        """Rejecting pending actions should fail when service is inactive."""
-        event_service._conversation = None
-
-        with pytest.raises(ServiceInactive):
-            await event_service.reject_pending_actions("any reason")
-
-    @pytest.mark.asyncio
-    async def test_reject_pending_actions_invokes_conversation(self, event_service):
-        """Rejecting pending actions should delegate to conversation via executor."""
-        conversation = MagicMock()
-        conversation.reject_pending_actions = MagicMock()
-        event_service._conversation = conversation
-
-        async def _mock_executor(*_args, **_kwargs):
-            return None
-
-        with patch("asyncio.get_running_loop") as mock_get_loop:
-            mock_loop = MagicMock()
-            mock_get_loop.return_value = mock_loop
-            mock_loop.run_in_executor.return_value = _mock_executor()
-
-            await event_service.reject_pending_actions("custom reason")
-
-            mock_loop.run_in_executor.assert_called_once_with(
-                None, conversation.reject_pending_actions, "custom reason"
-            )
 
 
 class TestEventServiceIsOpen:
@@ -2412,45 +2335,6 @@ class TestEventServiceSaveMeta:
         assert loaded.prompt == ("Create a concise title for {conversation_content}.")
 
     @pytest.mark.asyncio
-    async def test_save_meta_round_trips_agent_definition_mcp_secrets(
-        self, sample_stored_conversation, tmp_path
-    ):
-        cipher = Cipher("stored-conversation-mcp-secret")
-        sample_stored_conversation.agent_definitions = [
-            AgentDefinition(
-                name="web-researcher",
-                mcp_config=coerce_mcp_config(
-                    {
-                        "tavily": {
-                            "command": "npx",
-                            "args": ["-y", "tavily-mcp@0.2.1"],
-                            "env": {"TAVILY_API_KEY": "${TAVILY_API_KEY}"},
-                        }
-                    }
-                ),
-            )
-        ]
-        service = EventService(
-            stored=sample_stored_conversation,
-            conversations_dir=tmp_path,
-            cipher=cipher,
-        )
-        service.conversation_dir.mkdir(parents=True)
-
-        await service.save_meta()
-
-        payload = (service.conversation_dir / "meta.json").read_text()
-        assert "${TAVILY_API_KEY}" not in payload
-        loaded = StoredConversation.model_validate_json(
-            payload,
-            context={"cipher": cipher},
-        )
-        assert loaded.agent_definitions[0].mcp_config is not None
-        env = loaded.agent_definitions[0].mcp_config["tavily"].env
-        assert env is not None
-        assert env["TAVILY_API_KEY"].get_secret_value() == "${TAVILY_API_KEY}"
-
-    @pytest.mark.asyncio
     async def test_save_meta_never_exposes_a_partial_meta_json(
         self, event_service, tmp_path, monkeypatch
     ):
@@ -2526,7 +2410,6 @@ class TestEventServiceSaveMeta:
         stored = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir=str(tmp_path)),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
         )
@@ -2572,7 +2455,6 @@ class TestEventServiceSaveMeta:
         stored = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir=str(tmp_path)),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
         )
@@ -2601,7 +2483,6 @@ class TestEventServiceStartWithRunningStatus:
         from openhands.sdk.event import AgentErrorEvent
         from openhands.sdk.event.llm_convertible import ActionEvent
         from openhands.sdk.llm import MessageToolCall, TextContent
-        from openhands.tools.terminal import TerminalAction
 
         # Setup paths
         event_service.conversations_dir = tmp_path
@@ -2622,7 +2503,7 @@ class TestEventServiceStartWithRunningStatus:
             unmatched_action = ActionEvent(
                 source="agent",
                 thought=[TextContent(text="I need to run ls command")],
-                action=TerminalAction(command="ls"),
+                action=FinishAction(message="ls"),
                 tool_name="terminal",
                 tool_call_id="call_1",
                 tool_call=MessageToolCall(
@@ -2800,7 +2681,7 @@ class TestEventServiceStartWithRunningStatus:
             unmatched_action = ActionEvent(
                 source="agent",
                 thought=[TextContent(text="run ls")],
-                action=TerminalAction(command="ls"),
+                action=FinishAction(message="ls"),
                 tool_name="terminal",
                 tool_call_id="call_1",
                 tool_call=MessageToolCall(
@@ -2814,9 +2695,7 @@ class TestEventServiceStartWithRunningStatus:
             # Observation matches by tool_call_id but with a different action_id,
             # so get_unmatched_actions still reports the action as unmatched.
             stale_observation = ObservationEvent(
-                observation=TerminalObservation.from_text(
-                    "done", command="ls", exit_code=0
-                ),
+                observation=FinishObservation.from_text("done"),
                 action_id="some_other_action_id",
                 tool_name="terminal",
                 tool_call_id="call_1",
@@ -3582,16 +3461,7 @@ class TestEventServiceClose:
             def close(self):
                 pass
 
-            def set_confirmation_policy(self, policy):
-                pass
-
-            def set_security_analyzer(self, analyzer):
-                pass
-
             def update_secrets(self, secrets):
-                pass
-
-            def reject_pending_actions(self, reason=""):
                 pass
 
             def interrupt(self):
@@ -3602,12 +3472,6 @@ class TestEventServiceClose:
 
             def ask_agent(self, question):
                 return ""
-
-            def condense(self):
-                pass
-
-            def execute_tool(self, tool_name, action):
-                return mock.execute_tool(tool_name, action)
 
             def fork(self, **kwargs):
                 return mock.fork(**kwargs)
@@ -3829,7 +3693,6 @@ class TestStatsCallbackNoDeadlock:
         stored = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -3837,9 +3700,7 @@ class TestStatsCallbackNoDeadlock:
         )
         service = EventService(
             stored=stored,
-            agent=FixtureAgent(
-                llm=LLM(model="gpt-4o", usage_id="test-stats"), tools=[]
-            ),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-stats")),
             conversations_dir=Path("test_conversation_dir"),
         )
         # A real FIFOLock on a Mock-ish state so the callback contends on
@@ -4202,11 +4063,10 @@ def test_llm_log_streaming_accepts_both_logging_names(event_service, option, ena
     """Both the canonical and deprecated field names wire the same session.
 
     ``_setup_llm_log_streaming`` registers its callback on the registry
-    unconditionally (every session of the conversation, including those a
-    later ``switch_llm`` opens); whether a completion is actually logged is
-    gated by ``Telemetry.completion_logging_enabled`` at log time, not by
-    registration. So the alias must set that flag the same way regardless of
-    which field name was used to construct the ``LLM``.
+    unconditionally (every session of the conversation); whether a completion
+    is actually logged is gated by ``Telemetry.completion_logging_enabled`` at
+    log time, not by registration. So the alias must set that flag the same
+    way regardless of which field name was used to construct the ``LLM``.
     """
     llm = LLM.model_validate(
         {"model": "openai/gpt-4o-mini", "usage_id": "test-usage", option: enabled}
@@ -4226,7 +4086,6 @@ def _make_stored(tmp_path: Path) -> StoredConversation:
     return StoredConversation(
         id=uuid4(),
         workspace=LocalWorkspace(working_dir=str(tmp_path)),
-        confirmation_policy=NeverConfirm(),
         initial_message=None,
         metrics=None,
     )
@@ -4391,30 +4250,6 @@ def test_concurrent_repo_checks_on_a_new_directory_all_succeed(
 
     assert "Failed to initialize git repository" not in caplog.text
     assert all((directory / ".git").is_dir() for directory in directories)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("condenser", "message"),
-    [
-        (None, "No condenser configured"),
-        (NoOpCondenser(), "NoOpCondenser does not handle condensation requests"),
-    ],
-)
-async def test_condense_without_request_handling_condenser_is_refused(
-    event_service: EventService, condenser, message: str
-) -> None:
-    """A condenser that cannot serve a request is the caller's configuration,
-    so condense raises CondensationUnavailable (mapped to 409) instead of
-    letting LocalConversation's ValueError become a 500."""
-    conversation = MagicMock()
-    conversation.agent.condenser = condenser
-    event_service._conversation = conversation
-
-    with pytest.raises(CondensationUnavailable, match=message):
-        await event_service.condense()
-
-    conversation.condense.assert_not_called()
 
 
 class TestEmitEventFromThreadFailures:

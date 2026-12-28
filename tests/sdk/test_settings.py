@@ -18,20 +18,11 @@ from openhands.sdk import (
     validate_agent_settings,
 )
 from openhands.sdk.agent.acp_agent import ACP_SENTINEL_USAGE_ID, ACPAgent
-from openhands.sdk.context.condenser import LLMSummarizingCondenser
 from openhands.sdk.mcp.config import MCPServer, coerce_mcp_config, dump_mcp_config
 from openhands.sdk.secret import StaticSecret
-from openhands.sdk.security.confirmation_policy import AlwaysConfirm
-from openhands.sdk.settings import (
-    AGENT_SETTINGS_SCHEMA_VERSION,
-    CondenserSettings,
-    LLMSummarizingCondenserSettings,
-    NoOpCondenserSettings,
-    VerificationSettings,
-)
+from openhands.sdk.settings import AGENT_SETTINGS_SCHEMA_VERSION
 from openhands.sdk.settings.model import (
     ACPServerKind,
-    _condenser_settings_discriminator,
     _migrate_agent_settings_payload,
 )
 from openhands.sdk.workspace import LocalWorkspace
@@ -88,27 +79,13 @@ def test_conversation_settings_export_schema_groups_sections() -> None:
 
     assert schema.model_name == "ConversationSettings"
     section_keys = [section.key for section in schema.sections]
-    assert section_keys == ["general", "verification", "runtime"]
+    assert section_keys == ["general", "runtime"]
 
     sections = {s.key: s for s in schema.sections}
     general_fields = {f.key: f for f in sections["general"].fields}
     assert set(general_fields) == {"max_iterations"}
     assert general_fields["max_iterations"].default == 500
     assert general_fields["max_iterations"].prominence is SettingProminence.MAJOR
-
-    verification_fields = {f.key: f for f in sections["verification"].fields}
-    assert set(verification_fields) == {
-        "confirmation_mode",
-        "security_analyzer",
-    }
-    assert verification_fields["confirmation_mode"].default is False
-    assert (
-        verification_fields["confirmation_mode"].prominence
-        is SettingProminence.CRITICAL
-    )
-    assert verification_fields["security_analyzer"].default == "llm"
-    assert verification_fields["security_analyzer"].choices[0].value == "llm"
-    assert verification_fields["security_analyzer"].depends_on == ["confirmation_mode"]
 
     runtime_fields = {f.key: f for f in sections["runtime"].fields}
     assert [c.value for c in runtime_fields["default_runtime"].choices] == [
@@ -125,7 +102,6 @@ def test_conversation_settings_export_schema_groups_sections() -> None:
         "worktree_branch_prefix": ["default_runtime=worktree"],
         "container_memory": ["default_runtime=docker"],
         "container_cpus": ["default_runtime=docker"],
-        "container_browser": ["default_runtime=docker"],
     }
     assert [c.value for c in runtime_fields["worktree_base"].choices] == [
         "default_branch",
@@ -133,7 +109,6 @@ def test_conversation_settings_export_schema_groups_sections() -> None:
         "ref",
     ]
     assert runtime_fields["worktree_branch_prefix"].default == "openhands/"
-    assert runtime_fields["container_browser"].default is True
     # One tier: the page has a few fields, none worth hiding behind "All".
     assert {f.prominence for f in runtime_fields.values()} == {SettingProminence.MAJOR}
 
@@ -149,7 +124,7 @@ def test_runtime_settings_stay_out_of_create_request() -> None:
 
     request = settings.create_request(
         StartConversationRequest,
-        agent=FixtureAgent(llm=LLM(model="test-model", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="test-model", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir="/tmp"),
     )
 
@@ -212,11 +187,7 @@ def test_conversation_settings_validates_observability_metadata() -> None:
 
 
 def test_conversation_settings_model_dump_roundtrip() -> None:
-    settings = ConversationSettings(
-        max_iterations=42,
-        confirmation_mode=True,
-        security_analyzer="none",
-    )
+    settings = ConversationSettings(max_iterations=42)
 
     restored = ConversationSettings.model_validate(settings.model_dump(mode="json"))
 
@@ -224,11 +195,7 @@ def test_conversation_settings_model_dump_roundtrip() -> None:
 
 
 def test_conversation_settings_create_request_with_acp_agent() -> None:
-    settings = ConversationSettings(
-        max_iterations=77,
-        confirmation_mode=True,
-        security_analyzer="none",
-    )
+    settings = ConversationSettings(max_iterations=77)
     workspace = LocalWorkspace(working_dir="/tmp")
     agent = ACPAgent(acp_command=["echo", "test"])
 
@@ -241,8 +208,6 @@ def test_conversation_settings_create_request_with_acp_agent() -> None:
     assert isinstance(request, StartConversationRequest)
     assert request.workspace == workspace
     assert request.max_iterations == 77
-    assert isinstance(request.confirmation_policy, AlwaysConfirm)
-    assert request.security_analyzer is None
 
 
 def test_acp_create_request_lifts_context_secrets_into_request_secrets() -> None:
@@ -319,24 +284,6 @@ def test_export_agent_settings_schema_emits_variant_tagged_sections() -> None:
 # ---------------------------------------------------------------------------
 # Discriminator + validation
 # ---------------------------------------------------------------------------
-
-
-def test_condenser_settings_discriminator_declared_on_base():
-    """CondenserSettings base declares condenser_kind.
-
-    The discriminator accesses it directly without getattr.
-    """
-    base = CondenserSettings(enabled=True)
-    assert base.condenser_kind == "llm_summarizing"
-    assert _condenser_settings_discriminator(base) == "llm_summarizing"
-
-    summarizing = LLMSummarizingCondenserSettings(enabled=True)
-    assert summarizing.condenser_kind == "llm_summarizing"
-    assert _condenser_settings_discriminator(summarizing) == "llm_summarizing"
-
-    noop = NoOpCondenserSettings(enabled=True)
-    assert noop.condenser_kind == "no_op"
-    assert _condenser_settings_discriminator(noop) == "no_op"
 
 
 def test_validate_agent_settings_dispatches_current_acp_payload() -> None:
@@ -615,6 +562,21 @@ def test_current_agent_settings_reject_legacy_mcp_wrapper_without_migration() ->
         )
 
 
+def test_persisted_retired_agent_migration_drops_the_critic_key() -> None:
+    migrated = _migrate_agent_settings_payload(
+        {
+            "schema_version": 10,
+            "agent_kind": "openhands",
+            "mcp_config": {"good": {"command": "echo"}},
+            "verification": {"critic_api_key": "sample-key"},
+        },
+        persisted=True,
+    )
+    assert migrated["agent_kind"] == "acp"
+    assert "good" in migrated["mcp_config"]
+    assert "verification" not in migrated
+
+
 def test_validate_agent_settings_rejects_newer_schema_version() -> None:
     with pytest.raises(
         ValueError,
@@ -764,43 +726,6 @@ def test_disabled_mcp_server_survives_settings_round_trip() -> None:
 
     assert reloaded.mcp_config["fetch"].enabled is False
     assert reloaded.mcp_config["fetch"].command == "uvx"
-
-
-def test_llm_summarizing_condenser_settings_match_condenser_fields() -> None:
-    condenser_fields = set(LLMSummarizingCondenser.model_fields) - {"llm"}
-    settings_fields = set(LLMSummarizingCondenserSettings.model_fields) - {
-        "enabled",
-        "condenser_kind",
-    }
-
-    assert settings_fields == condenser_fields
-
-
-def test_condenser_settings_base_requires_concrete_build_method() -> None:
-    with pytest.raises(NotImplementedError):
-        CondenserSettings().build_condenser(LLM(model="test-model"))
-
-
-def test_verification_settings_critic_api_key_roundtrip() -> None:
-    """``critic_api_key`` survives dump → validate when secrets are exposed,
-    and validates from both plain strings and SecretStr inputs."""
-    settings = VerificationSettings(
-        critic_enabled=True,
-        critic_api_key="plain-string-key",
-    )
-    assert isinstance(settings.critic_api_key, SecretStr)
-    assert settings.critic_api_key.get_secret_value() == "plain-string-key"
-
-    dumped = settings.model_dump(context={"expose_secrets": "plaintext"})
-    assert dumped["critic_api_key"] == "plain-string-key"
-
-    restored = VerificationSettings.model_validate(dumped)
-    assert isinstance(restored.critic_api_key, SecretStr)
-    assert restored.critic_api_key.get_secret_value() == "plain-string-key"
-
-    # Empty strings normalize to None (consistent with LLM.api_key handling).
-    empty = VerificationSettings(critic_enabled=True, critic_api_key="")
-    assert empty.critic_api_key is None
 
 
 # ---------------------------------------------------------------------------
@@ -1212,11 +1137,7 @@ def test_acp_create_agent_passes_caller_context_through() -> None:
 
 
 def test_conversation_settings_create_request_with_acp_agent_variant() -> None:
-    settings = ConversationSettings(
-        max_iterations=77,
-        confirmation_mode=True,
-        security_analyzer="none",
-    )
+    settings = ConversationSettings(max_iterations=77)
     workspace = LocalWorkspace(working_dir="/tmp")
     agent = ACPAgentSettings(acp_command=["echo", "test"]).create_agent()
 
@@ -1229,8 +1150,6 @@ def test_conversation_settings_create_request_with_acp_agent_variant() -> None:
     assert isinstance(request, StartConversationRequest)
     assert request.workspace == workspace
     assert request.max_iterations == 77
-    assert isinstance(request.confirmation_policy, AlwaysConfirm)
-    assert request.security_analyzer is None
 
 
 # ---------------------------------------------------------------------------
@@ -1611,20 +1530,6 @@ def test_acp_resolve_command_uses_registry_defaults(
         f"--package=@earendil-works/pi-coding-agent@{PI_CODING_AGENT_VERSION}",
         "pi-acp",
     ]
-
-
-# ---------------------------------------------------------------------------
-# Agent capability helpers
-# ---------------------------------------------------------------------------
-
-
-def test_acp_agent_reports_no_openhands_capabilities() -> None:
-    from openhands.sdk.agent.acp_agent import ACPAgent
-
-    agent = ACPAgent(acp_command=["x"])
-    assert agent.supports_openhands_tools is False
-    assert agent.supports_condenser is False
-    assert agent.agent_kind == "acp"
 
 
 def test_llm_from_persisted_rehydrates_subscription_runtime(monkeypatch) -> None:

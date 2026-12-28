@@ -23,7 +23,7 @@ from openhands.agent_server.persistence import (
 from openhands.agent_server.persistence.models import SettingsUpdatePayload
 from openhands.sdk import LLM
 from openhands.sdk.profiles.agent_profile_store import AgentProfileStore
-from openhands.sdk.settings import ACPAgentSettings
+from openhands.sdk.settings import ACPAgentSettings, ConversationSettings
 from openhands.sdk.utils.cipher import Cipher
 
 
@@ -68,7 +68,14 @@ def _apply(
 def _seed_secret(settings_dir: Path, key: str) -> None:
     FileSettingsStore(settings_dir, cipher=Cipher(key)).update(
         lambda s: _apply(
-            s, {"agent_settings_diff": {"verification": {"critic_api_key": SECRET}}}
+            s,
+            {
+                "agent_settings_diff": {
+                    "mcp_config": {
+                        "github": {"command": "uvx", "env": {"GITHUB_TOKEN": SECRET}}
+                    }
+                }
+            },
         )
     )
 
@@ -105,16 +112,16 @@ def test_load_existing_raises_for_unreadable_payloads(settings_dir, raw, reason)
 def test_load_existing_keeps_plaintext_fields_under_another_key(settings_dir):
     _seed_secret(settings_dir, KEY_A)
     FileSettingsStore(settings_dir, cipher=Cipher(KEY_A)).update(
-        lambda s: _apply(s, {"conversation_settings_diff": {"confirmation_mode": True}})
+        lambda s: _apply(s, {"conversation_settings_diff": {"max_iterations": 42}})
     )
     reader = FileSettingsStore(settings_dir, cipher=Cipher(KEY_B))
 
     settings = reader.load_existing()
 
     assert settings is not None
-    assert settings.conversation_settings.confirmation_mode is True
+    assert settings.conversation_settings.max_iterations == 42
     assert isinstance(settings.agent_settings, ACPAgentSettings)
-    assert settings.agent_settings.verification.critic_api_key is None
+    assert settings.agent_settings.mcp_config["github"].env == {}
 
 
 def test_strict_load_existing_refuses_secrets_under_another_key(settings_dir):
@@ -169,28 +176,31 @@ def test_get_settings_returns_defaults_without_a_file(client):
     response = client.get("/api/settings")
 
     assert response.status_code == 200
-    assert response.json()["conversation_settings"]["confirmation_mode"] is False
+    assert (
+        response.json()["conversation_settings"]["max_iterations"]
+        == ConversationSettings().max_iterations
+    )
 
 
-def test_confirmation_mode_is_not_downgraded_by_corruption(client, settings_dir):
+def test_saved_settings_are_not_downgraded_by_corruption(client, settings_dir):
     response = client.patch(
         "/api/settings",
-        json={"conversation_settings_diff": {"confirmation_mode": True}},
+        json={"conversation_settings_diff": {"max_iterations": 42}},
     )
     assert response.status_code == 200
     assert (
-        client.get("/api/settings").json()["conversation_settings"]["confirmation_mode"]
-        is True
+        client.get("/api/settings").json()["conversation_settings"]["max_iterations"]
+        == 42
     )
 
     _write(settings_dir, TRUNCATED)
 
     response = client.get("/api/settings")
     assert response.status_code == 409
-    assert "confirmation_mode" not in response.text
+    assert "max_iterations" not in response.text
 
 
-@pytest.mark.parametrize("route", ["/api/agent-profiles", "/api/meta-profiles"])
+@pytest.mark.parametrize("route", ["/api/agent-profiles"])
 def test_profile_listing_fails_closed(client, settings_dir, route):
     _write(settings_dir, TRUNCATED)
 
@@ -213,38 +223,11 @@ def test_delete_fails_before_removing_an_agent_profile(client, settings_dir):
     assert client.get("/api/agent-profiles/keep").status_code == 200
 
 
-def test_delete_fails_before_removing_a_meta_profile(client, settings_dir):
-    body = {
-        "classifier_model": "minimax",
-        "classes": [{"description": "UI", "model": "deepseek"}],
-    }
-    assert client.post("/api/meta-profiles/keep", json=body).status_code == 201
-    _write(settings_dir, TRUNCATED)
-
-    response = client.delete("/api/meta-profiles/keep")
-
-    assert response.status_code == 409
-    assert client.get("/api/meta-profiles/keep").status_code == 200
-
-
-@pytest.mark.parametrize("route", ["/api/agent-profiles", "/api/meta-profiles"])
+@pytest.mark.parametrize("route", ["/api/agent-profiles"])
 def test_deleting_a_missing_profile_stays_idempotent(client, settings_dir, route):
     _write(settings_dir, TRUNCATED)
 
     assert client.delete(f"{route}/gone").status_code == 200
-
-
-def test_deleting_a_meta_profile_preserves_other_saved_profiles(client):
-    body = {
-        "classifier_model": "minimax",
-        "classes": [{"description": "UI", "model": "deepseek"}],
-    }
-    for name in ("old", "new"):
-        assert client.post(f"/api/meta-profiles/{name}", json=body).status_code == 201
-    assert client.post("/api/meta-profiles/new/activate").json()["applied"] is False
-    assert client.delete("/api/meta-profiles/old").status_code == 200
-    assert client.get("/api/meta-profiles/new").status_code == 200
-    assert client.get("/api/meta-profiles").json()["active_meta_profile"] is None
 
 
 def test_agent_delete_clears_a_pointer_set_during_the_delete(
@@ -304,11 +287,11 @@ def test_the_gateway_refuses_an_unreadable_file(settings_dir, tmp_path):
     stores = ServerStores.from_config(config)
     stores.llm_profiles.save("fast", LLM(model="fast-model"))
     stores.settings.update(
-        lambda s: _apply(s, {"conversation_settings_diff": {"confirmation_mode": True}})
+        lambda s: _apply(s, {"conversation_settings_diff": {"max_iterations": 42}})
     )
     settings = stores.settings.load_existing()
     assert settings is not None
-    assert settings.conversation_settings.confirmation_mode
+    assert settings.conversation_settings.max_iterations == 42
     _write(settings_dir, TRUNCATED)
 
     with pytest.raises(SettingsFileUnreadableError):

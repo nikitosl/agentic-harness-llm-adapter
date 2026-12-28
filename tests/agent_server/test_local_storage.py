@@ -57,7 +57,7 @@ def start(client: TestClient, repo: Path, worktree: bool = True) -> tuple[UUID, 
     response = client.post(
         "/api/conversations",
         json={
-            "agent": {"kind": "Agent", "llm": {"model": "test"}, "tools": []},
+            "agent": {"kind": "ACPAgent", "acp_command": ["echo", "test"]},
             "workspace": {"kind": "LocalWorkspace", "working_dir": str(repo)},
             "worktree": worktree,
         },

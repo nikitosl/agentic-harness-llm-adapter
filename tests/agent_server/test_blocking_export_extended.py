@@ -20,7 +20,6 @@ async def test_blocking_batch_export_does_not_hold_shutdown(
     entered = threading.Event()
     release = threading.Event()
     export = exporter.export
-    cleanup = []
 
     def blocked_export(spans):
         entered.set()
@@ -34,9 +33,6 @@ async def test_blocking_batch_export_does_not_hold_shutdown(
     monkeypatch.setattr("opentelemetry.trace.get_tracer_provider", lambda: provider)
     monkeypatch.setattr(
         "openhands.agent_server.api._TRACE_FLUSH_TIMEOUT_SECONDS", 0.05, raising=False
-    )
-    monkeypatch.setattr(
-        "openhands.agent_server.api.unseal_tool_catalog", lambda: cleanup.append(True)
     )
     app = create_app(
         Config(
@@ -64,7 +60,6 @@ async def test_blocking_batch_export_does_not_hold_shutdown(
                     pass
         assert entered.is_set()
         assert time.monotonic() - start < 0.75
-        assert cleanup == [True]
         assert "trace flush timed out" in caplog.text
     finally:
         release.set()

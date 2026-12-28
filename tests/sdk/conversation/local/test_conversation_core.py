@@ -21,7 +21,7 @@ from tests.platform_utils import maybe_mark_forked
 def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return FixtureAgent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm)
 
 
 def create_test_event(event_id: str, content: str = "Test content") -> MessageEvent:
@@ -322,7 +322,7 @@ def test_conversation_lifecycle_flags_and_secret_propagation(tmp_path):
 
     ctx = AgentContext(secrets={"MY_KEY": "my_val"})
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"))
-    agent = FixtureAgent(llm=llm, agent_context=ctx, tools=[])
+    agent = FixtureAgent(llm=llm, agent_context=ctx)
     conv = Conversation(agent=agent, persistence_dir=tmp_path, workspace=tmp_path)
     try:
         assert isinstance(conv, BaseConversation)

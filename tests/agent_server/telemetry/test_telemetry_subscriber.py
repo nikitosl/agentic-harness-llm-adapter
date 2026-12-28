@@ -49,7 +49,6 @@ def factory() -> DiagnosticEventFactory:
         runtime=m.RuntimeProperties(
             server_version="1.36.1",
             sdk_version="1.36.1",
-            tools_version="1.36.1",
             build_git_sha="unknown",
             build_git_ref="unknown",
             python_version="3.13",
@@ -77,11 +76,9 @@ def make_subscriber(
             user_id=user_id,
             llm_model_family="anthropic",
             agent_kind="agent",
-            tool_count=3,
             is_fork=False,
             has_agent_profile=False,
             workspace_kind="localworkspace",
-            confirmation_policy="neverconfirm",
             is_automation=is_automation,
         ),
     )
@@ -507,9 +504,7 @@ def _real_state(status=None):
 
     state = ConversationState(
         id=_uuid.uuid4(),
-        agent=FixtureAgent(
-            llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]
-        ),
+        agent=FixtureAgent(llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t")),
         workspace=LocalWorkspace(working_dir="workspace/project"),
     )
     if status is not None:
@@ -634,13 +629,9 @@ async def test_interrupted_fallback_reports_usage_seen_before_close(factory):
     assert payload["cost_bucket"] == "0p1-1"
 
 
-def test_confirmation_policy_is_read_from_the_field_that_exists():
-    """Regression: the field is confirmation_policy, not confirmation_mode.
-
-    Reading a non-existent ``confirmation_mode`` via getattr silently reported
-    False for every conversation, and a bool would have collapsed ConfirmRisky
-    into NeverConfirm anyway.
-    """
+def test_telemetry_context_is_read_from_live_fields_without_leaking_paths():
+    """The context reads the stored conversation and agent, and no field
+    silently degrades to ``unknown``."""
     import uuid as _uuid
 
     from openhands.agent_server.conversation_service import _build_telemetry_context
@@ -650,20 +641,13 @@ def test_confirmation_policy_is_read_from_the_field_that_exists():
         build_runtime_properties,
     )
     from openhands.sdk.llm import LLM
-    from openhands.sdk.security.confirmation_policy import AlwaysConfirm
     from openhands.sdk.workspace import LocalWorkspace
     from tests.fixtures.agents import FixtureAgent
 
-    assert "confirmation_mode" not in StoredConversation.model_fields
-    assert "confirmation_policy" in StoredConversation.model_fields
-
-    agent = FixtureAgent(
-        llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]
-    )
+    agent = FixtureAgent(llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"))
     stored = StoredConversation(
         id=_uuid.uuid4(),
         workspace=LocalWorkspace(working_dir="/Users/alice/secret-project"),
-        confirmation_policy=AlwaysConfirm(),
         user_id="canvas-user-42",
     )
     ctx = _build_telemetry_context(
@@ -677,7 +661,6 @@ def test_confirmation_policy_is_read_from_the_field_that_exists():
 
     from dataclasses import asdict
 
-    assert ctx.confirmation_policy == "alwaysconfirm"
     assert ctx.llm_model_family == "anthropic"
     assert ctx.user_id == "canvas-user-42"
     # No field silently degraded, and the workspace path did not leak.
@@ -709,9 +692,7 @@ def test_is_automation_is_derived_from_allowlisted_tags(tags, is_automation):
     from openhands.sdk.workspace import LocalWorkspace
     from tests.fixtures.agents import FixtureAgent
 
-    agent = FixtureAgent(
-        llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"), tools=[]
-    )
+    agent = FixtureAgent(llm=LLM(model="anthropic/claude-sonnet-5", usage_id="t"))
     stored = StoredConversation(
         id=uuid.uuid4(),
         workspace=LocalWorkspace(working_dir="/tmp"),

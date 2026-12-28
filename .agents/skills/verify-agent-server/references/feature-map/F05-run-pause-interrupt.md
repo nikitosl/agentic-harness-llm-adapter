@@ -4,11 +4,11 @@ How an agent or its host drives the agent loop of an existing conversation:
 start it on pending input (`/run`, which returns at once and runs in the
 background), stop it at the next step boundary (`/pause`) or cancel the
 in-flight model or tool call (`/interrupt`), and follow `execution_status` through
-`idle`, `running`, `paused`, `finished`, `error` and `stuck` on the
+`idle`, `running`, `paused`, `finished` and `error` on the
 conversation, the status filters and the events socket. It also covers what a
 consumer sees at the edges: a second run while one is active (409), the
-server's run capacity (429), the per-run limits that stop a looping agent
-(stuck detection and `max_iterations`), unknown ids, and conversations that
+server's run capacity (429), the per-run limit that stops a looping agent
+(`max_iterations`), unknown ids, and conversations that
 were running when the server stopped gracefully or was killed.
 
 Source: `openhands-agent-server/openhands/agent_server/conversation_router.py`, `openhands-agent-server/openhands/agent_server/conversation_service.py`, `openhands-agent-server/openhands/agent_server/event_service.py`, `openhands-agent-server/openhands/agent_server/api.py`, `openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py`, `openhands-sdk/openhands/sdk/conversation/state.py`
@@ -45,10 +45,7 @@ Routes: `POST /api/conversations/{conversation_id}/run`,
 - `F05.pause-tool-step`: pause while a tool call runs lets that step finish (its observation is recorded), then stops the loop before the next model call: `paused`, one `PauseEvent`, one model request.
 - `F05.interrupt-tool-call`: interrupt while a tool call runs returns at once: `paused`, an `InterruptEvent`, an `AgentErrorEvent` for the unfinished call (same `tool_call_id`) and no observation; the resumed run sends that error to the model as the tool result and finishes.
 - `F05.run-capacity`: with `max_concurrent_runs` 1, `POST /run` on a second conversation returns 429 while the first holds the slot, leaves it `idle`, and succeeds once the first is interrupted.
-- `F05.stuck-detected`: with `stuck_detection` on (the default), a run whose model repeats the same tool call ends `stuck` after four identical action/observation pairs (four model calls), with no `ConversationErrorEvent`; GET, `status=stuck` search and count and the events socket say `stuck`.
-- `F05.stuck-rerun`: `POST /run` on a `stuck` conversation with no new input returns 200 and resumes it with a fresh stuck-detection window: the model is called again, and a model that keeps looping ends `stuck` again after four more identical action/observation pairs (as the SDK does, `S01.stuck-recover`).
-- `F05.stuck-new-input`: a new user message moves a `stuck` conversation to `idle`, and `POST /run` runs it again to `finished`.
-- `F05.max-iterations-stop`: a conversation created with `max_iterations: 6` and `stuck_detection: false` whose model never finishes makes exactly six model calls (past the stuck threshold) and ends `error` with exactly one `ConversationErrorEvent` `code: MaxIterationsReached` naming the limit, on REST and the events socket, never `stuck`.
+- `F05.max-iterations-stop`: a conversation created with `max_iterations: 6` whose model never finishes makes exactly six model calls and ends `error` with exactly one `ConversationErrorEvent` `code: MaxIterationsReached` naming the limit, on REST and the events socket.
 - `F05.max-iterations-resume`: `POST /run` after `MaxIterationsReached` is accepted and gets a fresh budget of six model calls (a second `MaxIterationsReached`), and once the model calls `finish` the next run ends `finished`.
 - `F05.restart-running-graceful`: a conversation running at a graceful restart comes back `paused`, with a `PauseEvent` and an `InterruptEvent`.
 - `F05.restart-keeps-status`: `finished`, `paused` and `error` statuses survive a restart unchanged.
@@ -67,8 +64,7 @@ Routes: `POST /api/conversations/{conversation_id}/run`,
   `{"detail": "credential_binding_activation_required", "retryable": true}`
   when a required credential binding is missing (credential family); 400 while
   the server shuts down. `/run` also resumes `paused` and `error`
-  conversations (a `stuck` one with a fresh stuck-detection window) and approves actions
-  waiting for confirmation.
+  conversations.
 - REST: `POST /api/conversations/{conversation_id}/pause` and
   `POST /api/conversations/{conversation_id}/interrupt` (no body), 200
   `{"success": true}`; 404 for an unknown id. Pause flips `idle` or
@@ -86,11 +82,7 @@ Routes: `POST /api/conversations/{conversation_id}/run`,
   after each run), `PauseEvent`, `InterruptEvent`, `ConversationErrorEvent`.
 - Other ways to start a run (other families): `initial_message` on create and
   `POST /api/conversations/{conversation_id}/events` with `"run": true`.
-- SDK: `RemoteConversation.run(blocking=True, poll_interval, timeout)` posts
-  `/run` (a 409 is logged and treated as "already running") and polls until the
-  run ends; `RemoteConversation.pause()` and `interrupt()` post the other two
-  routes (`openhands-sdk/openhands/sdk/conversation/impl/remote_conversation.py`).
-  `LocalConversation.run()/arun()/pause()/interrupt()` implement the
+- SDK: `LocalConversation.run()/arun()/pause()/interrupt()` implement the
   transitions in-process.
 - TypeScript client: `ConversationClient.runConversation`,
   `pauseConversation`, `interruptConversation`
@@ -101,9 +93,7 @@ Routes: `POST /api/conversations/{conversation_id}/run`,
   concurrent runs and conversation creation; set with `launch --config-json`.
 - Per-conversation run limits, set at create (F04 owns the route) and read
   back on GET: `max_iterations` (default 500, `ge=1`: agent steps per run,
-  then `error` with a `ConversationErrorEvent` `MaxIterationsReached`) and
-  `stuck_detection` (default true: a repeating pattern ends the run
-  `stuck`). The SDK's `ConversationSettings.create_request()` copies the
+  then `error` with a `ConversationErrorEvent` `MaxIterationsReached`). The SDK's `ConversationSettings.create_request()` copies the
   stored `conversation_settings.max_iterations` into this field; the server
   itself does not read stored settings at create.
 - Recipes below use REST through `api`, the events socket through `ws start`
@@ -112,7 +102,7 @@ Routes: `POST /api/conversations/{conversation_id}/run`,
   in `running` on demand), for an exact `terminal` call that runs a slow
   command (the only way to hold a run inside a tool call) or for the same
   `think` call forever (the only way to make a model loop on demand, for the
-  stuck detector and the iteration cap), and an unreachable `base_url` for a
+  iteration cap), and an unreachable `base_url` for a
   provider error.
 
 ## Driving it with control-agent-server
@@ -138,15 +128,15 @@ Preconditions:
   rewrites to call `finish` (`$RESUME_AGENT`), a stub whose model asks for
   `terminal` `sleep 6 && echo QA_F05_STEP_DONE` (`$STEP_AGENT`), a stub whose
   model asks for `terminal` `sleep 30` and that `F05.interrupt-tool-call`
-  later rewrites to call `finish` (`$TOOL_AGENT`), two stubs whose model calls
-  `think` with the same thought on every call and that later bullets rewrite
-  to call `finish` (`$LOOP_AGENT` for the stuck detector, `$CAP_AGENT` for the
-  iteration cap), and all thirteen conversations, without an initial message
+  later rewrites to call `finish` (`$TOOL_AGENT`), a stub whose model calls
+  `think` with the same thought on every call and that a later bullet rewrites
+  to call `finish` (`$CAP_AGENT`, for the iteration cap), and all twelve
+  conversations, without an initial message
   (an initial message always starts a run, and creating a conversation needs
   a free run slot): `A`, `B`, `C`, `Q` on DeepSeek flash, `E` offline, `P`,
   `G`, `K` on the hanging stub, `R` on the resumable stub, `W` on the step
-  stub, `T` on the tool stub, `L` on the loop stub, and `M` on the cap stub
-  with `max_iterations: 6` and `stuck_detection: false`. All start `idle`.
+  stub, `T` on the tool stub, and `M` on the cap stub with
+  `max_iterations: 6`. All start `idle`.
 
 ```sh
 control-agent-server llm preset deepseek
@@ -166,8 +156,6 @@ STEP=$(control-agent-server fixture llm-stub --name qa-f05-step --step 'tool:ter
 STEP_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key\", \"base_url\": \"$STEP/v1\", \"num_retries\": 0}, \"tools\": [{\"name\": \"terminal\"}]}"
 TOOL=$(control-agent-server fixture llm-stub --name qa-f05-tool --step 'tool:terminal:{"command":"sleep 30"}' --print-path)
 TOOL_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key\", \"base_url\": \"$TOOL/v1\", \"num_retries\": 0}, \"tools\": [{\"name\": \"terminal\"}]}"
-LOOP=$(control-agent-server fixture llm-stub --name qa-f05-loop --step 'tool:think:{"thought":"QA_F05_LOOP"}' --print-path)
-LOOP_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key\", \"base_url\": \"$LOOP/v1\", \"num_retries\": 0}, \"tools\": [{\"name\": \"think\"}]}"
 CAP=$(control-agent-server fixture llm-stub --name qa-f05-cap --step 'tool:think:{"thought":"QA_F05_CAP"}' --print-path)
 CAP_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key\", \"base_url\": \"$CAP/v1\", \"num_retries\": 0}, \"tools\": [{\"name\": \"think\"}]}"
 A=$(control-agent-server conversation start --tools none --no-autotitle --print-id)
@@ -181,9 +169,8 @@ K=$(control-agent-server conversation start --body-json "{\"agent\": $HANG_AGENT
 R=$(control-agent-server conversation start --body-json "{\"agent\": $RESUME_AGENT}" --no-autotitle --print-id)
 W=$(control-agent-server conversation start --body-json "{\"agent\": $STEP_AGENT}" --no-autotitle --print-id)
 T=$(control-agent-server conversation start --body-json "{\"agent\": $TOOL_AGENT}" --no-autotitle --print-id)
-L=$(control-agent-server conversation start --body-json "{\"agent\": $LOOP_AGENT}" --no-autotitle --print-id)
-M=$(control-agent-server conversation start --body-json "{\"agent\": $CAP_AGENT, \"max_iterations\": 6, \"stuck_detection\": false}" --no-autotitle --print-id)
-control-agent-server api GET /api/conversations/count --query status=idle --check . eq 13
+M=$(control-agent-server conversation start --body-json "{\"agent\": $CAP_AGENT, \"max_iterations\": 6}" --no-autotitle --print-id)
+control-agent-server api GET /api/conversations/count --query status=idle --check . eq 12
 ```
 
 - **Run queued input on a real model (`F05.run-queued`).** Append a message
@@ -554,65 +541,11 @@ control-agent-server api GET /api/conversations/count --query status=idle --chec
   `Q`'s run is refused with 429 while `G` runs, its queued message stays and
   it stays `idle`; after `G` is interrupted the same `/run` is accepted and
   `Q` finishes on DeepSeek flash.
-- **A run that loops ends `stuck` (`F05.stuck-detected`).** `L`'s provider
-  answers every call with the same `think` call (a loop a real model cannot
-  be made to produce on demand); stuck detection is on, as by default.
-  ```sh
-  control-agent-server api GET "/api/conversations/$L" --check stuck_detection eq true --check execution_status eq idle
-  control-agent-server conversation send "$L" --text 'hi' --no-run
-  control-agent-server ws start "/sockets/events/$L" --name f05-l-stuck --duration 300
-  control-agent-server api POST "/api/conversations/$L/run" --expect 200 --check success eq true --save F05.stuck-detected/run
-  control-agent-server conversation wait "$L" --until stuck --timeout 60
-  control-agent-server api GET "/api/conversations/$L" --check execution_status eq stuck --save F05.stuck-detected/get
-  control-agent-server api GET /api/conversations/search --query status=stuck --check items len-eq 1 --check items.0.id eq "$L"
-  control-agent-server api GET /api/conversations/count --query status=stuck --check . eq 1
-  control-agent-server api GET "/api/conversations/$L/events/count" --query kind=$ACTION_KIND --check . eq 4
-  control-agent-server api GET "/api/conversations/$L/events/count" --query kind=$OBSERVATION_KIND --check . eq 4
-  control-agent-server api GET "/api/conversations/$L/events/count" --query kind=$ERROR_KIND --check . eq 0
-  control-agent-server sink read --name qa-f05-loop --expect-min 4 --expect-max 4
-  control-agent-server ws read f05-l-stuck --contains '"key": "full_state"' --expect-min 2 --wait 30
-  control-agent-server ws stop f05-l-stuck --contains '"key": "execution_status", "value": "stuck"' --save F05.stuck-detected/frames
-  control-agent-server ws read f05-l-stuck --kinds ConversationErrorEvent --expect-none
-  ```
-  After four identical `think` actions and observations the loop stops
-  before a fifth model call: GET, the `status=stuck` search (only `L`) and
-  count say `stuck`, the socket pushed the `stuck` transition, and no
-  `ConversationErrorEvent` was recorded (stuck is not an error).
-- **Run a stuck conversation again (`F05.stuck-rerun`).** No new input.
-  ```sh
-  control-agent-server ws start "/sockets/events/$L" --name f05-l-rerun --duration 300
-  control-agent-server api POST "/api/conversations/$L/run" --expect 200 --check success eq true --save F05.stuck-rerun/run
-  control-agent-server ws read f05-l-rerun --contains '"key": "full_state"' --expect-min 2 --wait 30
-  control-agent-server ws read f05-l-rerun --contains '"key": "execution_status", "value": "running"'
-  control-agent-server ws stop f05-l-rerun --contains '"key": "execution_status", "value": "stuck"' --save F05.stuck-rerun/frames
-  control-agent-server api GET "/api/conversations/$L" --check execution_status eq stuck
-  control-agent-server api GET "/api/conversations/$L/events/count" --query kind=$ACTION_KIND --check . eq 8
-  control-agent-server api GET "/api/conversations/$L/events/count" --query kind=$OBSERVATION_KIND --check . eq 8
-  control-agent-server sink read --name qa-f05-loop --expect-min 8 --expect-max 8
-  ```
-  `/run` is accepted and the run resumes: the stuck detector counts only the
-  events after the resume (as it does after a new user message), so the
-  four earlier pairs do not re-trigger it. The stub keeps looping, so after
-  four more model calls, actions and observations (eight of each in all)
-  the run ends `stuck` again (its closing `full_state` frame): the socket
-  shows `running` then `stuck`.
-- **New input un-sticks it (`F05.stuck-new-input`).** The provider now
-  answers with a `finish` call.
-  ```sh
-  control-agent-server fixture llm-stub --name qa-f05-loop --step 'tool:finish:{"message":"QA_F05_UNSTUCK"}'
-  control-agent-server conversation send "$L" --text 'Try something else.' --no-run
-  control-agent-server api GET "/api/conversations/$L" --check execution_status eq idle --save F05.stuck-new-input/idle
-  control-agent-server api POST "/api/conversations/$L/run" --expect 200 --check success eq true
-  control-agent-server conversation wait "$L" --until finished --timeout 60
-  control-agent-server api GET "/api/conversations/$L/agent_final_response" --check response eq QA_F05_UNSTUCK --save F05.stuck-new-input/final
-  control-agent-server sink read --name qa-f05-loop --expect-min 9 --expect-max 9
-  ```
-  The message resets `stuck` to `idle`, and the next run makes one model call
-  and ends `finished` with the stub's `finish` message.
 - **Iteration cap (`F05.max-iterations-stop`).** `M` allows six steps per run
-  and has stuck detection off; its provider loops on `think` like `L`'s did.
+  and its provider answers every call with the same `think` call (a loop a
+  real model cannot be made to produce on demand).
   ```sh
-  control-agent-server api GET "/api/conversations/$M" --check max_iterations eq 6 --check stuck_detection eq false --check execution_status eq idle
+  control-agent-server api GET "/api/conversations/$M" --check max_iterations eq 6 --check execution_status eq idle
   control-agent-server conversation send "$M" --text 'hi' --no-run
   control-agent-server ws start "/sockets/events/$M" --name f05-m-cap --duration 300
   control-agent-server api POST "/api/conversations/$M/run" --expect 200 --check success eq true --save F05.max-iterations-stop/run
@@ -625,13 +558,10 @@ control-agent-server api GET /api/conversations/count --query status=idle --chec
   control-agent-server api GET /api/conversations/search --query status=error --check items contains "$M"
   control-agent-server ws stop f05-m-cap --kinds ConversationErrorEvent --contains MaxIterationsReached --expect-min 1 --save F05.max-iterations-stop/frames
   control-agent-server ws read f05-m-cap --contains '"key": "execution_status", "value": "error"'
-  control-agent-server ws read f05-m-cap --contains '"value": "stuck"' --expect-none
   ```
-  The run makes exactly six model calls and six actions (two past the stuck
-  threshold, which is off here), then ends `error` with one
+  The run makes exactly six model calls and six actions, then ends `error` with one
   `ConversationErrorEvent` `MaxIterationsReached` ("Agent reached maximum
-  iterations limit (6).") on REST and the socket; `status=error` lists `M`
-  and no `stuck` status was ever pushed.
+  iterations limit (6).") on REST and the socket; `status=error` lists `M`.
 - **Resume after the cap (`F05.max-iterations-resume`).** The cap counts
   steps per run, so a new `/run` gets a fresh six.
   ```sh
@@ -868,23 +798,13 @@ control-agent-server api GET /api/conversations/count --query status=idle --chec
   after every pause and interrupt. Counting them (`--expect-min`) is how the
   recipes prove a run ended when no status changes (`F05.run-finished-noop`,
   `F05.pause-tool-step`).
-- `stuck` is not an error: no `ConversationErrorEvent`. `/run` on a
-  `stuck` conversation resumes it with a fresh detection window (only events
-  after the resume count), so a model that keeps repeating itself makes four
-  more calls and ends `stuck` again; new input also resets the window
-  (`F05.stuck-rerun`, `F05.stuck-new-input`). A conversation created with
-  `stuck_detection: false` never ends `stuck`.
 - `max_iterations` counts agent steps per run, not per conversation: every
   `/run` starts from zero (`F05.max-iterations-resume`). A step that ends
   with `finish` on the last allowed iteration stays `finished`.
 - The SDK's per-run cost cap (`MaxBudgetReached`) is not reachable through
   this API: `EventService` builds the conversation without
   `max_budget_per_run`, which only sub-agent definitions set (F27).
-- `/run` on a conversation waiting for confirmation approves the pending
-  actions; pause, interrupt, pause and resume of `/goal` loops, conversation
+- Pause, interrupt, pause and resume of `/goal` loops, conversation
   webhooks on pause and interrupt, and credential bindings are covered by
   their own families.
-- SDK and TypeScript `RemoteConversation.run()` post the same `/run`; the
-  SDK accepts a 409 as "already running" and waits for that run to end
-  instead of failing, so the 409 recipes here are the only place that status
-  is visible.
+- The TypeScript `RemoteConversation.run()` posts the same `/run`.

@@ -16,12 +16,9 @@ from pathlib import Path
 import httpx
 import psutil
 import pytest
-from pydantic import SecretStr
 from websockets.sync.client import connect
 
 from openhands.agent_server.models import ServerErrorEvent
-from openhands.sdk import LLM
-from tests.fixtures.agents import FixtureAgent
 
 
 def find_available_tcp_port() -> int:
@@ -104,15 +101,10 @@ def test_cyclic_failure_keeps_server_responsive(tmp_path: Path, probe: str):
                 time.sleep(0.1)
             else:
                 pytest.fail(f"Server did not start: {log_path.read_text()}")
-            agent = FixtureAgent(
-                llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test")), tools=[]
-            )
             response = client.post(
                 "/api/conversations",
                 json={
-                    "agent": agent.model_dump(
-                        mode="json", context={"expose_secrets": True}
-                    ),
+                    "agent": {"kind": "ACPAgent", "acp_command": ["echo", "test"]},
                     "workspace": {"working_dir": str(tmp_path / "workspace")},
                 },
                 timeout=15,

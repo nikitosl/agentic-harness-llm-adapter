@@ -12,7 +12,21 @@ class FixtureAgent(AgentBase):
 
 
 class ScriptedReplyAgent(FixtureAgent):
-    """One scripted text reply per turn for queueing and cancellation tests."""
+    """One scripted text reply per turn, from the agent's scripted LLM."""
+
+    def step(self, conversation, on_event, on_token=None):
+        if type(self.llm).completion is LLM.completion:
+            raise AssertionError("A scripted completion is required")
+        messages = [
+            event.llm_message
+            for event in conversation.state.events
+            if isinstance(event, MessageEvent)
+        ]
+        response = self.llm.completion(messages=messages)
+        on_event(MessageEvent(source="agent", llm_message=response.message))
+        conversation.state.transition(
+            ConversationExecutionStatus.FINISHED, "scripted reply"
+        )
 
     async def astep(self, conversation, on_event, on_token=None):
         if type(self.llm).acompletion is LLM.acompletion:

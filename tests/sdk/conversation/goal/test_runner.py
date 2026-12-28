@@ -6,8 +6,8 @@ from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.base import BaseConversation
 from openhands.sdk.conversation.goal import GoalOutcome, run_goal
 from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.testing import TestLLM
-from tests.fixtures.agents import FixtureAgent
+from tests.fixtures.agents import ScriptedReplyAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 def _text_llm(*texts: str) -> TestLLM:
@@ -19,7 +19,7 @@ def _text_llm(*texts: str) -> TestLLM:
 
 def _conversation(*agent_turns: str) -> BaseConversation:
     """A conversation whose agent finishes (content-only) on each run()."""
-    agent = FixtureAgent(llm=_text_llm(*agent_turns), tools=[])
+    agent = ScriptedReplyAgent(llm=_text_llm(*agent_turns))
     return Conversation(agent=agent)
 
 

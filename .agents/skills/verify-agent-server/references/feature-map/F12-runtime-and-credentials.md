@@ -65,8 +65,7 @@ Routes: `GET /api/conversations/{conversation_id}/runtime`,
 - `F12.runtime-launched-profile`: on a local server started with `OH_RUNTIME_LAUNCHED_PROFILE` (the launched profile a Docker parent passes into each conversation container), a conversation created without an agent profile records that profile as `launched_agent_profile` and its `secret_refs` scope the credential binding (403), while a conversation started from its own agent profile keeps its own profile (204).
 - `F12.managed-key-refresh`: with `OH_LLM_API_KEY_REFRESH_URL`, `OH_LLM_API_KEY_REFRESH_BASE_URLS` naming the LLM's `base_url` and `OH_LLM_API_KEY_REFRESH_HEADERS` (values expanded from the server environment), a model call rejected with 401 makes exactly one `GET` of the refresh URL with the expanded headers and one retry, and the run finishes; the fetched key is not written to the server's state.
 - `F12.managed-key-scope`: an LLM whose `base_url` is outside the allow-list, or any LLM once the allow-list is empty, surfaces the 401 (`LLMAuthenticationError`, status `error`) after one model call and no refresh request; the empty allow-list is logged as "stays off".
-- `F12.managed-key-switch`: an in-scope LLM installed with `switch_llm` (or `switch_profile`) recovers from a 401 through the refresh URL like the LLM the conversation was loaded with.
-- `F12.docker-runtime-contract`: on a server with `OH_CONVERSATION_RUNTIME=docker` and no Docker daemon, fork, `switch_llm`, `switch_profile` and credential bindings answer 501 before any lookup (the binding source is never contacted); the runtime routes, `DELETE .../runtime`, `POST .../runtime/credentials` and `/run` answer 404 `Conversation not found` for an unknown id, and the two Docker-only routes 401 without a key; both conversation sockets close with 1008 for an unknown id; create refuses a missing body (400), a non-object (422), a non-local workspace (422) and a bad `conversation_id` (400) without writing a runtime manifest; a well-formed create answers 502, leaving a manifest whose runtime info is 404, whose reprovision is 502 and whose socket closes with 1011, until `DELETE /api/conversations/{id}` removes it.
+- `F12.docker-runtime-contract`: on a server with `OH_CONVERSATION_RUNTIME=docker` and no Docker daemon, fork and credential bindings answer 501 before any lookup (the binding source is never contacted); the runtime routes, `DELETE .../runtime`, `POST .../runtime/credentials` and `/run` answer 404 `Conversation not found` for an unknown id, and the two Docker-only routes 401 without a key; both conversation sockets close with 1008 for an unknown id; create refuses a missing body (400), a non-object (422), a non-local workspace (422) and a bad `conversation_id` (400) without writing a runtime manifest; a well-formed create answers 502, leaving a manifest whose runtime info is 404, whose reprovision is 502 and whose socket closes with 1011, until `DELETE /api/conversations/{id}` removes it.
 - `F12.docker-runtime`: with a Docker daemon, a create starts a container with the configured `--memory`, `--cpus` and `--pids-limit`, the launched profile in `OH_RUNTIME_LAUNCHED_PROFILE`; `POST .../runtime/credentials` returns the container's session key, `DELETE .../runtime` stops it (204) while the conversation stays readable, reprovision restores workspace files, proxied requests carrying `X-Expose-Secrets` are refused with 422, and archived runtimes preserve history but refuse reprovision with 410.
 - `F12.docker-startup-timeout`: a container that misses `conversation_container_startup_timeout` makes create return 502 within a bounded response time, removes the failed container, and permits deletion of the remaining runtime manifest.
 
@@ -88,8 +87,7 @@ Routes: `GET /api/conversations/{conversation_id}/runtime`,
   container, keep the conversation; 204) and `POST .../runtime/credentials`
   (the container's `session_api_key`), `DELETE /api/conversations/{id}`, and
   a catch-all proxy `/{conversation_id}/{tail}` that forwards into the
-  container except `fork`, `switch_llm`, `switch_profile` and
-  `credential-bindings` (501). `map routes` lists the routes that exist only
+  container except `fork` and `credential-bindings` (501). `map routes` lists the routes that exist only
   in this mode (marked `config: conversation_runtime=docker`); the last two
   `Routes:` entries are the two runtime-control ones, and the container
   proxies are listed as not mapped in the README.
@@ -724,39 +722,6 @@ control-agent-server api GET "/api/conversations/$R" --check execution_status eq
   stub would answer a retry. After the restart with an empty allow-list the
   same managed `base_url` gets no hook (fail closed, logged as "managed LLM
   key refresh stays off"): one more 401, no fetch, `error`.
-- **Refresh after a model switch (`F12.managed-key-switch`).** An
-  in-scope conversation that refreshes once, then `switch_llm` to another
-  LLM on the same managed `base_url`.
-  ```sh
-  FINISH_STEP='tool:finish:{"message": "done"}'
-  WSRC=$(control-agent-server fixture http-sink --name qa-f12-keysrc-switch --status 200 --body 'qa-f12-fresh-key' --print-path)
-  WSTUB=$(control-agent-server fixture llm-stub --name qa-f12-switch --step status:401 --step "$FINISH_STEP" \
-    --step status:401 --step "$FINISH_STEP" --print-path)
-  K=$(control-agent-server launch --new --name f12-keyswitch --print-run \
-    --env "OH_LLM_API_KEY_REFRESH_URL=$WSRC/key" --env "OH_LLM_API_KEY_REFRESH_BASE_URLS=$WSTUB/v1")
-  trap 'control-agent-server stop --run "$K" >/dev/null 2>&1 || true' EXIT
-  WAGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-f12-stale-key\", \"base_url\": \"$WSTUB/v1\", \"num_retries\": 0}, \"tools\": []}"
-  WC=$(control-agent-server conversation start --run "$K" --body-json "{\"agent\": $WAGENT}" --no-autotitle --prompt 'QA_F12_SWITCH_1' \
-    --wait --until finished --timeout 60 --print-id)
-  control-agent-server sink read --name qa-f12-keysrc-switch --expect-min 1 --expect-max 1
-  control-agent-server api POST "/api/conversations/$WC/switch_llm" --run "$K" \
-    --json "{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-f12-switched-key\", \"base_url\": \"$WSTUB/v1\", \"num_retries\": 0, \"usage_id\": \"qa-f12-switched\"}}" \
-    --expect 200 --save F12.managed-key-switch/switch
-  control-agent-server api GET "/api/conversations/$WC" --run "$K" --check agent.llm.usage_id eq qa-f12-switched --check agent.llm.base_url eq "$WSTUB/v1"
-  control-agent-server conversation send "$WC" --run "$K" --text 'QA_F12_SWITCH_2'
-  control-agent-server sink read --name qa-f12-switch --expect-min 3 --wait 30
-  control-agent-server conversation wait "$WC" --run "$K" --until finished,error --timeout 60
-  control-agent-server sink read --name qa-f12-keysrc-switch --expect-min 2 --expect-max 2 --save F12.managed-key-switch/key-fetch
-  control-agent-server api GET "/api/conversations/$WC" --run "$K" --check execution_status eq finished
-  control-agent-server stop --run "$K"
-  ```
-  The first run refreshes (the positive control). The switched LLM sits on
-  an allow-listed `base_url`, so its 401 is refreshed like the first one: a
-  second fetch, one retry, then `finished`. `LocalConversation.switch_llm`
-  (which `switch_profile` and the agent's switch tools also use) installs a
-  new LLM object; the server re-registers the refresh hook when the
-  conversation's `agent` changes, so the hook does not wait for the next
-  load (#5890).
 - **Docker runtime mode without a daemon (`F12.docker-runtime-contract`).**
   A second server with `OH_CONVERSATION_RUNTIME=docker`. Translated: no
   Docker daemon is needed for the router's own answers (startup only warns
@@ -775,8 +740,6 @@ control-agent-server api GET "/api/conversations/$R" --check execution_status eq
   DOCKER_501='501: This operation is unavailable in Docker runtime mode'
   control-agent-server api POST "/api/conversations/$Z/fork" --run "$DK" --json '{}' --expect 501 --check exception eq "$DOCKER_501" \
     --save F12.docker-runtime-contract/fork
-  control-agent-server api POST "/api/conversations/$Z/switch_llm" --run "$DK" --json '{}' --expect 501 --check exception eq "$DOCKER_501"
-  control-agent-server api POST "/api/conversations/$Z/switch_profile" --run "$DK" --json '{}' --expect 501 --check exception eq "$DOCKER_501"
   control-agent-server api PUT "/api/conversations/$Z/credential-bindings/CODEX_AUTH_JSON" --run "$DK" --json "{\"url\": \"$NEVER/cred\"}" \
     --expect 501 --check exception eq "$DOCKER_501" --save F12.docker-runtime-contract/credential-binding
   control-agent-server api PUT "/api/conversations/$Z/credential-bindings/GITHUB_TOKEN" --run "$DK" --json '{}' --expect 501
@@ -811,7 +774,7 @@ control-agent-server api GET "/api/conversations/$R" --check execution_status eq
   control-agent-server api DELETE "/api/conversations/$U" --run "$DK" --expect 404 --check detail eq 'Conversation not found'
   control-agent-server stop --run "$DK"
   ```
-  The four unproxyable operations are 501 (in `exception`, like every 5xx)
+  The unproxyable operations (fork and two bindings) are 501 (in `exception`, like every 5xx)
   for an id that does not exist and even for a body the local route would
   reject, and the binding source is never contacted. Unknown ids are 404
   `Conversation not found` (the Docker router's wording; the local runtime
@@ -834,7 +797,7 @@ control-agent-server api GET "/api/conversations/$R" --check execution_status eq
   IMAGE=${AGENT_SERVER_VERIFY_DOCKER_IMAGE:-ghcr.io/openhands/agent-server:1.55.1-python-minimal}
   docker image inspect "$IMAGE" >/dev/null
   DK=$(control-agent-server launch --new --name f12-docker-live --print-run \
-    --config-json "$(jq -nc --arg image "$IMAGE" '{conversation_runtime:"docker",conversation_image:$image,enable_browser:false,conversation_container_memory:"1g",conversation_container_cpus:1,conversation_container_pids_limit:256}')")
+    --config-json "$(jq -nc --arg image "$IMAGE" '{conversation_runtime:"docker",conversation_image:$image,conversation_container_memory:"1g",conversation_container_cpus:1,conversation_container_pids_limit:256}')")
   INNER=
   trap 'if [ -n "$INNER" ]; then control-agent-server stop --run "$INNER" >/dev/null 2>&1 || true; fi; control-agent-server stop --run "$DK" >/dev/null 2>&1 || true' EXIT
   control-agent-server doctor --run "$DK"
@@ -923,7 +886,7 @@ control-agent-server api GET "/api/conversations/$R" --check execution_status eq
   IMAGE=${AGENT_SERVER_VERIFY_DOCKER_IMAGE:-ghcr.io/openhands/agent-server:1.55.1-python-minimal}
   docker image inspect "$IMAGE" >/dev/null
   BAD=$(control-agent-server launch --new --name f12-docker-short-deadline --print-run \
-    --config-json "$(jq -nc --arg image "$IMAGE" '{conversation_runtime:"docker",conversation_image:$image,enable_browser:false,conversation_container_memory:"1g",conversation_container_startup_timeout:0.01}')")
+    --config-json "$(jq -nc --arg image "$IMAGE" '{conversation_runtime:"docker",conversation_image:$image,conversation_container_memory:"1g",conversation_container_startup_timeout:0.01}')")
   trap 'control-agent-server stop --run "$BAD" >/dev/null 2>&1 || true' EXIT
   control-agent-server doctor --run "$BAD"
   SHORT_CID=$(python3 -c 'import uuid; print(uuid.uuid4())')
@@ -966,9 +929,8 @@ control-agent-server api GET "/api/conversations/$R" --check execution_status eq
   attached to the closed service (`F12.sandbox-pause-websocket`), so a client
   must reconnect on its own after a pause.
 - `sink read --wait` polls until `--expect-min` holds; the in-flight model
-  call in `F12.sandbox-pause-running` and the switched LLM's call in
-  `F12.managed-key-switch` are awaited that way before anything is
-  asserted.
+  call in `F12.sandbox-pause-running` is awaited that way before anything
+  is asserted.
 - The binding route probes the source before it looks at the conversation,
   so even a 403 (profile scope) or 409 (too late) costs one source request.
   It validates the body before the secret name (a bad body with an

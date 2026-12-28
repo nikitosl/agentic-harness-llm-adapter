@@ -1,7 +1,8 @@
 """Golden-snapshot oracle for the rendered system prompt (issue #3607).
 
-Pins ``static_system_message`` + ``dynamic_context`` across the matrix that varies
-their output: model family x llm_security_analyzer x cli_mode.
+Pins the default registry's static tier + the agent context's system-message
+suffix (the dynamic tier) across the matrix that varies their output: model
+family x llm_security_analyzer x cli_mode.
 Snapshots live under ``snapshots/`` (one .txt per cell), the dependency-free
 golden-file idiom from ``tests/sdk/persisted_settings_baselines``.
 
@@ -21,10 +22,12 @@ from uuid import uuid4
 
 import pytest
 
-from openhands.sdk.agent.base import _DEFAULT_SOUL
 from openhands.sdk.context.agent_context import AgentContext
+from openhands.sdk.context.prompts.presets import create_registry
+from openhands.sdk.context.prompts.section import PromptContext
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.llm import LLM
+from openhands.sdk.llm.utils.model_prompt_spec import get_model_prompt_spec
 from openhands.sdk.skills import Skill
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import FixtureAgent
@@ -99,26 +102,36 @@ def _build_matrix() -> list[Cell]:
 MATRIX: Final[list[Cell]] = _build_matrix()
 
 
-def _build_agent(cell: Cell) -> FixtureAgent:
-    llm = LLM(model=FAMILY_MODELS[cell.family], usage_id="snapshot-llm")
-    return FixtureAgent(
-        llm=llm,
-        tools=[],
-        agent_context=DYNAMIC_CONTEXT,
-        system_prompt_kwargs={
-            "llm_security_analyzer": cell.llm_security_analyzer,
-            "cli_mode": cell.cli_mode,
-            # Pin soul_content to the built-in default so snapshots are
-            # deterministic regardless of whether ~/.openhands/SOUL.md exists
-            # on the machine running the tests.
-            "soul_content": _DEFAULT_SOUL,
-        },
+def _static(model: str, **template_kwargs: object) -> str:
+    """Static tier of the default registry, with the template kwargs the
+    retired built-in agent resolved (no SOUL.md: the built-in default soul)."""
+    spec = get_model_prompt_spec(model)
+    kwargs: dict[str, object] = {
+        "memory_enabled": False,
+        "security_policy_filename": "security_policy.j2",
+        "model_name": model,
+    }
+    if spec.family:
+        kwargs["model_family"] = spec.family
+    if spec.variant:
+        kwargs["model_variant"] = spec.variant
+    kwargs.update(template_kwargs)
+    return create_registry().build(PromptContext(template_kwargs=kwargs)).static
+
+
+def _static_for(cell: Cell) -> str:
+    return _static(
+        FAMILY_MODELS[cell.family],
+        llm_security_analyzer=cell.llm_security_analyzer,
+        cli_mode=cell.cli_mode,
     )
 
 
 def _rendered(cell: Cell) -> str:
-    agent = _build_agent(cell)
-    return agent.static_system_message + SEPARATOR + (agent.dynamic_context or "")
+    dynamic = DYNAMIC_CONTEXT.get_system_message_suffix(
+        llm_model=FAMILY_MODELS[cell.family]
+    )
+    return _static_for(cell) + SEPARATOR + (dynamic or "")
 
 
 def _check_snapshot(name: str, content: str) -> None:
@@ -166,7 +179,7 @@ def test_dynamic_context_with_secret_registry(tmp_path: Path) -> None:
     # (working_dir is not rendered into the suffix, so tmp_path stays out of the
     # snapshot.)
     llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(llm=llm, tools=[], agent_context=DYNAMIC_CONTEXT)
+    agent = FixtureAgent(llm=llm, agent_context=DYNAMIC_CONTEXT)
     state = ConversationState(
         id=uuid4(),
         agent=agent,
@@ -183,32 +196,24 @@ def test_dynamic_context_with_secret_registry(tmp_path: Path) -> None:
     )
 
 
-def test_soul_default_snapshot(tmp_path: Path) -> None:
+def test_soul_default_snapshot() -> None:
     """Full prompt with the built-in default soul matches the snapshot."""
-    llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(
-        llm=llm,
-        tools=[],
-        system_prompt_kwargs={
-            "soul_content": _DEFAULT_SOUL,
-            "llm_security_analyzer": True,
-        },
+    _check_snapshot(
+        "soul__default",
+        _static(FAMILY_MODELS["anthropic"], llm_security_analyzer=True),
     )
-    _check_snapshot("soul__default", agent.static_system_message)
 
 
-def test_soul_custom_snapshot(tmp_path: Path) -> None:
+def test_soul_custom_snapshot() -> None:
     """Full prompt with a custom soul_content matches the snapshot."""
-    llm = LLM(model=FAMILY_MODELS["anthropic"], usage_id="snapshot-llm")
-    agent = FixtureAgent(
-        llm=llm,
-        tools=[],
-        system_prompt_kwargs={
-            "soul_content": "You are a tiny cat agent with toe beans.",
-            "llm_security_analyzer": True,
-        },
+    _check_snapshot(
+        "soul__custom",
+        _static(
+            FAMILY_MODELS["anthropic"],
+            soul_content="You are a tiny cat agent with toe beans.",
+            llm_security_analyzer=True,
+        ),
     )
-    _check_snapshot("soul__custom", agent.static_system_message)
 
 
 @pytest.mark.parametrize("cell", MATRIX, ids=[c.id for c in MATRIX])
@@ -216,7 +221,7 @@ def test_static_block_has_no_dynamic_content(cell: Cell) -> None:
     """Static block is the cache-shared prefix (#2827): per-run/per-env content
     there silently breaks cross-conversation cache hits. Paths/hostname are checked
     against this machine's concrete values -- the only ones injection could leak."""
-    static = _build_agent(cell).static_system_message
+    static = _static_for(cell)
     assert not ISO_DATETIME_RE.search(static), "static block contains a timestamp"
     assert os.getcwd() not in static, "static block contains the working directory"
     assert str(Path.home()) not in static, "static block contains the home directory"

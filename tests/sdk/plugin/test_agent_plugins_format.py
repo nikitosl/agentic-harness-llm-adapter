@@ -48,7 +48,7 @@ def write_manifest(plugin_dir: Path, manifest: dict | str) -> Path:
 
 
 def write_extension_components(root: Path) -> None:
-    """Write one hook, agent and command under ``root``, in the shared layout."""
+    """Write one hook and command under ``root``, in the shared layout."""
     (root / "hooks").mkdir(parents=True, exist_ok=True)
     (root / "hooks" / "hooks.json").write_text(
         json.dumps(
@@ -63,11 +63,6 @@ def write_extension_components(root: Path) -> None:
                 }
             }
         ),
-        encoding="utf-8",
-    )
-    (root / "agents").mkdir(parents=True, exist_ok=True)
-    (root / "agents" / "helper.md").write_text(
-        "---\nname: helper\ndescription: A helper agent.\n---\n\nHelp out.\n",
         encoding="utf-8",
     )
     (root / "commands").mkdir(parents=True, exist_ok=True)
@@ -525,7 +520,6 @@ class TestClientExtension:
 
         hooks = fmt.load_hooks(tmp_path)
         assert hooks is not None and len(hooks.pre_tool_use) == 1
-        assert [a.name for a in fmt.load_agents(tmp_path)] == ["helper"]
         assert [c.name for c in fmt.load_commands(tmp_path)] == ["now"]
 
     def test_hooks_bind_the_package_root_as_plugin_root(self, tmp_path: Path):
@@ -563,7 +557,6 @@ class TestClientExtension:
         fmt = AgentPluginsFormat()
 
         assert fmt.load_hooks(tmp_path) is None
-        assert fmt.load_agents(tmp_path) == []
         assert fmt.load_commands(tmp_path) == []
 
     def test_skills_stay_portable_core(self, tmp_path: Path):
@@ -581,7 +574,7 @@ class TestClientExtension:
     def test_broken_components_do_not_sink_the_plugin(self, tmp_path: Path, caplog):
         """§4.1: the failure boundary is one entry, not the plugin.
 
-        A broken agent/command is skipped while its siblings load, and an
+        A broken command is skipped while its siblings load, and an
         unparseable hooks.json only costs the plugin its hooks.
         """
         write_manifest(tmp_path, EXAMPLE_MANIFEST)
@@ -590,11 +583,8 @@ class TestClientExtension:
         (extension_dir / "hooks" / "hooks.json").write_text(
             '{"hooks": { broken }', encoding="utf-8"
         )
-        # Unparseable YAML frontmatter: the one failure both loaders share.
+        # Unparseable YAML frontmatter.
         broken_frontmatter = "---\nname: [unclosed\n---\n\nbody\n"
-        (extension_dir / "agents" / "broken.md").write_text(
-            broken_frontmatter, encoding="utf-8"
-        )
         (extension_dir / "commands" / "broken.md").write_text(
             broken_frontmatter, encoding="utf-8"
         )
@@ -602,11 +592,9 @@ class TestClientExtension:
         plugin = AgentPluginsFormat().load(tmp_path)
 
         assert plugin.manifest.name == "agent-plugins-example"
-        assert [a.name for a in plugin.agents] == ["helper"]
         assert [c.name for c in plugin.commands] == ["now"]
         assert plugin.hooks is None
         assert "Failed to load hooks" in caplog.text
-        assert "Failed to load agent" in caplog.text
         assert "Failed to load command" in caplog.text
 
     def test_hooks_json_without_hooks_is_empty_not_missing(self, tmp_path: Path):
@@ -638,7 +626,6 @@ class TestClientExtension:
 
         assert plugin.entry_slash_command == "/agent-plugins-example:now"
         assert plugin.hooks is not None
-        assert [a.name for a in plugin.agents] == ["helper"]
         assert [c.name for c in plugin.commands] == ["now"]
 
 

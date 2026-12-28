@@ -14,7 +14,6 @@ from openhands.sdk.conversation.types import (
 )
 from openhands.sdk.event.llm_convertible import MessageEvent, SystemPromptEvent
 from openhands.sdk.llm import LLM, Message, TextContent
-from tests.fixtures.agents import FixtureAgent
 
 
 def _llm() -> LLM:
@@ -29,15 +28,13 @@ class StatusFlowErrorThenFinishAgent(AgentBase):
     """
 
     def __init__(self) -> None:
-        super().__init__(llm=_llm(), tools=[])
+        super().__init__(llm=_llm())
 
     def init_state(
         self, state: ConversationState, on_event: ConversationCallbackType
     ) -> None:
         on_event(
-            SystemPromptEvent(
-                source="agent", system_prompt=TextContent(text="dummy"), tools=[]
-            )
+            SystemPromptEvent(source="agent", system_prompt=TextContent(text="dummy"))
         )
 
     def step(
@@ -70,19 +67,3 @@ def test_sync_run_finishes_after_a_turn_reported_error_without_raising():
     conversation.run()
 
     assert conversation.state.execution_status == ConversationExecutionStatus.FINISHED
-
-
-def test_direct_step_on_errored_conversation_finishes_blocked_message():
-    conversation = Conversation(agent=FixtureAgent(llm=_llm(), tools=[]))
-    assert isinstance(conversation, LocalConversation)
-    conversation._ensure_agent_ready()
-    conversation.send_message("blocked by a hook")
-    state = conversation.state
-    assert state.last_user_message_id is not None
-    state.block_message(state.last_user_message_id, "blocked")
-    state.execution_status = ConversationExecutionStatus.ERROR
-
-    with state:
-        conversation.agent.step(conversation, on_event=conversation._on_event)
-
-    assert state.execution_status == ConversationExecutionStatus.FINISHED

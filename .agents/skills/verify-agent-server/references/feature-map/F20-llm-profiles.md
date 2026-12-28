@@ -10,10 +10,9 @@ it). Each profile is one JSON file under `OH_PERSISTENCE_DIR/profiles`, with
 its key encrypted by the server's cipher, so profiles survive restarts. The
 pre-flight `validate` route sends a real one-token completion with the posted
 config and answers `valid` true or false; it never reads or writes the store.
-The SDK's `RemoteWorkspace.get_llm()` and the TypeScript `ProfilesClient` are
-the programmatic consumers.
+The TypeScript `ProfilesClient` is the programmatic consumer.
 
-Source: `openhands-agent-server/openhands/agent_server/profiles_router.py`, `openhands-agent-server/openhands/agent_server/_secrets_exposure.py`, `openhands-sdk/openhands/sdk/llm/llm_profile_store.py`, `openhands-sdk/openhands/sdk/profiles/profile_refs.py`, `openhands-sdk/openhands/sdk/workspace/remote/base.py`, `clients/typescript/src/client/profiles-client.ts`
+Source: `openhands-agent-server/openhands/agent_server/profiles_router.py`, `openhands-agent-server/openhands/agent_server/_secrets_exposure.py`, `openhands-sdk/openhands/sdk/llm/llm_profile_store.py`, `openhands-sdk/openhands/sdk/profiles/profile_refs.py`, `clients/typescript/src/client/profiles-client.ts`
 
 Needs: `llm`, `node`
 
@@ -47,11 +46,9 @@ Routes: `GET /api/profiles`, `GET /api/profiles/{name}`,
 - `F20.activate`: `POST /api/profiles/{name}/activate` answers 200 `llm_applied: true`; `GET /api/settings` then has the profile's LLM (model, key, options) in `agent_settings.llm` and `active_profile` set, the list reports the same `active_profile`, and `settings.json` holds the key encrypted.
 - `F20.activate-conversation`: a conversation started from the saved settings after an activation runs on the activated profile's model and options and finishes.
 - `F20.activate-acp`: with ACP agent settings, activation only moves the pointer: 200 `llm_applied: false`, `active_profile` set, no `agent_settings.llm`.
-- `F20.sdk-get-llm`: the SDK's `RemoteWorkspace.get_llm(profile_name=...)` returns the stored model, options and plaintext key with `usage_id` `profile:<name>`, `get_llm()` follows `active_profile`, keyword overrides win, and an unknown name raises `FileNotFoundError`.
 - `F20.ts-client`: the TypeScript `ProfilesClient` lists, saves, reads (hidden, `plaintext`, `encrypted`), validates, renames, activates and deletes a profile, and surfaces 404 and 422 as `HttpError`s.
 - `F20.activate-dangling-provider`: a profile linked to a provider connection that does not exist is saved without its inline key and `base_url`, is listed as `provider_connection_broken: true`, reads fine, and its activation is 422 without moving the active pointer.
 - `F20.activate-linked-provider`: a profile linked to an existing provider connection is saved without its inline key, is listed and read with `api_key_set: true` (the connection's key) and a `null` key, and its activation writes the connection's key into `agent_settings.llm`.
-- `F20.sdk-get-llm-linked`: an SDK conversation whose LLM comes from `RemoteWorkspace.get_llm(profile_name=<linked profile>)` runs on the provider connection's key and finishes.
 - `F20.no-cipher`: on a server with neither `OH_SECRET_KEY` nor a session key (no cipher), a saved key is stored in plaintext in a `600` file, plaintext reads and activation work, and `X-Expose-Secrets: encrypted` answers 503.
 - `F20.persist-restart`: profiles, their encrypted keys, options and the active pointer survive a restart with the same secret key.
 - `F20.rename`: `POST /api/profiles/{name}/rename` moves the file and keeps the key; the old name is 404, `active_profile` follows the rename in the list and in settings, and agent profiles whose `llm_profile_ref` cited the old name now cite the new one.
@@ -79,13 +76,6 @@ Routes: `GET /api/profiles`, `GET /api/profiles/{name}`,
   `PATCH /api/settings` with `active_profile` is a second way to activate a
   profile (settings family). `POST` and `DELETE /api/llm/provider-connections`
   (provider connections family) arrange the linked-profile bullets.
-- SDK: `RemoteWorkspace.get_llm(profile_name=...)` reads
-  `GET /api/profiles/{name}` with `X-Expose-Secrets: plaintext` and builds an
-  `LLM`; without a name it resolves `active_profile` from `GET /api/settings`
-  first (`openhands-sdk/openhands/sdk/workspace/remote/base.py`). Driven by
-  `F20.sdk-get-llm` and `F20.sdk-get-llm-linked` (Python programs run with
-  `exec`). The SDK's local `LLMProfileStore` is the same file format and lock
-  without the server (`F20.store-busy` stands in for it with `flock`).
 - TypeScript client: `ProfilesClient.listProfiles`, `getProfile(name,
   {exposeSecrets})`, `saveProfile`, `validateProfile`, `activateProfile`,
   `renameProfile`, `deleteProfile` (default request timeout 60 s), and the
@@ -114,13 +104,7 @@ Preconditions:
   `deepseek-pro`) and an agent profile `qa-f20-agent` whose `llm_profile_ref`
   is `qa-flash`; that reference stays soft until `F20.save` creates
   `qa-flash`, and `F20.rename` and `F20.delete-guarded` rely on it. It also
-  writes the SDK and TypeScript programs that `F20.sdk-get-llm`,
-  `F20.ts-client` and `F20.sdk-get-llm-linked` run; they read
-  `$DEEPSEEK_API_KEY` from the environment `exec` passes on.
-  `sdk_conversation.py <profile>` runs a one-message SDK conversation (no
-  tools, no visualizer, a workspace under this run's fixtures) on
-  `RemoteWorkspace.get_llm(profile_name=<profile>)` and prints whether that
-  LLM carries a key.
+  writes the TypeScript program that `F20.ts-client` runs.
 - Bodies that carry the real key are piped from the shell builtin `printf`
   into `api ... --stdin`, so the key never appears on a command line; the CLI
   redacts it from output and evidence.
@@ -137,65 +121,6 @@ Preconditions:
   control-agent-server api POST /api/agent-profiles/qa-f20-agent --json '{"llm_profile_ref": "qa-flash"}' --expect 201
   F20="$AGENT_SERVER_VERIFY_RUN/fixtures/qa-f20"
   mkdir -p "$F20"
-  cat > "$F20/sdk_get_llm.py" <<'EOF'
-  import os
-
-  from openhands.sdk.workspace import RemoteWorkspace
-
-  ws = RemoteWorkspace(
-      host=os.environ["AGENT_SERVER_URL"],
-      api_key=os.environ["SESSION_API_KEY"],
-      working_dir=os.path.join(os.environ["AGENT_SERVER_VERIFY_RUN"], "fixtures/qa-f20"),
-  )
-  named = ws.get_llm(profile_name="qa-flash")
-  assert named.model == "deepseek/deepseek-flash", named.model
-  assert named.num_retries == 0, named.num_retries
-  assert named.usage_id == "profile:qa-flash", named.usage_id
-  assert named.api_key is not None
-  assert named.api_key.get_secret_value() == os.environ["DEEPSEEK_API_KEY"], "key differs"
-  active = ws.get_llm()
-  assert active.usage_id == "profile:qa-flash", active.usage_id
-  assert active.api_key is not None
-  assert active.api_key.get_secret_value() == os.environ["DEEPSEEK_API_KEY"], "key differs"
-  override = ws.get_llm(profile_name="qa-nokey", temperature=0.5)
-  assert override.model == "openai/qa-nokey", override.model
-  assert override.temperature == 0.5, override.temperature
-  assert override.api_key is None, "qa-nokey has no stored key"
-  try:
-      ws.get_llm(profile_name="qa-missing")
-  except FileNotFoundError:
-      pass
-  else:
-      raise AssertionError("an unknown profile did not raise FileNotFoundError")
-  print("QA_F20_SDK_OK")
-  EOF
-  cat > "$F20/sdk_conversation.py" <<'EOF'
-  import os
-  import sys
-
-  from openhands.sdk import Agent, Conversation
-  from openhands.sdk.workspace import RemoteWorkspace
-
-  workdir = os.path.join(os.environ["AGENT_SERVER_VERIFY_RUN"], "fixtures/qa-f20/workspace")
-  os.makedirs(workdir, exist_ok=True)
-  ws = RemoteWorkspace(
-      host=os.environ["AGENT_SERVER_URL"],
-      api_key=os.environ["SESSION_API_KEY"],
-      working_dir=workdir,
-  )
-  llm = ws.get_llm(profile_name=sys.argv[1])
-  print("QA_F20_CONV_KEY_SET", llm.api_key is not None, flush=True)
-  conversation = Conversation(agent=Agent(llm=llm, tools=[]), workspace=ws, visualizer=None)
-  try:
-      conversation.send_message("Reply with one word: pong")
-      conversation.run()
-      status = conversation.state.execution_status.value
-      print("QA_F20_CONV_STATUS", status)
-      assert status == "finished", status
-  finally:
-      conversation.close()
-  print("QA_F20_CONV_OK")
-  EOF
   cat > "$F20/ts_profiles.mjs" <<'JS'
   import assert from 'node:assert/strict';
   import { resolve } from 'node:path';
@@ -694,17 +619,6 @@ Preconditions:
   On ACP settings the activation answers `llm_applied: false` and only moves
   `active_profile`; back on OpenHands settings `qa-flash` is re-activated for
   the next bullets.
-- **SDK consumer (`F20.sdk-get-llm`).** `RemoteWorkspace.get_llm()` by name,
-  from the active pointer, with an override, and for an unknown name.
-  ```sh
-  control-agent-server exec --env OPENHANDS_SUPPRESS_BANNER=1 --timeout 120 --expect-output QA_F20_SDK_OK \
-    --save F20.sdk-get-llm/program -- .venv/bin/python "$F20/sdk_get_llm.py"
-  ```
-  The program prints `QA_F20_SDK_OK`: `get_llm(profile_name="qa-flash")` is
-  `deepseek/deepseek-flash` with `num_retries: 0`, the DeepSeek key and
-  `usage_id` `profile:qa-flash`; `get_llm()` resolves the active `qa-flash`;
-  `temperature=0.5` overrides `qa-nokey`'s stored `0.25` (and its key stays
-  unset); `qa-missing` raises `FileNotFoundError` from the server's 404.
 - **TypeScript client (`F20.ts-client`).** Every `ProfilesClient` method
   from the built client (built here when missing).
   ```sh
@@ -776,27 +690,6 @@ Preconditions:
   writes its key into `agent_settings.llm`, keeping `provider_connection_id`.
   `qa-flash` is re-activated, then the profile and the connection are
   deleted.
-- **SDK on a linked profile (`F20.sdk-get-llm-linked`).** Build an
-  SDK conversation from `get_llm()` of a profile linked to a connection that
-  holds the DeepSeek key, after the same program finishes on the plain
-  `qa-flash` profile (positive control: same key, model and program).
-  ```sh
-  CONN=$(printf '{"display_name": "qa-f20-sdk-conn", "provider": "deepseek", "api_key": "%s"}' "$DEEPSEEK_API_KEY" \
-    | control-agent-server api POST /api/llm/provider-connections --stdin --expect 201 --field id)
-  control-agent-server api POST /api/profiles/qa-linked-sdk --expect 201 \
-    --json "{\"llm\": {\"model\": \"deepseek/deepseek-flash\", \"provider_connection_id\": \"$CONN\", \"num_retries\": 0}}"
-  control-agent-server exec --env OPENHANDS_SUPPRESS_BANNER=1 --timeout 180 --expect-output 'QA_F20_CONV_KEY_SET True' \
-    --expect-output QA_F20_CONV_OK --save F20.sdk-get-llm-linked/plain-profile -- .venv/bin/python "$F20/sdk_conversation.py" qa-flash
-  control-agent-server exec --env OPENHANDS_SUPPRESS_BANNER=1 --timeout 180 --expect-output 'QA_F20_CONV_KEY_SET True' \
-    --expect-output QA_F20_CONV_OK --save F20.sdk-get-llm-linked/program -- .venv/bin/python "$F20/sdk_conversation.py" qa-linked-sdk
-  control-agent-server api DELETE /api/profiles/qa-linked-sdk --expect 200
-  control-agent-server api DELETE "/api/llm/provider-connections/$CONN" --expect 200
-  ```
-  The linked-profile conversation finishes on the connection's key, like the
-  plain-profile control: `get_llm()` reads `GET /api/profiles/{name}` with
-  `X-Expose-Secrets: plaintext`, which resolves `provider_connection_id`
-  since #4952 (before that it returned a keyless LLM and `run()` failed with
-  `LLMAuthenticationError`).
 - **No cipher (`F20.no-cipher`).** Launch a second server with neither a
   session key nor `OH_SECRET_KEY` (so no cipher at all), save a keyed
   profile, read it and activate it there.
@@ -1054,8 +947,7 @@ Preconditions:
   `active_profile: null` and activation is 409.
 - A profile linked to a provider connection shows no key in the default
   `GET /api/profiles/{name}`; `X-Expose-Secrets: plaintext` resolves the
-  connection and returns its key (since #4952), which is what SDK programs
-  using `get_llm(profile_name=...)` rely on (`F20.sdk-get-llm-linked`).
+  connection and returns its key (since #4952).
 - Profile routes emit no WebSocket events; the second views are
   `GET /api/settings`, the list and the files on disk.
 - The closed port `127.0.0.1:9` stands in for an unreachable provider; if

@@ -1,4 +1,4 @@
-"""Integration tests for the conversation tree: stamping, leaf, view, navigate,
+"""Integration tests for the conversation tree: stamping, leaf, active branch, navigate,
 and branch-slice fork through a real LocalConversation (no LLM). (#3747, #3748)
 """
 
@@ -11,12 +11,10 @@ from litellm import ChatCompletionMessageToolCall
 from litellm.types.utils import Function
 from pydantic import SecretStr
 
-from openhands.sdk.context.view import View
 from openhands.sdk.conversation import Conversation, LocalConversation
 from openhands.sdk.conversation.state import ConversationState
 from openhands.sdk.event import ActionEvent
-from openhands.sdk.event.base import Event
-from openhands.sdk.event.condenser import Condensation
+from openhands.sdk.event.base import Event, LLMConvertibleEvent
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.event.llm_convertible import MessageEvent
@@ -30,7 +28,6 @@ from tests.fixtures.agents import FixtureAgent
 def _agent() -> FixtureAgent:
     return FixtureAgent(
         llm=LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test"),
-        tools=[],
     )
 
 
@@ -39,7 +36,6 @@ def _conversation(tmpdir: str, **kwargs) -> LocalConversation:
         agent=_agent(),
         persistence_dir=tmpdir,
         workspace=tmpdir,
-        visualizer=None,
         **kwargs,
     )
     assert isinstance(conv, LocalConversation)
@@ -67,14 +63,10 @@ def _by_id(events, event_id: str) -> Event:
 
 
 def _view_ids(conv: LocalConversation) -> list[str]:
-    return [e.id for e in conv.state.view.events]
-
-
-def _ground_truth_view_ids(conv: LocalConversation) -> list[str]:
-    """The view computed from scratch — independent of the cached/incremental one."""
-    leaf = conv.state._resolve_active_leaf()
-    branch = conv.state.events.path_to_root(leaf)
-    return [e.id for e in View.from_events(branch).events]
+    """Ids of the LLM-visible events on the active branch."""
+    return [
+        e.id for e in conv.state.active_branch() if isinstance(e, LLMConvertibleEvent)
+    ]
 
 
 def test_parent_id_stamped_and_leaf_advances():
@@ -243,34 +235,6 @@ def test_fork_of_a_log_with_a_lost_event_file(from_leaf):
         assert _by_id(fork.state.events, e2.id).parent_id == e0.id
 
 
-def test_fork_after_condensation_replays_correctly():
-    """Forking from a condensation event replays it on the sliced branch."""
-    with tempfile.TemporaryDirectory() as tmp:
-        conv = _conversation(tmp)
-        e0 = _emit(conv, _msg("m0"))
-        e1 = _emit(conv, _msg("m1"))
-        e2 = _emit(conv, _msg("m2"))
-
-        cond = Condensation(
-            forgotten_event_ids={e0.id},
-            summary="dropped m0",
-            llm_response_id="resp-1",
-        )
-        _emit(conv, cond)
-
-        # On the source, the active view already reflects the condensation.
-        assert e0.id not in _view_ids(conv)
-
-        fork = conv.fork(from_event_id=cond.id)
-
-        # The whole branch up to and including the condensation is copied...
-        assert len(fork.state.events) == 4
-        # ...and replaying it drops the forgotten event while keeping the rest.
-        fork_view_ids = _view_ids(fork)
-        assert e0.id not in fork_view_ids
-        assert e1.id in fork_view_ids and e2.id in fork_view_ids
-
-
 def test_default_fork_is_unchanged_full_copy():
     with tempfile.TemporaryDirectory() as tmp:
         conv = _conversation(tmp)
@@ -285,31 +249,6 @@ def test_default_fork_is_unchanged_full_copy():
         assert fork.state.leaf_event_id == e0.id  # source HEAD is inherited
         assert _view_ids(fork) == [e0.id]
         assert e1.id in fork.state.events  # abandoned branch copied too
-
-
-def test_incremental_view_matches_ground_truth_across_branch_switches():
-    """Cached ``state.view`` must equal a from-scratch rebuild after every step.
-
-    Reading the view between mutations pins the incremental fast path and the
-    branch-switch rebuild against ``View.from_events``.
-    """
-    with tempfile.TemporaryDirectory() as tmp:
-        conv = _conversation(tmp)
-
-        e0 = _emit(conv, _msg("root"))
-        assert _view_ids(conv) == _ground_truth_view_ids(conv)  # first populate
-        e1 = _emit(conv, _msg("a1"))
-        e2 = _emit(conv, _msg("a2"))
-        assert _view_ids(conv) == _ground_truth_view_ids(conv)  # linear fast path
-
-        conv.navigate_to(e0.id)  # branch switch -> full rebuild
-        assert _view_ids(conv) == _ground_truth_view_ids(conv) == [e0.id]
-
-        _emit(conv, _msg("b1"))  # extend sibling branch via fast path off e0
-        assert _view_ids(conv) == _ground_truth_view_ids(conv)
-
-        conv.navigate_to(e2.id)  # back to the abandoned branch's leaf
-        assert _view_ids(conv) == _ground_truth_view_ids(conv) == [e0.id, e1.id, e2.id]
 
 
 def test_legacy_conversation_resumes_and_continues():
@@ -331,7 +270,6 @@ def test_legacy_conversation_resumes_and_continues():
         assert all(e.parent_id is None for e in resumed.state.events)
         # ...yet the full linear history is the active branch.
         assert _view_ids(resumed) == [e.id for e in legacy]
-        assert _ground_truth_view_ids(resumed) == [e.id for e in legacy]
 
         # A new event seamlessly continues the chain off the last legacy event.
         new = _emit(resumed, _msg("after-resume"))
@@ -390,7 +328,6 @@ def test_legacy_resume_with_non_tree_artifact_tail_keeps_history(make_tail):
         assert resumed.state.leaf_event_id is None
         # The artifact is skipped; the active branch is the full legacy history.
         assert _view_ids(resumed) == [e.id for e in legacy]
-        assert _ground_truth_view_ids(resumed) == [e.id for e in legacy]
 
         # The first new event chains onto the last legacy event, NOT a false root.
         new = _emit(resumed, _msg("after-resume"))
@@ -492,7 +429,7 @@ def test_fork_from_event_on_an_abandoned_branch():
         fork = conv.fork(from_event_id=e2.id)
         assert [e.id for e in fork.state.events] == [e0.id, e1.id, e2.id]
         assert fork.state.leaf_event_id == e2.id
-        assert _view_ids(fork) == _ground_truth_view_ids(fork) == [e0.id, e1.id, e2.id]
+        assert _view_ids(fork) == [e0.id, e1.id, e2.id]
 
 
 def test_append_event_stamps_swapped_event_to_active_leaf_not_storage_tail():

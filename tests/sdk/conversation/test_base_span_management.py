@@ -11,7 +11,6 @@ from openhands.sdk.conversation.base import BaseConversation
 from openhands.sdk.conversation.conversation_stats import ConversationStats
 from openhands.sdk.conversation.types import TraceMetadataValue
 from openhands.sdk.llm.llm import LLM
-from openhands.sdk.tool.schema import Action, Observation
 
 
 class MockConversation(BaseConversation):
@@ -38,19 +37,10 @@ class MockConversation(BaseConversation):
     def pause(self) -> None:
         pass
 
-    def reject_pending_actions(self, reason: str = "User rejected the action") -> None:
-        pass
-
     def run(self) -> None:
         pass
 
     def send_message(self, message: Any, sender: str | None = None) -> None:
-        pass
-
-    def set_confirmation_policy(self, policy: Any) -> None:
-        pass
-
-    def set_security_analyzer(self, analyzer: Any) -> None:
         pass
 
     @property
@@ -62,14 +52,6 @@ class MockConversation(BaseConversation):
 
     def ask_agent(self, question: str) -> str:
         return "Mock response"
-
-    def condense(self) -> None:
-        """Mock implementation of condense method."""
-        pass
-
-    def execute_tool(self, tool_name: str, action: Action) -> Observation:
-        """Mock implementation of execute_tool method."""
-        raise NotImplementedError("Mock execute_tool not implemented")
 
     def fork(self, **kwargs: Any) -> "MockConversation":
         """Mock implementation of fork method."""

@@ -31,11 +31,12 @@ QWEN3_TOKENIZER_CONFIG = (
 )
 
 # Settings that point an agent server at, or authenticate it to, a live
-# deployment. A run inside an OpenHands sandbox inherits them from the sandbox.
+# deployment, or at the machine's local extensions checkout. A run inside an
+# OpenHands sandbox inherits them from the sandbox.
 _LIVE_DEPLOYMENT_ENV = re.compile(
     r"SESSION_API_KEY|OH_SESSION_API_KEYS_\d+|OH_WEBHOOKS(_\w+)?"
     r"|OH_CONVERSATIONS_PATH|OH_BASH_EVENTS_DIR|OH_INTERNAL_SERVER_URL"
-    r"|OH_LLM_API_KEY_REFRESH_\w+"
+    r"|OH_LLM_API_KEY_REFRESH_\w+|EXTENSIONS_PATH"
 )
 
 

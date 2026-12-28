@@ -2,12 +2,12 @@
 
 Probes and metadata every consumer reads before anything else: liveness,
 health and readiness for orchestrators, `/server_info` (and its `/` alias) for
-versions, build identity, usable tools, capability flags and idle time, and the
+versions, build identity, capability flags and idle time, and the
 OpenAPI document that clients generate types from. All of them answer without
 a session key, even when authentication is on. Three server-wide settings
 change what these surfaces show: `static_files_path` turns `/` into a redirect
-to an unauthenticated `/static` mount, `preload_tools` runs a tool preload
-before `/ready` flips, and `DEBUG` adds a stack trace to 5xx bodies.
+to an unauthenticated `/static` mount, `preload_tools` starts a background
+warm-up of what the first conversation start loads, and `DEBUG` adds a stack trace to 5xx bodies.
 
 Source: `openhands-agent-server/openhands/agent_server/server_details_router.py`, `openhands-agent-server/openhands/agent_server/api.py`, `openhands-agent-server/openhands/agent_server/openapi.py`, `openhands-agent-server/openhands/agent_server/tool_preload_service.py`, `openhands-agent-server/openhands/agent_server/config.py`
 
@@ -19,7 +19,7 @@ Routes: `GET /alive`, `GET /health`, `GET /ready`, `GET /server_info`, `GET /`,
 - `F01.alive`: `GET /alive` returns 200 `{"status": "ok"}` without a session key, while a protected route refuses the same key-less request.
 - `F01.health`: `GET /health` returns 200 `{"status": "ok"}` without a session key.
 - `F01.ready`: `GET /ready` returns 200 `{"status": "ready"}` once startup finished, without a session key.
-- `F01.server-info`: `GET /server_info` reports package versions, `build_git_sha` equal to the served checkout, usable tools and capability flags, without a session key.
+- `F01.server-info`: `GET /server_info` reports package versions, `build_git_sha` equal to the served checkout and capability flags, without a session key.
 - `F01.root-info`: without static files, `GET /` returns the same server info document as `/server_info` (every field but the clocks).
 - `F01.uptime-restart`: `uptime` grows while the process lives and starts again from zero after a restart.
 - `F01.idle-time`: `idle_time` grows while nothing happens and resets when a file operation runs.
@@ -27,7 +27,7 @@ Routes: `GET /alive`, `GET /health`, `GET /ready`, `GET /server_info`, `GET /`,
 - `F01.openapi`: `GET /openapi.json` serves the OpenAPI document with the conversation routes and without the WebSockets.
 - `F01.static-files`: with `static_files_path` set to an existing directory, `GET /` answers 302 to `/static/index.html` (or `/static/` without an `index.html`), `/static/*` serves the directory without a session key and refuses to escape it, `/api/*` still needs the key and `/server_info` is unchanged; a missing directory keeps `/` as server info.
 - `F01.debug-tracebacks`: with `DEBUG=true` a 5xx body carries a `traceback` next to `detail` and `exception`; without it, or on a 4xx, it does not.
-- `F01.preload-tools`: with `preload_tools` on, startup runs the tool preload before `/ready` answers 200; when the server finds no Chromium the preload fails, is logged and skipped and the server still serves, and with a Chromium it can find the preload succeeds.
+- `F01.preload-tools`: with `preload_tools` on, startup starts the first-conversation warm-up (imports and, with a local extensions copy, skill discovery) in the background, logs that it started and serves; with it off the log says it is disabled.
 
 ## How to get to it (agent POV)
 
@@ -90,14 +90,12 @@ Preconditions:
   control-agent-server api GET /server_info --auth none --expect 200 \
     --check build_git_sha eq "$(git rev-parse HEAD)" \
     --check capabilities contains idempotent_conversation_create_v1 \
-    --check capabilities contains tool_catalog_v1 \
     --check capabilities contains agent_launch_pipeline_v1 \
     --check capabilities contains profile_public_skills_v1 \
-    --check usable_tools contains terminal \
     --check conversation_runtime eq local \
     --check sdk_version exists --save F01.server-info/info
   ```
-  Every check passes; the saved body also has `version`, `tools_version` and
+  Every check passes; the saved body also has `version` and
   `workspace_version`.
 - **Root alias (`F01.root-info`).** `/` serves the same document.
   ```sh
@@ -194,7 +192,7 @@ Preconditions:
   control-agent-server api GET /api/conversations/count --auth none --expect 401
   control-agent-server api GET /api/conversations/count --expect 200
   control-agent-server api GET /server_info --auth none --expect 200 --check build_git_sha eq "$(git rev-parse HEAD)" \
-    --check capabilities contains tool_catalog_v1
+    --check capabilities contains skill_catalog_v1
   mv "$S/index.html" "$S/index.moved"
   control-agent-server api GET / --auth none --expect 302 --check-header location eq /static/ --save F01.static-files/no-index
   control-agent-server api GET "$M/" --auth none --expect 404
@@ -243,50 +241,22 @@ Preconditions:
   while the 401 stays `{"detail": ...}`. After `--reset-config` the trace is gone again and
   the registry reads normally once the directory is removed.
 - **Tool preload (`F01.preload-tools`).** Restart with `preload_tools` on,
-  first with whatever Chromium the server finds on its own, then with the
-  machine's Chromium linked into the run's Playwright cache (when the machine
-  has one), then restore.
+  then restore.
   ```sh
   control-agent-server logs --grep 'Tool preload service is disabled' --expect-min 1
   STARTED=$(control-agent-server logs --grep 'Tool preload service started' | jq .total_matching)
-  FAILED=$(control-agent-server logs --grep 'Tool preload service failed to start' | jq .total_matching)
   control-agent-server restart --config-json '{"preload_tools": true}'
   control-agent-server config | jq -e '.config_file.preload_tools == true'
   control-agent-server api GET /ready --auth none --expect 200 --check status eq ready --save F01.preload-tools/ready
   control-agent-server api GET /api/conversations/count --expect 200
-  if control-agent-server api GET /server_info --auth none --check usable_tools not-contains browser_tool_set >/dev/null; then
-    control-agent-server logs --grep 'Tool preload service failed to start' --expect-min $((FAILED + 1))
-    control-agent-server logs --grep 'Error preloading' --expect-min 1
-    test "$(control-agent-server logs --grep 'Tool preload service started' | jq .total_matching)" -eq "$STARTED"
-  else
-    control-agent-server logs --grep 'Tool preload service started' --expect-min $((STARTED + 1))
-  fi
-  if [ "$(control-agent-server capabilities | jq -r '.machine.chromium.available')" = true ]; then
-    CHROME=$(control-agent-server capabilities | jq -r '.machine.chromium.detail')
-    PW="$AGENT_SERVER_VERIFY_RUN/home/.cache/ms-playwright/chromium-qa-f01"
-    mkdir -p "$PW/chrome-linux"
-    ln -sfn "$(readlink -f "$CHROME")" "$PW/chrome-linux/chrome"
-    test -x "$PW/chrome-linux/chrome"
-    STARTED=$(control-agent-server logs --grep 'Tool preload service started' | jq .total_matching)
-    control-agent-server restart
-    control-agent-server logs --grep 'Tool preload service started' --expect-min $((STARTED + 1))
-    control-agent-server logs --grep 'Chromium is available' --expect-min 1
-    control-agent-server api GET /ready --auth none --expect 200 --check status eq ready --save F01.preload-tools/ready-chromium
-    rm -r "$PW"
-  fi
+  control-agent-server logs --grep 'Tool preload service started' --expect-min $((STARTED + 1))
   control-agent-server restart --reset-config
   control-agent-server config | jq -e '.config_file.preload_tools == false'
   ```
-  Before the bullet the log says the preload is disabled; the counts taken
-  then make each later log check about the restart that follows them. With
+  Before the bullet the log says the preload is disabled; the count taken
+  then makes the later log check about the restart that follows it. With
   `preload_tools` on, the restart (which waits for `/ready`) returns, `/ready`
-  is 200 and `/api/*` serves. A server that finds no Chromium (no
-  `browser_tool_set` in `usable_tools`; on this machine the only Chromium is
-  under `$PLAYWRIGHT_BROWSERS_PATH`, which `launch` does not pass on) logs `Error
-  preloading chromium` with the install hint and `Tool preload service failed
-  to start - skipping`, and still serves. With the machine's Chromium linked
-  into the run's `~/.cache/ms-playwright`, the next start logs `Chromium is
-  available for browser operations` and one more `Tool preload service
+  is 200, `/api/*` serves and the log has one more `Tool preload service
   started successfully`. The last restart writes `preload_tools: false` again.
 
 ## Gotchas
@@ -316,10 +286,8 @@ Preconditions:
   needs a restart, while `index.html` is looked up on every `GET /`. The
   `/static` mount sits outside every auth group, so anything in that
   directory is public.
-- The preload only checks for Chromium and builds the browser executor and
-  tool action types; it starts no browser process (the browser starts on the
-  first browser action). A failed preload never blocks startup, but an
-  exception escaping the preload task would (`api.py` re-raises it). The
+- The preload runs the warm-up in a daemon thread and swallows its own
+  errors, so it never blocks startup or `/ready`. The
   server log is Rich-wrapped at 80 columns, so grep for short phrases
   (`Tool preload service started`, not the whole sentence).
 - `DEBUG` is read once at import and also turns the log level to `DEBUG`; it

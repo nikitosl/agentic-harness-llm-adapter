@@ -45,7 +45,6 @@ def make_event(distinct_id: str) -> m.DiagnosticEvent:
         runtime=m.RuntimeProperties(
             server_version="1.36.1",
             sdk_version="1.36.1",
-            tools_version="1.36.1",
             build_git_sha="unknown",
             build_git_ref="unknown",
             python_version="3.13",

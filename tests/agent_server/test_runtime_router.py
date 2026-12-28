@@ -52,10 +52,7 @@ async def _create(client, directory):
         "/api/conversations",
         json={
             "workspace": {"working_dir": str(directory)},
-            "agent": {
-                "kind": "Agent",
-                "llm": {"model": "openai/test", "usage_id": "test"},
-            },
+            "agent": {"kind": "ACPAgent", "acp_command": ["echo", "test"]},
         },
     )
     assert response.status_code == 201, response.text

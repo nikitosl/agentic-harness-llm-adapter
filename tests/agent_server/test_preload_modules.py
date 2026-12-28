@@ -259,37 +259,7 @@ def test_get_internal_server_url_brackets_ipv6_host():
     assert _get_internal_server_url("fe80::1", 4321) == "http://[fe80::1]:4321"
 
 
-class TestMainCheckBrowserOrdering:
-    """Verify --check-browser runs independently of --import-modules."""
-
-    def test_check_browser_exits_before_preload(self):
-        """--check-browser should short-circuit before preload_modules
-        runs, so a broken user module cannot mask the browser check."""
-        mock_result = MagicMock()
-        mock_result.is_error = False
-
-        mock_executor = MagicMock()
-        mock_executor.return_value = mock_result
-
-        with (
-            patch("sys.argv", ["prog", "--check-browser", "--import-modules", "boom"]),
-            patch("openhands.tools.preset.default.register_default_tools"),
-            patch(
-                "openhands.tools.browser_use.impl.BrowserToolExecutor",
-                return_value=mock_executor,
-            ),
-            patch("openhands.agent_server.__main__.preload_modules") as mock_preload,
-        ):
-            from openhands.agent_server.__main__ import main
-
-            with pytest.raises(SystemExit) as exc_info:
-                main()
-
-            # Browser check succeeded → exit 0
-            assert exc_info.value.code == 0
-            # preload_modules must NOT have been called
-            mock_preload.assert_not_called()
-
+class TestMainInternalServerUrl:
     def test_main_sets_internal_server_url(self, monkeypatch):
         monkeypatch.delenv("OH_INTERNAL_SERVER_URL", raising=False)
         # An explicit wildcard bind requires auth to be enabled; set a key so

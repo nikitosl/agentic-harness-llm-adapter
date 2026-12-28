@@ -11,19 +11,15 @@ from dataclasses import dataclass
 from typing import Any
 
 import pytest
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel
 
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.launch import LaunchStores, resolve
-from openhands.sdk.llm.meta_profile_store import MetaProfile, MetaProfileClass
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.profiles.agent_profile import (
     ACPAgentProfile,
 )
-from openhands.sdk.settings.model import (
-    ACPAgentSettings,
-    VerificationSettings,
-)
+from openhands.sdk.settings.model import ACPAgentSettings
 from tests.sdk.launch import fakes
 
 
@@ -126,9 +122,6 @@ ACP_FIELDS: dict[str, Any] = {
     ),
     "acp_file_secrets": NotOnProfile("a code-level spec for other ACP CLIs"),
     "agent_context": Nested(ACP_CONTEXT),
-    "verification": NotOnProfile(
-        "ACP runs no critic; the stored key serves OpenHands profiles"
-    ),
 }
 
 PROFILE_IDENTITY = {"schema_version", "id", "name", "revision", "agent_kind"}
@@ -141,7 +134,6 @@ SETTINGS_MODELS: dict[type[BaseModel], dict[str, Any]] = {
 }
 NESTED_MODELS: dict[str, type[BaseModel]] = {
     "agent_context": AgentContext,
-    "verification": VerificationSettings,
 }
 
 
@@ -224,15 +216,7 @@ _PROFILE_TO_SETTINGS_VALUE = {"acp_command": lambda value: value.split()}
 
 
 def _stores():
-    meta = MetaProfile(
-        classifier_model="default",
-        classes=[MetaProfileClass(description="all", model="default")],
-    )
-    return fakes.stores(
-        mcp={"srv": MCPServer(command="echo")},
-        metas={"router": meta},
-        critic_api_key=SecretStr("sk-critic"),
-    )
+    return fakes.stores(mcp={"srv": MCPServer(command="echo")})
 
 
 @pytest.mark.parametrize(

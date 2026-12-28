@@ -56,7 +56,7 @@ class TestBlockedActionsState:
 
         with tempfile.TemporaryDirectory() as tmpdir:
             llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-            agent = FixtureAgent(llm=llm, tools=[])
+            agent = FixtureAgent(llm=llm)
             workspace = LocalWorkspace(working_dir=tmpdir)
 
             state = ConversationState(
@@ -80,7 +80,7 @@ class TestBlockedStatePersistence:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
         persistence_dir = tmp_path / "conversations"
         return ConversationState.create(
@@ -135,7 +135,7 @@ class TestUserPromptSubmitBlocking:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState(
@@ -254,7 +254,7 @@ class TestHookEventProcessorBlocking:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState(
@@ -289,7 +289,7 @@ class TestHookEventProcessorBlocking:
 
         # Create a mock action event with required fields
         from openhands.sdk.llm import MessageToolCall
-        from openhands.sdk.tool.builtins import ThinkAction
+        from openhands.sdk.tool.builtins import FinishAction
 
         action_event = ActionEvent(
             source="agent",
@@ -299,7 +299,7 @@ class TestHookEventProcessorBlocking:
                 id="test-call-id", name="terminal", arguments="{}", origin="completion"
             ),
             llm_response_id="test-response-id",
-            action=ThinkAction(thought="test"),
+            action=FinishAction(message="test"),
             thought=[],
         )
 
@@ -373,7 +373,7 @@ class TestPostToolUseActionLookup:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         # Use create() factory to properly initialize _events
@@ -392,7 +392,7 @@ class TestPostToolUseActionLookup:
 
         from openhands.sdk.event import ObservationEvent
         from openhands.sdk.llm import MessageToolCall
-        from openhands.sdk.tool.builtins import ThinkAction, ThinkObservation
+        from openhands.sdk.tool.builtins import FinishAction, FinishObservation
 
         config, log_file = logging_config
         manager = HookManager(
@@ -405,13 +405,13 @@ class TestPostToolUseActionLookup:
         # Create an action event
         action_event = ActionEvent(
             source="agent",
-            tool_name="Think",
+            tool_name="finish",
             tool_call_id="test-call-id",
             tool_call=MessageToolCall(
-                id="test-call-id", name="Think", arguments="{}", origin="completion"
+                id="test-call-id", name="finish", arguments="{}", origin="completion"
             ),
             llm_response_id="test-response-id",
-            action=ThinkAction(thought="test thought"),
+            action=FinishAction(message="test message"),
             thought=[],
         )
 
@@ -422,9 +422,9 @@ class TestPostToolUseActionLookup:
         observation_event = ObservationEvent(
             source="agent",
             action_id=action_event.id,  # Links to the action
-            tool_name="Think",
+            tool_name="finish",
             tool_call_id="test-call-id",
-            observation=ThinkObservation(),
+            observation=FinishObservation(),
         )
 
         # Process the observation (this should trigger PostToolUse and find the action)
@@ -433,10 +433,10 @@ class TestPostToolUseActionLookup:
         # Verify the hook received the action's tool_input and tool_response
         assert log_file.exists(), "Hook should have been called and written to log file"
         hook_input = json.loads(log_file.read_text())
-        assert hook_input["tool_name"] == "Think"
+        assert hook_input["tool_name"] == "finish"
         assert "tool_input" in hook_input
         # The tool_input should contain the action's model_dump
-        assert "thought" in hook_input["tool_input"]
+        assert "message" in hook_input["tool_input"]
         # The tool_response should contain the observation's model_dump
         assert "tool_response" in hook_input
         assert isinstance(hook_input["tool_response"], dict)
@@ -445,7 +445,7 @@ class TestPostToolUseActionLookup:
     def test_post_tool_use_without_state_does_not_crash(self, tmp_path, logging_config):
         """Test that PostToolUse gracefully handles missing conversation state."""
         from openhands.sdk.event import ObservationEvent
-        from openhands.sdk.tool.builtins import ThinkObservation
+        from openhands.sdk.tool.builtins import FinishObservation
 
         config, log_file = logging_config
         manager = HookManager(
@@ -458,9 +458,9 @@ class TestPostToolUseActionLookup:
         observation_event = ObservationEvent(
             source="agent",
             action_id="nonexistent-action",
-            tool_name="Think",
+            tool_name="finish",
             tool_call_id="test-call-id",
-            observation=ThinkObservation(),
+            observation=FinishObservation(),
         )
 
         # Should not crash, just return early
@@ -515,7 +515,7 @@ class TestLocalConversationHookCallbackWiring:
         )
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         conversation = LocalConversation(
             agent=agent,
@@ -555,7 +555,7 @@ class TestAdditionalContextInjection:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState.create(
@@ -730,7 +730,7 @@ class TestStopHookIntegration:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState.create(
@@ -857,7 +857,7 @@ class TestStopHookConversationIntegration:
         )
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         # Track events
         events_captured = []
@@ -928,7 +928,7 @@ class TestHookExecutionEventEmission:
         from tests.fixtures.agents import FixtureAgent
 
         llm = LLM(model="test-model", api_key=SecretStr("test-key"))
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         workspace = LocalWorkspace(working_dir=str(tmp_path))
 
         return ConversationState.create(

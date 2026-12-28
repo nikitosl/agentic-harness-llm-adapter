@@ -8,8 +8,8 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from openhands.sdk.agent import ACPAgent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-from tests.fixtures.agents import FixtureAgent
 
 
 @pytest.fixture(autouse=True)
@@ -650,14 +650,14 @@ def test_deprecated_shims_are_removed():
 def test_async_agent_and_conversation_paths_are_observed():
     """The async twins must be ``@observe``-wrapped like their sync versions.
 
-    Regression test for the async-parity gap (issue #3449): ``Agent.astep`` and
+    Regression test for the async-parity gap (issue #3449): ``astep`` and
     ``LocalConversation.arun`` lost the tracing decorators their sync twins
-    (``Agent.step`` / ``LocalConversation.run``) carry. The ``observe`` wrapper
+    (``step`` / ``LocalConversation.run``) carry. The ``observe`` wrapper
     renames the underlying code object to ``async_wrapper``/``sync_wrapper``, so
     its presence is detectable via ``__code__.co_name``.
     """
-    assert FixtureAgent.step.__code__.co_name == "sync_wrapper"
-    assert FixtureAgent.astep.__code__.co_name == "async_wrapper"
+    assert ACPAgent.step.__code__.co_name == "sync_wrapper"
+    assert ACPAgent.astep.__code__.co_name == "async_wrapper"
     assert LocalConversation.run.__code__.co_name == "sync_wrapper"
     assert LocalConversation.arun.__code__.co_name == "async_wrapper"
 

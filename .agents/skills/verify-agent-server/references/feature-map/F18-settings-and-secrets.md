@@ -2,9 +2,9 @@
 
 The server keeps one settings document and one named-secrets store per
 persistence directory, and every consumer reads them before it builds an agent.
-`GET /api/settings` returns the agent settings (LLM, MCP, condenser, tools),
-the conversation settings (`max_iterations`, confirmation, security analyzer),
-the active LLM, agent and meta-profile pointers and the opaque
+`GET /api/settings` returns the agent settings (the ACP agent and MCP),
+the conversation settings (`max_iterations`, runtime and worktree fields),
+the active LLM and agent profile pointers and the opaque
 frontend-owned `misc_settings`, with secrets redacted unless the caller asks
 for them with `X-Expose-Secrets: plaintext` or `encrypted`. `PATCH
 /api/settings` takes sparse diffs. Two schema routes describe the agent and
@@ -15,7 +15,7 @@ raw value as `text/plain` (the target of the SDK's `LookupSecret` URLs), and
 cipher (`OH_SECRET_KEY`, falling back to the session key) and survive
 restarts. Settings changes emit no WebSocket events.
 
-Source: `openhands-agent-server/openhands/agent_server/settings_router.py`, `openhands-agent-server/openhands/agent_server/experimental_features_router.py`, `openhands-agent-server/openhands/agent_server/_secrets_exposure.py`, `openhands-agent-server/openhands/agent_server/persistence/models.py`, `openhands-agent-server/openhands/agent_server/persistence/store.py`, `openhands-sdk/openhands/sdk/settings/api_models.py`, `openhands-sdk/openhands/sdk/settings/model.py`, `openhands-sdk/openhands/sdk/utils/pydantic_secrets.py`, `openhands-sdk/openhands/sdk/utils/cipher.py`, `openhands-sdk/openhands/sdk/workspace/remote/base.py`, `openhands-sdk/openhands/sdk/workspace/repo.py`, `clients/typescript/src/client/settings-client.ts`
+Source: `openhands-agent-server/openhands/agent_server/settings_router.py`, `openhands-agent-server/openhands/agent_server/experimental_features_router.py`, `openhands-agent-server/openhands/agent_server/_secrets_exposure.py`, `openhands-agent-server/openhands/agent_server/persistence/models.py`, `openhands-agent-server/openhands/agent_server/persistence/store.py`, `openhands-sdk/openhands/sdk/settings/api_models.py`, `openhands-sdk/openhands/sdk/settings/model.py`, `openhands-sdk/openhands/sdk/utils/pydantic_secrets.py`, `openhands-sdk/openhands/sdk/utils/cipher.py`, `openhands-sdk/openhands/sdk/workspace/repo.py`, `clients/typescript/src/client/settings-client.ts`
 
 Needs: `git`, `node`
 
@@ -27,9 +27,9 @@ Routes: `GET /api/settings/agent-schema`, `GET /api/settings/conversation-schema
 
 ## Sub-features
 
-- `F18.get-defaults`: on a fresh persistence directory `GET /api/settings` returns OpenHands defaults (no API key, `llm_api_key_is_set: false`, every pointer null, empty `misc_settings`) without creating `settings.json`.
-- `F18.agent-schema`: `GET /api/settings/agent-schema` returns the `AgentSettings` form schema with shared, `openhands` and `acp` sections, secret fields flagged, and every OpenHands field key present in `agent_settings`.
-- `F18.conversation-schema`: `GET /api/settings/conversation-schema` returns the `ConversationSettings` schema whose ten field keys and defaults match `conversation_settings` on a fresh server.
+- `F18.get-defaults`: on a fresh persistence directory `GET /api/settings` returns ACP defaults (no API key, `llm_api_key_is_set: false`, every pointer null, empty `misc_settings`) without creating `settings.json`.
+- `F18.agent-schema`: `GET /api/settings/agent-schema` returns the `AgentSettings` form schema with a shared `general` section and an `acp` section, and every field key present in the default `agent_settings`.
+- `F18.conversation-schema`: `GET /api/settings/conversation-schema` returns the `ConversationSettings` schema whose seven field keys and defaults match `conversation_settings` on a fresh server.
 - `F18.auth-required`: with a session key configured, every settings and secrets route answers 401 to a missing or wrong `X-Session-API-Key`, whatever `X-Expose-Secrets` says.
 - `F18.patch-llm`: a PATCH of `agent_settings_diff.llm` stores the model and key, flips `llm_api_key_is_set`, creates `settings.json`, and answers redacted even when `X-Expose-Secrets: plaintext` is sent.
 - `F18.expose-modes`: GET redacts secrets as `**********` by default, returns the raw value with `plaintext`, a Fernet token with `encrypted` (and the legacy `true`), and 400 for any other value.
@@ -39,24 +39,23 @@ Routes: `GET /api/settings/agent-schema`, `GET /api/settings/conversation-schema
 - `F18.misc-settings-merge`: `misc_settings_diff` deep-merges nested objects, replaces lists, removes a nested key on `null`, and stores a top-level `null` as `null`.
 - `F18.patch-validation`: an empty or unknown-keys-only PATCH is 400, an invalid value is 422 `Settings validation failed` without echoing the posted secret, malformed pointers are 422, and nothing is stored.
 - `F18.active-profile-pointer`: PATCH `active_profile` applies that LLM profile to `agent_settings.llm`, an unknown profile is 404, an explicit `llm` diff wins over the profile, and `null` clears only the pointer.
-- `F18.agent-kind-switch`: switching `agent_kind` to `acp` rebuilds from a fresh ACP base (no `llm`, no key); switching back gives fresh OpenHands defaults. The server-wide `mcp_config`, `agent_context.load_memory` and `verification.critic_api_key` survive both switches.
 - `F18.secret-put-list-get`: `PUT /api/settings/secrets` answers `{name, description}`, the list shows names and descriptions but never values, GET by name returns the raw value as `text/plain`, and a second PUT overwrites value and description.
 - `F18.secret-delete`: DELETE answers `{"deleted": true}`; afterwards GET and a second DELETE are 404 `Secret not found` and the list omits the name.
 - `F18.secret-name-validation`: names that do not match `^[a-zA-Z][a-zA-Z0-9_]{0,63}$` are 422 on GET, PUT and DELETE (64 characters are accepted, 65 are not); a PUT without `value` is 422; an unknown valid name is 404.
 - `F18.encrypted-at-rest`: `settings.json` and `secrets.json` hold Fernet tokens, never the raw values, with mode `0600`.
 - `F18.secret-scope-agent-profile`: `?agent_profile_id=` limits the list to that agent profile's `secret_refs` (`[]` lists nothing, no `secret_refs` lists everything); an unknown id is 404 `Agent profile not found`.
-- `F18.sdk-remote-workspace`: the SDK's `RemoteWorkspace.get_secrets()` returns `LookupSecret`s whose URLs resolve to the stored values, and `get_llm()` returns the stored model and key.
-- `F18.sdk-clone-repos`: with the server secret `GITHUB_TOKEN` stored, the SDK's `RemoteWorkspace.clone_repos()` reads it from `GET /api/settings/secrets/GITHUB_TOKEN` and clones with it (a local git remote reachable only through the token-bearing URL), a provider whose token secret is missing (`GITLAB_TOKEN`) clones anonymously, and `get_repos_context()` names both clones.
 - `F18.ts-client`: the TypeScript `SettingsClient` reads both schemas, reads settings redacted, `plaintext` and `encrypted`, applies a sparse `updateSettings` that a second read shows, upserts, lists (also with `agentProfileId`), reads as text and deletes a secret, and rejects an unknown secret (404), a bad name (422) and a wrong key (401) with an `HttpError`.
 - `F18.persist-restart`: settings (plaintext key, model, conversation settings) and secrets read back unchanged after a restart with the same cipher key.
-- `F18.experimental-features`: `GET /api/settings/experimental` lists the experimental features the user can switch (`conversation_reactions`, `ask_user`, `conversation_mentions`, `message_edits` and `factories`, all off) without writing `settings.json`, and `PATCH /api/settings/experimental/{key}` answers 404 for a key the server does not know and stores nothing (`experimental_features` stays `{}`).
+- `F18.experimental-features`: `GET /api/settings/experimental` lists the experimental features the user can switch (`factories` and `acp_questions`, both off) without writing `settings.json`, and `PATCH /api/settings/experimental/{key}` answers 404 for a key the server does not know and stores nothing (`experimental_features` stays `{}`).
+- `F18.experimental-switch`: `PATCH /api/settings/experimental/{key}` `{"enabled": true}` turns each of the two features on (the response and the list agree), `settings.json` `experimental_features` holds both, they stay on after a restart, and `{"enabled": false}` stores each one off.
+- `F18.experimental-file-changes`: the experimental list follows an edit of `settings.json` by another process on the next request, in both directions; an unparsable `settings.json` counts as every feature off at once, and restoring the file turns it back on.
 - `F18.upgrade-from-release`: settings, an LLM key and a secret saved by the latest released server read back identical after the same state is restarted on this checkout (`restart --checkout`), the upgrade does not rewrite either file, and the experimental routes answer.
 - `F18.corrupted-files`: with an unparsable `settings.json`, GET and PATCH of the settings, and PATCH of an experimental feature, are 409 `Settings file is corrupted or encrypted with a different key` without touching the file, while the experimental list reads every feature off; with an unparsable `secrets.json` the list is empty, GET by name 404, PUT and DELETE 500; restoring the files restores the values.
 - `F18.settings-unreadable-vs-missing`: a `settings.json` that is empty or is JSON of the wrong shape is refused like a broken one (GET 409), while a missing `settings.json` reads as defaults (200) and the next write creates it.
 - `F18.no-cipher`: without any cipher key, `X-Expose-Secrets: encrypted` is 503, `plaintext` still works, both files store plaintext, and the secrets routes are open without a key.
 - `F18.secret-key-any-value`: any `OH_SECRET_KEY` string works as the cipher key, including one whose SHA-256 in standard base64 contains `+` or `/` (64 `a`s): the LLM key and a secret are stored as Fernet tokens, read back `encrypted` and `plaintext`, decrypt with the SDK's `Cipher` under that key, and read back unchanged after a restart with the same key. The SDK twin is `S04.cipher-any-key`.
 - `F18.secret-empty-value`: a PUT whose value is empty, blank or the redaction placeholder is refused with a validation 422 on `value` and neither wipes an existing value nor leaves a listed but unreadable secret.
-- `F18.dangling-pointers`: PATCH refuses an `active_agent_profile_id` or `active_meta_profile` that names nothing with 404, as the dedicated activate routes do, and stores nothing (fixed by #5847).
+- `F18.dangling-pointers`: PATCH refuses an `active_agent_profile_id` that names nothing with 404, as the dedicated activate route does, and stores nothing (fixed by #5847).
 - `F18.secret-scope-profile-errors`: `GET /api/settings/secrets?agent_profile_id=` naming an agent profile whose file no longer validates, or arriving while the agent-profile store's lock is held elsewhere, must answer as the agent-profile routes do (400 and 503), not with an unhandled 500.
 - `F18.secret-name-contract`: the published OpenAPI description of the secret routes names the status an invalid secret name actually gets, 422 (fixed by #5846).
 - `F18.secret-key-rotation`: after a restart with a new cipher key and the old one lost (not in `OH_PREVIOUS_SECRET_KEYS`), reads degrade, writes are refused instead of destroying values stored under the old key, and rotating back recovers them.
@@ -67,7 +66,7 @@ Routes: `GET /api/settings/agent-schema`, `GET /api/settings/conversation-schema
 - REST: `GET /api/settings` (optional `X-Expose-Secrets: plaintext | encrypted`;
   `true` is a legacy alias of `encrypted`), `PATCH /api/settings` with any of
   `agent_settings_diff`, `conversation_settings_diff`, `misc_settings_diff`,
-  `active_profile`, `active_agent_profile_id`, `active_meta_profile`;
+  `active_profile`, `active_agent_profile_id`;
   `GET /api/settings/agent-schema` and `GET /api/settings/conversation-schema`.
 - REST: `GET /api/settings/secrets` (optional `agent_profile_id`),
   `PUT /api/settings/secrets` `{"name", "value", "description"?}`,
@@ -78,35 +77,20 @@ Routes: `GET /api/settings/agent-schema`, `GET /api/settings/conversation-schema
   `PATCH /api/settings/experimental/{key}` `{"enabled": bool}` (404 for an
   unknown key, 409 when `settings.json` cannot be read); the switches are
   stored in `settings.json` `experimental_features` (what each one does is
-  mapped by its own family: `conversation_reactions` in F37,
-  `conversation_mentions` in F38).
+  read by clients, `acp_questions` where an ACP agent is launched).
 - Neighbours used as arrange steps and second views, owned by other families:
   `POST/DELETE /api/profiles/{name}` and `GET /api/profiles` (LLM profiles),
   `POST/GET/DELETE /api/agent-profiles/{name}` and
-  `POST /api/agent-profiles/{id}/activate` (agent profiles),
-  `POST /api/meta-profiles/{name}/activate` (meta-profiles) and
+  `POST /api/agent-profiles/{id}/activate` (agent profiles) and
   `GET /openapi.json` (server status). The MCP
   sub-routes `/api/settings/mcp/{settings_key}` belong to the MCP settings
   family; `/api/settings` while dormant is in the deferred-init family (F03).
-- SDK: `RemoteWorkspace.get_llm()` and `get_mcp_config()` read
-  `GET /api/settings` with `X-Expose-Secrets: plaintext`;
-  `RemoteWorkspace.get_secrets(names=None, agent_profile_id=None)` lists names
-  and returns `LookupSecret(url=<host>/api/settings/secrets/<name>)`, which the
-  server or the client resolves later; `clone_repos(repos, target_dir)` reads
-  `GITHUB_TOKEN`, `GITLAB_TOKEN` or `BITBUCKET_TOKEN` (falling back to the
-  lowercase name) through
-  `_get_secret_value` (`GET /api/settings/secrets/{name}`, `None` on a 404)
-  and runs `git clone` on the client's machine, and `get_repos_context()`
-  describes the clones (`openhands-sdk/openhands/sdk/workspace/remote/base.py`,
-  `openhands-sdk/openhands/sdk/workspace/repo.py`). Recipes
-  `F18.sdk-remote-workspace` and `F18.sdk-clone-repos` exercise this lane
-  through `control-agent-server exec`.
 - TypeScript client: `SettingsClient.getAgentSchema()`,
   `getConversationSchema()`, `getSettings({exposeSecrets})`,
   `updateSettings(request)`, `listSecrets({agentProfileId})`,
   `upsertSecret(request)`, `getSecret(name)` (`responseType: 'text'`),
   `deleteSecret(name)`, `listExperimentalFeatures()` and
-  `updateExperimentalFeature(key, enabled)` (driven by `F37.ts-client`)
+  `updateExperimentalFeature(key, enabled)`
   (`clients/typescript/src/client/settings-client.ts`);
   refusals reject with `HttpError` (`isHttpError`, `status`, `detail`).
   Recipe `F18.ts-client` runs them with `node` on the built package
@@ -123,21 +107,6 @@ Routes: `GET /api/settings/agent-schema`, `GET /api/settings/conversation-schema
 
 ## Driving it with control-agent-server
 
-**Critic-check precondition.**
-
-If an authorized OpenHands (`openhands/…`) or compatible OpenHands LLM-proxy
-profile is available, use it for a critic check, regardless of the profile
-used for the rest of the pass. With the critic enabled and
-`verification.critic_api_key` unset, `OpenHandsAgentSettings.build_critic()`
-reuses the selected LLM profile's key; no separate critic key is required.
-The default critic endpoint is `https://llm-proxy.app.all-hands.dev/vllm`.
-A profile for a different proxy deployment must use that deployment's
-compatible critic endpoint rather than assume its credential works on the
-default endpoint. Restore the previous profile and verification settings
-afterwards. Availability is not a scored result: report the actual service
-response, and record `blocked` only when the authorized prerequisites are
-unavailable. Do not send an unrelated provider's key to the critic service.
-
 Preconditions:
 
 - A fresh run (`launch --new`, default flags) whose persistence directory has
@@ -149,10 +118,8 @@ Preconditions:
 - The block below creates the fixture directory, the fake values the bullets
   store (`QA_F18_LLM_KEY` for the LLM key, `QA_F18_SECRET` for a named
   secret; both exported so `state grep --env-value` can search for them) and
-  three small consumer programs: `sdk_probe.py` drives `RemoteWorkspace`
-  secrets and LLM (`F18.sdk-remote-workspace`), `sdk_clone.py` drives
-  `RemoteWorkspace.clone_repos` (`F18.sdk-clone-repos`), and
-  `ts_settings.mjs` drives the TypeScript `SettingsClient` (`F18.ts-client`).
+  one small consumer program: `ts_settings.mjs` drives the TypeScript
+  `SettingsClient` (`F18.ts-client`).
 - Bullets mutate settings in order and restore what they change. The known
   bugs come last and are self-contained: each puts back what it changed in
   an `EXIT` trap, because the bullet stops at its `# bug` assertion.
@@ -166,58 +133,6 @@ Preconditions:
   mkdir -p "$F18"
   export QA_F18_LLM_KEY=qa-f18-llm-key-5b1e7d
   export QA_F18_SECRET=qa-f18-secret-value-3d9a
-  cat > "$F18/sdk_probe.py" <<'EOF'
-  import os
-
-  from openhands.sdk.workspace import RemoteWorkspace
-
-  ws = RemoteWorkspace(
-      host=os.environ["AGENT_SERVER_URL"],
-      api_key=os.environ["SESSION_API_KEY"],
-      working_dir=os.environ["AGENT_SERVER_VERIFY_RUN"],
-  )
-  secrets = ws.get_secrets()
-  token = secrets["QA_F18_TOKEN"]
-  assert token.url == f"{ws.host}/api/settings/secrets/QA_F18_TOKEN", token.url
-  assert token.description == "qa f18 token", token.description
-  assert token.get_value() == os.environ["QA_F18_SECRET"], "LookupSecret value differs"
-  assert set(ws.get_secrets(names=["QA_F18_TOKEN"])) == {"QA_F18_TOKEN"}
-  llm = ws.get_llm()
-  assert llm.model == "openai/qa-f18-model", llm.model
-  assert llm.api_key is not None
-  assert llm.api_key.get_secret_value() == os.environ["QA_F18_LLM_KEY"], "LLM key differs"
-  print("QA_F18_SDK_OK", sorted(secrets))
-  EOF
-  cat > "$F18/sdk_clone.py" <<'EOF'
-  import os
-  from pathlib import Path
-
-  from openhands.sdk.workspace import RemoteWorkspace
-
-  target = Path(os.environ["QA_F18_CLONES"])
-  ws = RemoteWorkspace(
-      host=os.environ["AGENT_SERVER_URL"],
-      api_key=os.environ["SESSION_API_KEY"],
-      working_dir=str(target),
-  )
-  assert ws._get_secret_value("GITHUB_TOKEN") == "qa-f18-gh-token"
-  assert ws._get_secret_value("GITLAB_TOKEN") is None
-  result = ws.clone_repos(
-      [
-          "https://github.com/qa-owner/qa-gh-repo",
-          {"url": "qa-owner/qa-gl-repo", "provider": "gitlab"},
-      ],
-      target_dir=target,
-  )
-  assert result.failed_repos == [], result.failed_repos
-  assert result.success_count == 2, result.success_count
-  for name in ("qa-gh-repo", "qa-gl-repo"):
-      readme = target / name / "README.md"
-      assert readme.read_text() == "qa f18 clone fixture\n", readme
-  context = ws.get_repos_context(result.repo_mappings)
-  assert "qa-gh-repo" in context and "qa-gl-repo" in context, context
-  print("QA_F18_CLONE_OK", sorted(m.dir_name for m in result.repo_mappings.values()))
-  EOF
   cat > "$F18/ts_settings.mjs" <<'JS'
   import assert from 'node:assert/strict';
   import { resolve } from 'node:path';
@@ -233,8 +148,8 @@ Preconditions:
   const convSchema = await client.getConversationSchema();
   assert.equal(convSchema.model_name, 'ConversationSettings');
   assert.deepEqual(convSchema.sections.flatMap((s) => s.fields.map((f) => f.key)).sort(),
-    ['confirmation_mode', 'container_browser', 'container_cpus', 'container_memory', 'default_runtime',
-      'max_iterations', 'security_analyzer', 'worktree_base', 'worktree_base_ref', 'worktree_branch_prefix']);
+    ['container_cpus', 'container_memory', 'default_runtime',
+      'max_iterations', 'worktree_base', 'worktree_base_ref', 'worktree_branch_prefix']);
 
   assert.equal((await client.getSettings()).agent_settings.llm.api_key, '**********');
   const plain = await client.getSettings({ exposeSecrets: 'plaintext' });
@@ -278,43 +193,37 @@ Preconditions:
   wrote them.
   ```sh
   control-agent-server api GET /api/settings --expect 200 --raw-out "$F18/settings-defaults.json" \
-    --check agent_settings.agent_kind eq openhands --check agent_settings.llm.api_key missing \
+    --check agent_settings.agent_kind eq acp \
     --check llm_api_key_is_set eq false --check active_profile missing --check active_agent_profile_id missing \
-    --check active_meta_profile missing --check misc_settings len-eq 0 \
+    --check misc_settings len-eq 0 \
     --check conversation_settings.max_iterations eq 500 --save F18.get-defaults/get
-  DEFAULT_MODEL=$(control-agent-server api GET /api/settings --field agent_settings.llm.model)
   test ! -e "$AGENT_SERVER_VERIFY_RUN/home/.openhands/settings.json"
   ```
-  Every check passes, `DEFAULT_MODEL` is the SDK's default model, and the
-  read did not create `settings.json`.
+  Every check passes, and the read did not create `settings.json`.
 - **Agent settings schema (`F18.agent-schema`).** Read the form schema and
   compare its field keys with the settings document.
   ```sh
   control-agent-server api GET /api/settings/agent-schema --expect 200 --raw-out "$F18/agent-schema.json" \
-    --check model_name eq AgentSettings --check sections len-ge 5 --max-chars 300 --save F18.agent-schema/schema
-  jq -e '[.sections[].variant] | (index("openhands") != null) and (index("acp") != null) and (index(null) != null)' "$F18/agent-schema.json"
-  jq -e '[.sections[].fields[] | select(.secret == true) | .key] | (index("llm.api_key") != null) and (index("verification.critic_api_key") != null) and (index("llm.model") == null)' "$F18/agent-schema.json"
-  jq -e --slurpfile s "$F18/settings-defaults.json" 'def haspath(p): if (p|length) == 1 then has(p[0]) else (.[p[0]] // {}) | haspath(p[1:]) end; [.sections[] | select(.variant != "acp") | .fields[].key | split(".") as $p | ($s[0].agent_settings | haspath($p))] | all' "$F18/agent-schema.json"
+    --check model_name eq AgentSettings --check sections len-ge 2 --max-chars 300 --save F18.agent-schema/schema
+  jq -e '[.sections[].variant] | (index("acp") != null) and (index(null) != null) and (index("openhands") == null)' "$F18/agent-schema.json"
+  jq -e --slurpfile s "$F18/settings-defaults.json" 'def haspath(p): if (p|length) == 1 then has(p[0]) else (.[p[0]] // {}) | haspath(p[1:]) end; [.sections[] | .fields[].key | split(".") as $p | ($s[0].agent_settings | haspath($p))] | all' "$F18/agent-schema.json"
   ```
-  Sections carry `variant` `null` (shared `general`), `openhands` (`llm`,
-  `condenser`, `verification`, ...) and `acp`; `llm.api_key` and the other
-  credentials are flagged `secret`, `llm.model` is not; every non-ACP field
-  key (`llm.model`, `condenser.max_size`, ...) exists in the default
+  Sections carry `variant` `null` (shared `general`, with `mcp_config`) and
+  `acp` (`acp_server`, `acp_command`, `acp_model`, ...); there is no
+  `openhands` variant. Every field key exists in the default
   `agent_settings`.
 - **Conversation settings schema (`F18.conversation-schema`).** Compare the
   schema with the defaults read in `F18.get-defaults`.
   ```sh
   control-agent-server api GET /api/settings/conversation-schema --expect 200 --raw-out "$F18/conversation-schema.json" \
     --check model_name eq ConversationSettings --save F18.conversation-schema/schema
-  jq -e --slurpfile s "$F18/settings-defaults.json" '[.sections[].fields[] | .key as $k | .default == $s[0].conversation_settings[$k]] | (all and length == 10)' "$F18/conversation-schema.json"
-  jq -e '[.sections[].fields[].key] | sort == ["confirmation_mode", "container_browser", "container_cpus", "container_memory", "default_runtime", "max_iterations", "security_analyzer", "worktree_base", "worktree_base_ref", "worktree_branch_prefix"]' "$F18/conversation-schema.json"
+  jq -e --slurpfile s "$F18/settings-defaults.json" '[.sections[].fields[] | .key as $k | .default == $s[0].conversation_settings[$k]] | (all and length == 7)' "$F18/conversation-schema.json"
+  jq -e '[.sections[].fields[].key] | sort == ["container_cpus", "container_memory", "default_runtime", "max_iterations", "worktree_base", "worktree_base_ref", "worktree_branch_prefix"]' "$F18/conversation-schema.json"
   ```
-  The schema has exactly ten fields: `max_iterations` (`general`),
-  `confirmation_mode` and `security_analyzer` (`verification`), and the seven
-  `runtime` fields `default_runtime`, `worktree_base`, `worktree_base_ref`,
-  `worktree_branch_prefix`, `container_memory`, `container_cpus` and
-  `container_browser`; each default equals the value in
-  `conversation_settings`.
+  The schema has exactly seven fields: `max_iterations` (`general`) and the
+  six `runtime` fields `default_runtime`, `worktree_base`, `worktree_base_ref`,
+  `worktree_branch_prefix`, `container_memory` and `container_cpus`; each
+  default equals the value in `conversation_settings`.
 - **Key required (`F18.auth-required`).** Every route without a key, with a
   wrong key, and with `X-Expose-Secrets: plaintext` but no key.
   ```sh
@@ -396,17 +305,17 @@ Preconditions:
 - **Conversation settings (`F18.conversation-diff`).** Change two fields, then
   try a top-level `null` and an invalid value.
   ```sh
-  control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"max_iterations": 77, "confirmation_mode": true}}' \
-    --expect 200 --check conversation_settings.max_iterations eq 77 --check conversation_settings.confirmation_mode eq true \
-    --check conversation_settings.security_analyzer eq llm --save F18.conversation-diff/patch
-  control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"confirmation_mode": null}}' \
+  control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"max_iterations": 77, "worktree_branch_prefix": "qa-f18/"}}' \
+    --expect 200 --check conversation_settings.max_iterations eq 77 --check conversation_settings.worktree_branch_prefix eq qa-f18/ \
+    --check conversation_settings.default_runtime eq local --save F18.conversation-diff/patch
+  control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"worktree_branch_prefix": null}}' \
     --expect 422 --check detail eq 'Settings validation failed' --save F18.conversation-diff/top-level-null
   control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"max_iterations": 0}}' --expect 422
   control-agent-server api GET /api/settings --check conversation_settings.max_iterations eq 77 \
-    --check conversation_settings.confirmation_mode eq true --save F18.conversation-diff/get
+    --check conversation_settings.worktree_branch_prefix eq qa-f18/ --save F18.conversation-diff/get
   ```
-  The untouched `security_analyzer` keeps `llm`; both rejected PATCHes are 422
-  and the GET still shows `77` and `true` (restored in `F18.persist-restart`).
+  The untouched `default_runtime` keeps `local`; both rejected PATCHes are 422
+  and the GET still shows `77` and `qa-f18/` (restored in `F18.persist-restart`).
 - **Opaque misc settings (`F18.misc-settings-merge`).** Merge twice, then null
   the whole key.
   ```sh
@@ -432,9 +341,8 @@ Preconditions:
   control-agent-server api PATCH /api/settings --json '{"agent_settings_diff": "qa-not-an-object"}' --expect 422
   control-agent-server api PATCH /api/settings --json '{"active_profile": "bad name!"}' --expect 422 --save F18.patch-validation/bad-profile-name
   control-agent-server api PATCH /api/settings --json '{"active_agent_profile_id": "not-a-uuid"}' --expect 422
-  control-agent-server api PATCH /api/settings --json '{"active_meta_profile": "bad/name"}' --expect 422
   control-agent-server api GET /api/settings --header 'X-Expose-Secrets: plaintext' --check agent_settings.llm.api_key eq "$QA_F18_LLM_KEY" \
-    --check agent_settings.llm.temperature missing --check active_profile missing --check active_agent_profile_id missing --check active_meta_profile missing
+    --check agent_settings.llm.temperature missing --check active_profile missing --check active_agent_profile_id missing
   ```
   `{}` and a body of unknown keys are 400 `At least one of ...`; the bad
   type is 422 with the generic detail and no trace of the posted key; the
@@ -465,39 +373,6 @@ Preconditions:
   pointer; an explicit `llm` diff in the same PATCH wins; `null` clears the
   pointer (both GETs agree, the profile itself stays) and keeps the LLM. The
   LLM and profile list are restored.
-- **Agent kind switch (`F18.agent-kind-switch`).** To ACP and back.
-
-  Requires: `F18.get-defaults`
-  ```sh
-  control-agent-server api POST /api/settings/mcp/qa-f18-switch --expect 201 \
-    --json '{"transport": "http", "url": "https://example.invalid/mcp"}'
-  control-agent-server api PATCH /api/settings --expect 200 \
-    --json '{"agent_settings_diff": {"agent_context": {"load_memory": true}, "verification": {"critic_api_key": "qa-f18-critic"}}}'
-  control-agent-server api PATCH /api/settings --json '{"agent_settings_diff": {"agent_kind": "acp", "acp_server": "claude-code"}}' \
-    --expect 200 --check agent_settings.agent_kind eq acp --check agent_settings.acp_server eq claude-code \
-    --check agent_settings.llm missing --check llm_api_key_is_set eq false \
-    --check agent_settings.mcp_config.qa-f18-switch.url eq https://example.invalid/mcp \
-    --check agent_settings.agent_context.load_memory eq true --check agent_settings.verification.critic_api_key exists \
-    --save F18.agent-kind-switch/to-acp
-  control-agent-server api GET /api/settings --check agent_settings.agent_kind eq acp --check conversation_settings.max_iterations eq 77
-  control-agent-server api PATCH /api/settings --json '{"agent_settings_diff": {"agent_kind": "openhands"}}' --expect 200 \
-    --check agent_settings.agent_kind eq openhands --check agent_settings.llm.model eq "$DEFAULT_MODEL" \
-    --check llm_api_key_is_set eq false \
-    --check agent_settings.mcp_config.qa-f18-switch.url eq https://example.invalid/mcp \
-    --check agent_settings.agent_context.load_memory eq true --check agent_settings.verification.critic_api_key exists \
-    --save F18.agent-kind-switch/back
-  control-agent-server api GET /api/settings --header 'X-Expose-Secrets: plaintext' --check agent_settings.llm.api_key missing
-  control-agent-server api PATCH /api/settings --json "{\"agent_settings_diff\": {\"llm\": {\"model\": \"openai/qa-f18-model\", \"api_key\": \"$QA_F18_LLM_KEY\"}}}" \
-    --expect 200 --check llm_api_key_is_set eq true
-  control-agent-server api DELETE /api/settings/mcp/qa-f18-switch --expect 200
-  control-agent-server api PATCH /api/settings --expect 200 \
-    --json '{"agent_settings_diff": {"agent_context": {"load_memory": false}, "verification": {"critic_api_key": null}}}'
-  ```
-  ACP settings have no `llm`, so the key is gone; switching back starts from
-  fresh OpenHands defaults (the default model, no key), not from the old LLM.
-  The MCP catalog, the memory flag and the critic key are not variant state
-  and survive both switches.
-  Conversation settings are untouched. The last PATCH restores the LLM.
 - **Upsert, list and read a secret (`F18.secret-put-list-get`).** Create,
   list, read, overwrite, restore.
   ```sh
@@ -592,49 +467,6 @@ Preconditions:
   a profile without `secret_refs` (null, "all") and no filter both list two;
   an unknown id is 404. The profiles and the second secret are removed and no
   agent profile became active.
-- **SDK consumer (`F18.sdk-remote-workspace`).** `RemoteWorkspace` lists the
-  secrets as `LookupSecret`s, resolves one, and builds the LLM from settings.
-  ```sh
-  control-agent-server exec --env QA_F18_SECRET="$QA_F18_SECRET" --env QA_F18_LLM_KEY="$QA_F18_LLM_KEY" --env OPENHANDS_SUPPRESS_BANNER=1 \
-    --expect-output QA_F18_SDK_OK --save F18.sdk-remote-workspace/probe -- .venv/bin/python "$F18/sdk_probe.py"
-  ```
-  The program prints `QA_F18_SDK_OK ['QA_F18_TOKEN']`: the `LookupSecret` URL
-  is `<server>/api/settings/secrets/QA_F18_TOKEN`, it resolves over HTTP to
-  the stored value, and `get_llm()` returns `openai/qa-f18-model` with the
-  stored key (read with `X-Expose-Secrets: plaintext`).
-- **SDK clones with the stored token (`F18.sdk-clone-repos`).** Translated:
-  "GitHub" and "GitLab" here are two local bare repositories. A private git
-  config (`GIT_CONFIG_GLOBAL`, passed to the program only) rewrites
-  `https://qa-f18-gh-token@github.com/` and the anonymous
-  `https://gitlab.com/` to them, so the GitHub clone succeeds only if the URL
-  carries the token the server stored, and the GitLab clone only if it
-  carries none. Store `GITHUB_TOKEN` (arrange), run the program, delete it.
-  ```sh
-  G="$F18/git"
-  rm -rf "$G" "$F18/clones"
-  mkdir -p "$G/src"
-  git -C "$G/src" init -q -b main
-  printf 'qa f18 clone fixture\n' > "$G/src/README.md"
-  git -C "$G/src" add README.md
-  git -C "$G/src" -c user.name=qa-f18 -c user.email=qa-f18@example.invalid commit -q -m 'qa f18 clone fixture'
-  git clone -q --bare "$G/src" "$G/gh/qa-owner/qa-gh-repo"
-  git clone -q --bare "$G/src" "$G/gl/qa-owner/qa-gl-repo.git"
-  printf '[url "file://%s/gh/"]\n\tinsteadOf = https://qa-f18-gh-token@github.com/\n[url "file://%s/gl/"]\n\tinsteadOf = https://gitlab.com/\n' "$G" "$G" > "$F18/gitconfig"
-  control-agent-server api GET /api/settings/secrets --check secrets not-contains GITHUB_TOKEN --check secrets not-contains GITLAB_TOKEN
-  control-agent-server api PUT /api/settings/secrets --json '{"name": "GITHUB_TOKEN", "value": "qa-f18-gh-token"}' --expect 200
-  control-agent-server exec --env GIT_CONFIG_GLOBAL="$F18/gitconfig" --env GIT_CONFIG_NOSYSTEM=1 --env GIT_TERMINAL_PROMPT=0 \
-    --env QA_F18_CLONES="$F18/clones" --env OPENHANDS_SUPPRESS_BANNER=1 --timeout 120 \
-    --expect-output QA_F18_CLONE_OK --save F18.sdk-clone-repos/program -- .venv/bin/python "$F18/sdk_clone.py"
-  test "$(git -C "$F18/clones/qa-gl-repo" log -1 --format=%s)" = 'qa f18 clone fixture'
-  control-agent-server api DELETE /api/settings/secrets/GITHUB_TOKEN --expect 200
-  control-agent-server api GET /api/settings/secrets --check secrets len-eq 1 --check secrets.0.name eq QA_F18_TOKEN
-  ```
-  The program prints `QA_F18_CLONE_OK ['qa-gh-repo', 'qa-gl-repo']`:
-  `_get_secret_value` returns the stored `GITHUB_TOKEN` and `None` for the
-  missing `GITLAB_TOKEN`, both clones succeed into directories named after
-  the repositories (the short `owner/repo` form with `provider: gitlab` gets
-  `.git` appended), and `get_repos_context()` names both. The secret is gone
-  again afterwards.
 - **TypeScript client (`F18.ts-client`).** Save an agent profile that scopes
   `QA_F18_TS` (arrange), run the `SettingsClient` program, then read the
   server's own view.
@@ -668,12 +500,12 @@ Preconditions:
   control-agent-server restart
   control-agent-server api GET /api/settings --header 'X-Expose-Secrets: plaintext' --expect 200 \
     --check agent_settings.llm.model eq openai/qa-f18-model --check agent_settings.llm.api_key eq "$QA_F18_LLM_KEY" \
-    --check conversation_settings.max_iterations eq 77 --check conversation_settings.confirmation_mode eq true \
+    --check conversation_settings.max_iterations eq 77 --check conversation_settings.worktree_branch_prefix eq qa-f18/ \
     --check misc_settings eq '{"qa_f18": null}' --save F18.persist-restart/settings
   control-agent-server api GET /api/settings/secrets/QA_F18_TOKEN --expect 200 --check . eq "$QA_F18_SECRET" --save F18.persist-restart/secret
   control-agent-server api GET /api/settings/secrets --check secrets len-eq 1 --check secrets.0.description eq 'qa f18 token'
-  control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"max_iterations": 500, "confirmation_mode": false}}' \
-    --expect 200 --check conversation_settings.max_iterations eq 500 --check conversation_settings.confirmation_mode eq false
+  control-agent-server api PATCH /api/settings --json '{"conversation_settings_diff": {"max_iterations": 500, "worktree_branch_prefix": "openhands/"}}' \
+    --expect 200 --check conversation_settings.max_iterations eq 500 --check conversation_settings.worktree_branch_prefix eq openhands/
   ```
   Every value written before the restart reads back unchanged.
 - **Experimental features (`F18.experimental-features`).** List them and try
@@ -681,23 +513,20 @@ Preconditions:
   ```sh
   S="$AGENT_SERVER_VERIFY_RUN/home/.openhands/settings.json"
   SUM=$({ cat "$S" 2>/dev/null || true; } | sha256sum)
-  control-agent-server api GET /api/settings/experimental --expect 200 --check . len-eq 5 --check 0.key eq conversation_reactions \
-    --check 0.label eq 'Conversation reactions' --check 0.description exists --check 0.enabled eq false \
-    --check 1.key eq ask_user --check 1.label eq 'Decision cards' --check 1.enabled eq false \
-    --check 2.key eq conversation_mentions --check 2.enabled eq false \
-    --check 3.key eq message_edits --check 3.enabled eq false \
-    --check 4.key eq factories --check 4.label eq 'Factories' --check 4.enabled eq false --save F18.experimental-features/list
+  control-agent-server api GET /api/settings/experimental --expect 200 --check . len-eq 2 --check 0.key eq factories \
+    --check 0.label eq 'Factories' --check 0.description exists --check 0.enabled eq false \
+    --check 1.key eq acp_questions --check 1.label eq 'Questions from Claude Code and Codex' --check 1.enabled eq false \
+    --save F18.experimental-features/list
   control-agent-server api PATCH /api/settings/experimental/qa_f18_unknown --json '{"enabled": true}' --expect 404 \
     --check detail eq 'Unknown experimental feature: qa_f18_unknown' --save F18.experimental-features/unknown
   control-agent-server api PATCH /api/settings/experimental/qa_f18_unknown --json '{}' --expect 422
   control-agent-server api GET /api/settings/experimental --auth none --expect 401
-  control-agent-server api PATCH /api/settings/experimental/conversation_reactions --auth none --json '{"enabled": true}' --expect 401
+  control-agent-server api PATCH /api/settings/experimental/factories --auth none --json '{"enabled": true}' --expect 401
   test "$SUM" = "$({ cat "$S" 2>/dev/null || true; } | sha256sum)"
   if test -e "$S"; then jq -e '.experimental_features == {}' "$S"; fi
   ```
-  The list holds `conversation_reactions` (F37 switches it), `ask_user`,
-  `conversation_mentions` (F38 switches it), `message_edits` (F39 switches
-  it) and `factories` (client-only: no tools or routes), all off, as
+  The list holds `factories` (client-only: no tools or routes) and
+  `acp_questions` (read where an ACP agent is launched), both off, as
   `{key, label, description, enabled}`. A key the server does not know is a
   404, and neither the reads nor the refused switches create or change
   `settings.json`; once other bullets saved it, its `experimental_features`
@@ -707,60 +536,54 @@ Preconditions:
   Requires: `F18.experimental-features`
   ```sh
   S="$AGENT_SERVER_VERIFY_RUN/home/.openhands/settings.json"
-  QA_FLAGS='conversation_reactions ask_user conversation_mentions message_edits factories projects'
+  QA_FLAGS='factories acp_questions'
   control-agent-server api PATCH /api/settings/experimental/factories --json '{"enabled": true}' --expect 200 \
     --check key eq factories --check label eq Factories --check enabled eq true --save F18.experimental-switch/factories
-  FC=$(control-agent-server conversation start --no-run --placeholder-agent --tools none --no-autotitle --print-id)
-  control-agent-server api GET "/api/conversations/$FC" --check agent.tools len-eq 0
   for K in $QA_FLAGS; do
     control-agent-server api PATCH "/api/settings/experimental/$K" --json '{"enabled": true}' --expect 200 \
       --check key eq "$K" --check enabled eq true --quiet
   done
-  control-agent-server api GET /api/settings/experimental --expect 200 --check . len-eq 6 --check . not-contains '"enabled": false' \
+  control-agent-server api GET /api/settings/experimental --expect 200 --check . len-eq 2 --check . not-contains '"enabled": false' \
     --save F18.experimental-switch/all-on
-  jq -e '.experimental_features == {"conversation_reactions": true, "ask_user": true, "conversation_mentions": true, "message_edits": true, "factories": true, "projects": true}' "$S"
+  jq -e '.experimental_features == {"factories": true, "acp_questions": true}' "$S"
   control-agent-server restart
   control-agent-server api GET /api/settings/experimental --expect 200 --check . not-contains '"enabled": false' \
     --save F18.experimental-switch/after-restart
-  control-agent-server api GET /api/projects --expect 200
   for K in $QA_FLAGS; do
     control-agent-server api PATCH "/api/settings/experimental/$K" --json '{"enabled": false}' --expect 200 \
       --check key eq "$K" --check enabled eq false --quiet
   done
   control-agent-server api GET /api/settings/experimental --expect 200 --check . not-contains '"enabled": true' \
     --save F18.experimental-switch/all-off
-  jq -e '[.experimental_features[]] == [false, false, false, false, false, false]' "$S"
-  control-agent-server api GET /api/projects --expect 404
+  jq -e '[.experimental_features[]] == [false, false]' "$S"
   ```
-  `factories` alone adds no tool to a new conversation. Each switch is
-  saved under its key, survives a restart, and is stored as `false` once
-  turned off (the key stays in the file). `/api/projects` (F36) follows the
-  `projects` switch on the same requests.
+  Each switch is saved under its key, survives a restart, and is stored as
+  `false` once turned off (the key stays in the file).
 - **Edits on disk (`F18.experimental-file-changes`).** Another process
   rewrites `settings.json` while the server runs.
   Requires: `F18.experimental-switch`
   ```sh
   S="$AGENT_SERVER_VERIFY_RUN/home/.openhands/settings.json"
-  control-agent-server api PATCH /api/settings/experimental/projects --json '{"enabled": true}' --expect 200
-  control-agent-server api GET /api/projects --expect 200
-  jq '.experimental_features.projects = false' "$S" > "$F18/qa-flags.json"
+  control-agent-server api PATCH /api/settings/experimental/factories --json '{"enabled": true}' --expect 200
+  jq '.experimental_features.factories = false' "$S" > "$F18/qa-flags.json"
   cat "$F18/qa-flags.json" > "$S"
-  control-agent-server api GET /api/projects --expect 404 --check detail eq 'Projects are turned off' --save F18.experimental-file-changes/edited-off
-  control-agent-server api GET /api/settings/experimental --check 5.key eq projects --check 5.enabled eq false
-  jq '.experimental_features.projects = true' "$S" > "$F18/qa-flags.json"
+  control-agent-server api GET /api/settings/experimental --check 0.key eq factories --check 0.enabled eq false \
+    --save F18.experimental-file-changes/edited-off
+  jq '.experimental_features.factories = true' "$S" > "$F18/qa-flags.json"
   cat "$F18/qa-flags.json" > "$S"
-  control-agent-server api GET /api/projects --expect 200 --save F18.experimental-file-changes/edited-on
+  control-agent-server api GET /api/settings/experimental --check 0.enabled eq true --save F18.experimental-file-changes/edited-on
   cp "$S" "$F18/qa-flags.bak"
   printf '{"qa-f18-flags' > "$S"
-  control-agent-server api GET /api/projects --expect 404 --check detail eq 'Projects are turned off' --save F18.experimental-file-changes/corrupted
+  control-agent-server api GET /api/settings/experimental --expect 200 --check 0.enabled eq false \
+    --save F18.experimental-file-changes/corrupted
   cp "$F18/qa-flags.bak" "$S"
-  control-agent-server api GET /api/projects --expect 200 --save F18.experimental-file-changes/restored
-  control-agent-server api PATCH /api/settings/experimental/projects --json '{"enabled": false}' --expect 200
-  control-agent-server api GET /api/projects --expect 404
+  control-agent-server api GET /api/settings/experimental --check 0.enabled eq true --save F18.experimental-file-changes/restored
+  control-agent-server api PATCH /api/settings/experimental/factories --json '{"enabled": false}' --expect 200
+  control-agent-server api GET /api/settings/experimental --check 0.enabled eq false
   ```
   No stale switch is served: each edit (one byte shorter or longer, a new
   modification time) shows on the next request, an unreadable file reads as
-  off, and the restored file as on. `projects` ends off.
+  off, and the restored file as on. `factories` ends off.
 - **Upgrade from the latest release (`F18.upgrade-from-release`).** A second
   run starts on the newest release tag, saves settings as a user of that
   release would, and is restarted on this checkout over the same state.
@@ -782,7 +605,7 @@ Preconditions:
     --check agent_settings.llm.model eq openai/qa-f18-upgrade --check agent_settings.llm.api_key eq qa-f18-upgrade-key \
     --check conversation_settings.max_iterations eq 77 --check misc_settings.qa_f18 eq from-release --save F18.upgrade-from-release/settings
   control-agent-server api GET /api/settings/secrets/QA_F18_UPGRADE --run "$UP" --expect 200 --check . eq qa-f18-upgrade-secret
-  control-agent-server api GET /api/settings/experimental --run "$UP" --expect 200 --check 0.key eq conversation_reactions \
+  control-agent-server api GET /api/settings/experimental --run "$UP" --expect 200 --check 0.key eq factories \
     --check 0.enabled eq false --save F18.upgrade-from-release/experimental
   test "$BEFORE" = "$(sha256sum "$UP/home/.openhands/settings.json" "$UP/home/.openhands/secrets.json")"
   ```
@@ -816,7 +639,7 @@ Preconditions:
   control-agent-server api PATCH /api/settings --json '{"misc_settings_diff": {"qa_f18_probe": 1}}' --expect 409 \
     --check detail contains 'Settings file is corrupted or encrypted with a different key' --save F18.corrupted-files/patch
   control-agent-server api GET /api/settings/experimental --expect 200 --check 0.enabled eq false
-  control-agent-server api PATCH /api/settings/experimental/conversation_reactions --json '{"enabled": true}' --expect 409 \
+  control-agent-server api PATCH /api/settings/experimental/factories --json '{"enabled": true}' --expect 409 \
     --check detail eq 'Settings file is corrupted or encrypted with a different key' --save F18.corrupted-files/patch-experimental
   control-agent-server state cat home/.openhands/settings.json --contains qa-f18-corrupt
   control-agent-server api GET /api/settings/secrets --expect 200 --check secrets len-eq 0 --save F18.corrupted-files/list-secrets
@@ -856,7 +679,7 @@ Preconditions:
   test "$(cat "$P/settings.json")" = '{"agent_settings": 5}'
   rm "$P/settings.json"
   control-agent-server api GET /api/settings --expect 200 --check llm_api_key_is_set eq false \
-    --check agent_settings.llm.model eq "$DEFAULT_MODEL" --save F18.settings-unreadable-vs-missing/missing
+    --check agent_settings.agent_kind eq acp --save F18.settings-unreadable-vs-missing/missing
   control-agent-server api PATCH /api/settings --json '{"misc_settings_diff": {"qa_f18_missing": 1}}' --expect 200
   control-agent-server state cat home/.openhands/settings.json --check misc_settings.qa_f18_missing eq 1
   cp -p "$F18/settings.json.shape-bak" "$P/settings.json"
@@ -966,7 +789,7 @@ Preconditions:
   that do not exist; PATCH an `active_agent_profile_id` that names nothing.
   ```sh
   clear_pointers() {
-    control-agent-server api PATCH /api/settings --json '{"active_agent_profile_id": null, "active_meta_profile": null}' --expect 200 >/dev/null
+    control-agent-server api PATCH /api/settings --json '{"active_agent_profile_id": null}' --expect 200 >/dev/null
   }
   trap 'clear_pointers || true' EXIT
   control-agent-server api POST /api/agent-profiles/00000000-0000-4000-8000-0000000000f1/activate --expect 404 \
@@ -981,24 +804,6 @@ Preconditions:
   as the activate route) and stores nothing; before #5847 it answered 200 and
   stored the pointer, which also suppressed the lazy default-profile seed.
   The trap clears the pointer in case a PATCH succeeds.
-- **Dangling meta-profile pointer (`F18.dangling-pointers`).** The
-  same for `active_meta_profile`.
-  ```sh
-  clear_pointers() {
-    control-agent-server api PATCH /api/settings --json '{"active_agent_profile_id": null, "active_meta_profile": null}' --expect 200 >/dev/null
-  }
-  trap 'clear_pointers || true' EXIT
-  control-agent-server api POST /api/meta-profiles/qa-f18-no-router/activate --expect 404 \
-    --check detail eq "Meta-profile 'qa-f18-no-router' not found" --save F18.dangling-pointers/activate-meta-profile
-  control-agent-server api GET /api/settings --check active_meta_profile missing --check agent_settings.enable_classify_and_switch_llm_tool eq false
-  control-agent-server api PATCH /api/settings --json '{"active_meta_profile": "qa-f18-no-router"}' --expect 404 \
-    --check detail eq "Meta-profile 'qa-f18-no-router' not found" --save F18.dangling-pointers/meta-profile
-  control-agent-server api GET /api/settings --check active_meta_profile missing --check agent_settings.enable_classify_and_switch_llm_tool eq false
-  ```
-  The activate route and PATCH both answer 404, and the switch tool stays
-  off; before #5847 PATCH answered 200, stored the pointer and turned on
-  `enable_classify_and_switch_llm_tool` with no meta-profile behind it. The
-  trap clears the pointer in case a PATCH succeeds.
 - **Agent profile that no longer loads (`F18.secret-scope-profile-errors`).**
   Save an agent profile that scopes `QA_F18_TOKEN` (arrange), break its file
   so it no longer validates (`secret_refs` a string instead of a list), then
@@ -1168,11 +973,6 @@ Preconditions:
   key). The `update_settings` docstring ("three diffs deep-merged") and the
   `SettingsUpdateRequest` docstring ("same semantics as
   `agent_settings_diff`") both overstate this.
-- Changing `agent_kind` starts from a fresh base of the target variant that
-  keeps only `mcp_config`, `agent_context.load_memory` and
-  `verification.critic_api_key`, so a switch to ACP and back drops the LLM and
-  its key but not those. ACP settings hold only the critic key under
-  `verification` and do not list that section in the agent schema.
 - A corrupted `settings.json` (unparsable, empty, or JSON that fails
   validation) answers 409 on GET and PATCH, unlike a missing one, which
   reads as defaults. A `settings.json` whose secrets were encrypted under
@@ -1199,11 +999,6 @@ Preconditions:
   agent-profile routes (`F18.secret-scope-profile-errors`). Scoped secret
   listing and settings updates wait for profile-store locks in worker
   threads, so other requests remain responsive while those locks are held.
-- `RemoteWorkspace.clone_repos` runs `git` on the client's machine, not on
-  the server, and leaves the token in the clone's `remote.origin.url`
-  (`https://<GITHUB_TOKEN>@github.com/...`). A local stand-in therefore
-  needs a git config on the client side (`exec --env GIT_CONFIG_GLOBAL=...`);
-  the short `owner/repo` form gets `.git` appended, full URLs do not.
 - The known-bug bullets stop at their `# bug` line under `set -e`, so the
   state they change is put back by an `EXIT` trap whose commands end in
   `|| true`: a failing command inside the trap would otherwise be recorded
@@ -1214,7 +1009,7 @@ Preconditions:
   null. Use `GET /api/agent-profiles/{name}` to read ids.
 - Settings and secrets changes emit no WebSocket events and only affect
   conversations created afterwards; the second view is always another GET,
-  the file on disk, or a consumer (`RemoteWorkspace`).
+  the file on disk, or a consumer (the TypeScript client).
 - The CLI prints Fernet tokens as `<redacted:encrypted>`, and `--field`
   redacts them too; `--check` sees the real value. A recipe that feeds a
   token back adds `--unsafe-unredacted` to its `--field` read

@@ -5,7 +5,6 @@ import pytest
 from pydantic import SecretStr
 
 from openhands.sdk import LLM, AgentContext
-from openhands.sdk.agent import ACPAgent
 from openhands.sdk.conversation.request import AgentLaunchAdditions
 from openhands.sdk.launch import (
     AgentLaunchError,
@@ -18,7 +17,6 @@ from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
 from openhands.sdk.secret import StaticSecret
 from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills import Skill
-from openhands.sdk.tool import Tool
 from tests.fixtures.agents import FixtureAgent
 
 
@@ -31,26 +29,13 @@ def _settings(**kwargs) -> ResolvedLaunch:
 
 def _agent(context: AgentContext | None = None) -> FixtureAgent:
     return FixtureAgent(
-        llm=LLM(model="gpt-4o", usage_id="agent"), tools=[], agent_context=context
+        llm=LLM(model="gpt-4o", usage_id="agent"), agent_context=context
     )
-
-
-def _tool_names(launched: LaunchedAgent) -> list[str]:
-    return [tool.name for tool in launched.agent.tools]
 
 
 def test_only_finalize_builds_a_launched_agent():
     with pytest.raises(TypeError, match="finalize"):
         LaunchedAgent(agent=_agent(), profile=None)
-
-
-def test_an_acp_agent_never_gets_the_browser():
-    source = ResolvedLaunch(settings=ACPAgentSettings(acp_command=["echo"]))
-
-    launched = finalize(source, LaunchRuntime(browser_available=True))
-
-    assert isinstance(launched.agent, ACPAgent)
-    assert launched.agent.tools == []
 
 
 def test_provenance_passes_through_and_a_raw_agent_has_none():
@@ -188,15 +173,3 @@ def test_managed_secrets_are_dropped_from_the_agent_context():
     context = launched.agent.agent_context
     assert context is not None and context.secrets is not None
     assert list(context.secrets) == ["GITHUB_TOKEN"]
-
-
-def test_client_tools_are_added_once():
-    agent = _agent().model_copy(update={"tools": [Tool(name="canvas_ui")]})
-
-    launched = finalize(
-        agent,
-        LaunchRuntime(),
-        client_tools=[Tool(name="canvas_ui"), Tool(name="launch_child")],
-    )
-
-    assert _tool_names(launched) == ["canvas_ui", "launch_child"]

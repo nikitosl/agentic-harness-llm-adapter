@@ -195,11 +195,9 @@ def test_event_service_get_agent_final_response_ignores_abandoned_branch():
         conversation = Conversation(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o-mini", api_key=SecretStr("k"), usage_id="t"),
-                tools=[],
             ),
             persistence_dir=tmpdir,
             workspace=tmpdir,
-            visualizer=None,
         )
         assert isinstance(conversation, LocalConversation)
         user = MessageEvent(

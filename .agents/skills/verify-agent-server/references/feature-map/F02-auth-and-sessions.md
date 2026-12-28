@@ -58,10 +58,6 @@ Routes: `POST /api/auth/workspace-session`, `DELETE /api/auth/workspace-session`
   `/sockets/session/{conversation_id}` and `/sockets/bash-events` share one
   auth helper (`_accept_authenticated_websocket` in `sockets.py`): first frame,
   or the deprecated `?session_api_key=` / `X-Session-API-Key` header.
-- SDK: `RemoteWorkspace(host=..., api_key=...)` sends the header on every
-  request (`openhands-sdk/openhands/sdk/workspace/remote/remote_workspace_mixin.py`);
-  `RemoteConversation`'s event socket sends the first auth frame
-  (`remote_conversation.py`, `_client_loop`).
 - TypeScript client: `HttpClient` sends `X-Session-API-Key` from `apiKey`;
   `RemoteWorkspace.startWorkspaceSession(conversationId)` and
   `deleteWorkspaceSession()` call the two routes with

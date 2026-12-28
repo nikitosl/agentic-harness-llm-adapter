@@ -826,11 +826,7 @@ class TestEndToEndOverLifespan:
             resp = client.post(
                 "/api/conversations",
                 json={
-                    "agent": {
-                        "kind": "Agent",
-                        "llm": {"model": "test", "api_key": "sk-init-path"},
-                        "tools": [],
-                    },
+                    "agent": {"kind": "ACPAgent", "acp_command": ["echo", "test"]},
                     "workspace": {"working_dir": str(workspace)},
                 },
             )

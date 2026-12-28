@@ -6,8 +6,8 @@ from openhands.sdk.hooks.config import HookConfig
 from openhands.sdk.hooks.manager import HookManager
 from openhands.sdk.hooks.types import HookDecision
 from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.testing import TestLLM
 from tests.command_utils import python_command, sleep_command, touch_command
+from tests.fixtures.test_llm import TestLLM
 
 
 class TestHookManager:

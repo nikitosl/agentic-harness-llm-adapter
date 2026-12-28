@@ -260,13 +260,12 @@ class AgentBase(DiscriminatedUnionMixin, ABC):
         yield from _walk(self)
 
     def ask_agent(self, question: str) -> str | None:  # noqa: ARG002
-        """Optional override for stateless question answering.
+        """Answer a stateless side question, if the agent can.
 
-        Subclasses (e.g. ACPAgent) may override this to provide their own
-        implementation of ask_agent that bypasses the default LLM-based path.
+        Subclasses (e.g. ACPAgent) override this.
 
         Returns:
-            Response string, or ``None`` to use the default LLM-based approach.
+            Response string, or ``None`` when the agent cannot answer.
         """
         return None
 

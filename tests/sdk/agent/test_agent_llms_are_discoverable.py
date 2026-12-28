@@ -1,7 +1,6 @@
 from pydantic import Field
 
-from openhands.sdk import LLM, LLMSummarizingCondenser
-from openhands.sdk.llm.router import MultimodalRouter
+from openhands.sdk import LLM
 from tests.fixtures.agents import FixtureAgent
 
 
@@ -28,33 +27,10 @@ def test_automatic_llm_discovery():
     assert check_usage_id_exists(llm_usage_id, llms)
 
 
-def test_automatic_llm_discovery_for_multiple_llms():
-    llm_usage_id = "main-agent"
-    condenser_usage_id = "condenser"
-
-    condenser = LLMSummarizingCondenser(
-        llm=LLM(model="test-model", usage_id=condenser_usage_id)
-    )
-
-    agent = FixtureAgent(
-        llm=LLM(model="test-model", usage_id=llm_usage_id), condenser=condenser
-    )
-
-    llms = list(agent.get_all_llms())
-    assert len(llms) == 2
-    assert check_usage_id_exists(llm_usage_id, llms)
-    assert check_usage_id_exists(condenser_usage_id, llms)
-
-
 def test_automatic_llm_discovery_for_custom_agent_with_duplicates():
     llm_usage_id = "main-agent"
     router_usage_id = "secondary_llm"
     router_usage_id_2 = "tertiary_llm"
-    condenser_usage_id = "condenser"
-
-    condenser = LLMSummarizingCondenser(
-        llm=LLM(model="test-model", usage_id=condenser_usage_id)
-    )
 
     agent_llm = LLM(model="test-model", usage_id=llm_usage_id)
     router_llm = LLM(model="test-model", usage_id=router_usage_id)
@@ -62,43 +38,14 @@ def test_automatic_llm_discovery_for_custom_agent_with_duplicates():
 
     agent = CustomAgentWithRouters(
         llm=agent_llm,
-        condenser=condenser,
         model_routers=[agent_llm, router_llm, router_llm_2],
     )
 
     llms = list(agent.get_all_llms())
-    assert len(llms) == 4
+    assert len(llms) == 3
     assert check_usage_id_exists(llm_usage_id, llms)
     assert check_usage_id_exists(router_usage_id, llms)
     assert check_usage_id_exists(router_usage_id_2, llms)
-    assert check_usage_id_exists(condenser_usage_id, llms)
-
-
-def test_automatic_llm_discovery_with_multimodal_router():
-    """Test that LLMs inside a MultimodalRouter are discovered correctly."""
-    primary_usage_id = "primary-llm"
-    secondary_usage_id = "secondary-llm"
-
-    # Create LLMs for the router
-    primary_llm = LLM(model="test-primary-model", usage_id=primary_usage_id)
-    secondary_llm = LLM(model="test-secondary-model", usage_id=secondary_usage_id)
-
-    # Create MultimodalRouter with the LLMs
-    multimodal_router = MultimodalRouter(
-        usage_id="multimodal-router",
-        llms_for_routing={"primary": primary_llm, "secondary": secondary_llm},
-    )
-
-    # Create agent with the router
-    agent = FixtureAgent(llm=multimodal_router)
-
-    # Get all LLMs and verify they are discovered
-    llms = list(agent.get_all_llms())
-
-    # Only the raw LLMs inside the router should be found (not the router itself)
-    assert len(llms) == 2
-    assert check_usage_id_exists(primary_usage_id, llms)
-    assert check_usage_id_exists(secondary_usage_id, llms)
 
 
 def test_automatic_llm_discovery_with_llm_as_base_class():

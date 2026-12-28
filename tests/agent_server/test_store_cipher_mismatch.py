@@ -28,7 +28,7 @@ from openhands.sdk.utils.cipher import Cipher
 
 KEY_A = "qa-cipher-key-a"
 KEY_B = "qa-cipher-key-b"
-LLM_KEY = "sk-test-original"
+MCP_TOKEN = "ghp-test-original"
 SECRET_VALUE = "token-original"
 
 
@@ -52,12 +52,23 @@ def _apply(
 
 
 def _seed(persistence_dir: Path) -> tuple[bytes, bytes]:
-    """Store an LLM key and a custom secret under KEY_A; return the raw files."""
+    """Store an MCP server token and a custom secret under KEY_A; return the
+    raw files."""
     cipher = Cipher(KEY_A)
     settings_store = FileSettingsStore(persistence_dir, cipher=cipher)
     settings_store.update(
         lambda s: _apply(
-            s, {"agent_settings_diff": {"verification": {"critic_api_key": LLM_KEY}}}
+            s,
+            {
+                "agent_settings_diff": {
+                    "mcp_config": {
+                        "github": {
+                            "command": "uvx",
+                            "env": {"GITHUB_TOKEN": MCP_TOKEN},
+                        }
+                    }
+                }
+            },
         )
     )
     secrets_store = FileSecretsStore(persistence_dir, cipher=cipher)
@@ -68,15 +79,20 @@ def _seed(persistence_dir: Path) -> tuple[bytes, bytes]:
     )
 
 
+def _mcp_token(settings: PersistedSettings) -> SecretStr | None:
+    assert isinstance(settings.agent_settings, ACPAgentSettings)
+    env = settings.agent_settings.mcp_config["github"].env or {}
+    return env.get("GITHUB_TOKEN")
+
+
 def _assert_original_key_reads_back(persistence_dir: Path) -> None:
     cipher = Cipher(KEY_A)
     settings = FileSettingsStore(persistence_dir, cipher=cipher).load()
     assert settings is not None
-    assert isinstance(settings.agent_settings, ACPAgentSettings)
-    credential = settings.agent_settings.verification.critic_api_key
+    credential = _mcp_token(settings)
     assert credential is not None
     assert isinstance(credential, SecretStr)
-    assert credential.get_secret_value() == LLM_KEY
+    assert credential.get_secret_value() == MCP_TOKEN
     secrets_store = FileSecretsStore(persistence_dir, cipher=cipher)
     assert secrets_store.get_secret("QA_TOKEN") == SECRET_VALUE
 
@@ -118,8 +134,7 @@ def test_reads_stay_lenient_under_wrong_cipher(persistence_dir):
 
     settings = FileSettingsStore(persistence_dir, cipher=cipher).load()
     assert settings is not None
-    assert isinstance(settings.agent_settings, ACPAgentSettings)
-    assert settings.agent_settings.verification.critic_api_key is None
+    assert _mcp_token(settings) is None
     secrets_store = FileSecretsStore(persistence_dir, cipher=cipher)
     assert secrets_store.load() is not None
     assert secrets_store.get_secret("QA_TOKEN") is None
@@ -167,10 +182,9 @@ def _assert_readable_with(persistence_dir: Path, cipher: Cipher) -> None:
     """Every stored value loads strictly (no ``None``) under ``cipher``."""
     settings = FileSettingsStore(persistence_dir, cipher=cipher).load(strict=True)
     assert settings is not None
-    assert isinstance(settings.agent_settings, ACPAgentSettings)
-    credential = settings.agent_settings.verification.critic_api_key
+    credential = _mcp_token(settings)
     assert isinstance(credential, SecretStr)
-    assert credential.get_secret_value() == LLM_KEY
+    assert credential.get_secret_value() == MCP_TOKEN
     secrets = FileSecretsStore(persistence_dir, cipher=cipher).load(strict=True)
     assert secrets is not None
     secret = secrets.custom_secrets["QA_TOKEN"].secret
@@ -203,8 +217,7 @@ def test_rotation_keeps_values_readable_and_reencrypts_on_save(persistence_dir):
     # ... and the old key alone can no longer read anything.
     old = FileSettingsStore(persistence_dir, cipher=Cipher(KEY_A)).load()
     assert old is not None
-    assert isinstance(old.agent_settings, ACPAgentSettings)
-    assert old.agent_settings.verification.critic_api_key is None
+    assert _mcp_token(old) is None
 
 
 def test_reencrypt_rewrites_only_stale_files(persistence_dir):

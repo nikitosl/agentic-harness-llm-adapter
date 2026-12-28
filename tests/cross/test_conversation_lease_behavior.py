@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 from litellm.types.utils import ChatCompletionMessageToolCall, Function
+from pydantic import Field
 
 from openhands.agent_server.conversation_lease import (
     LEASE_FILE_NAME,
@@ -13,7 +14,6 @@ from openhands.agent_server.conversation_lease import (
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.models import StartConversationRequest
 from openhands.sdk import LLM
-from openhands.sdk.context.view import View, get_observation_dispositions
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import (
     ActionEvent,
@@ -25,18 +25,23 @@ from openhands.sdk.event import (
 )
 from openhands.sdk.event.error_classification import FailureKind
 from openhands.sdk.llm import Message, MessageToolCall, TextContent
-from openhands.sdk.security.confirmation_policy import NeverConfirm
-from openhands.sdk.security.risk import SecurityRisk
+from openhands.sdk.tool import Action, Observation
 from openhands.sdk.workspace import LocalWorkspace
-from openhands.tools.terminal.definition import TerminalAction, TerminalObservation
 from tests.fixtures.agents import FixtureAgent
+
+
+class LeaseTerminalAction(Action):
+    command: str = Field(description="Shell command")
+
+
+class LeaseTerminalObservation(Observation):
+    pass
 
 
 def _request(workspace_dir: Path) -> StartConversationRequest:
     return StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
 
@@ -53,23 +58,18 @@ def _create_running_terminal_action(tool_call_id: str = "call_1") -> ActionEvent
     )
     return ActionEvent(
         thought=[TextContent(text="run sleep")],
-        action=TerminalAction(command="sleep 30"),
+        action=LeaseTerminalAction(command="sleep 30"),
         tool_name="terminal",
         tool_call_id=tool_call_id,
         tool_call=tool_call,
         llm_response_id="response_1",
-        security_risk=SecurityRisk.LOW,
         summary="run sleep",
     )
 
 
 def _terminal_observation(action: ActionEvent, text: str = "done") -> ObservationEvent:
     return ObservationEvent(
-        observation=TerminalObservation.from_text(
-            text,
-            command="sleep 30",
-            exit_code=0,
-        ),
+        observation=LeaseTerminalObservation.from_text(text),
         action_id=action.id,
         tool_name="terminal",
         tool_call_id=action.tool_call_id,
@@ -176,12 +176,11 @@ async def test_crash_recovery_error_is_on_active_branch_for_next_turn(tmp_path):
     3. Let a second service take over the expired lease and synthesize the
        crash-recovery AgentErrorEvent.
     4. Append a real follow-up user message, like the Iterate watchdog does.
-    5. Build the view's manipulation indices, the same operation the
-       summarizing condenser performs before the next LLM turn.
+    5. Walk the active branch from the new HEAD.
 
-    The current implementation writes the recovery error as a sibling of the
-    action (both parented to the stale HEAD), so the active branch contains a
-    tool result without its tool call and manipulation_indices raises KeyError.
+    The recovery error must be parented to the action, not to the stale HEAD;
+    otherwise the action and its result are siblings and the active branch
+    holds a tool result without its tool call.
     """
     conversations_dir = tmp_path / "conversations"
     workspace_dir = tmp_path / "workspace"
@@ -198,7 +197,7 @@ async def test_crash_recovery_error_is_on_active_branch_for_next_turn(tmp_path):
 
         # Establish a realistic active branch before the in-flight action.
         system_prompt = SystemPromptEvent(
-            system_prompt=TextContent(text="You are a coding agent."), tools=[]
+            system_prompt=TextContent(text="You are a coding agent.")
         )
         conversation._on_event(system_prompt)
         user_message = MessageEvent(
@@ -229,7 +228,7 @@ async def test_crash_recovery_error_is_on_active_branch_for_next_turn(tmp_path):
         ) as secondary:
             assert secondary._event_services is not None
             recovered = secondary._event_services[conversation_info.id]
-            recovered_state = await recovered.get_state()
+            await recovered.get_state()
 
             disk_events = _load_disk_events(conversation_dir)
             recovery_error = next(
@@ -250,22 +249,25 @@ async def test_crash_recovery_error_is_on_active_branch_for_next_turn(tmp_path):
                 run=False,
             )
 
-            late_result = _terminal_observation(running_action, "late completion")
-            recovered.get_conversation()._on_event(late_result)
-            event_files = list((conversation_dir / "events").glob("event-*.json"))
-            original_bytes = {path: path.read_bytes() for path in event_files}
             disk_events = _load_disk_events(conversation_dir)
+            by_id = {event.id: event for event in disk_events}
+            assert recovery_error.parent_id == running_action.id
 
-            dispositions = get_observation_dispositions(disk_events)
-
-            assert len(dispositions) == 1
-            assert dispositions[0].canonical_event_id == recovery_error.id
-            assert dispositions[0].out_of_view_event_ids == (late_result.id,)
-            view_ids = {event.id for event in View.from_events(disk_events).events}
-            assert recovery_error.id in view_ids
-            assert late_result.id not in view_ids
-            assert {path: path.read_bytes() for path in event_files} == original_bytes
-
-            # Must not raise: the next turn/condenser needs a valid tool-call
-            # boundary in the active branch.
-            recovered_state.view.manipulation_indices
+            # The branch from the follow-up message back to the root keeps the
+            # tool call and its recovery result together. (Walk from the
+            # follow-up, not HEAD: background title generation may append later.)
+            follow_up = next(
+                event
+                for event in disk_events
+                if isinstance(event, MessageEvent)
+                and event.source == "user"
+                and event.id != user_message.id
+            )
+            branch: list[str] = []
+            event_id: str | None = follow_up.id
+            while event_id in by_id:
+                branch.append(event_id)
+                event_id = by_id[event_id].parent_id
+            assert recovery_error.id in branch
+            assert running_action.id in branch
+            assert branch.index(recovery_error.id) < branch.index(running_action.id)

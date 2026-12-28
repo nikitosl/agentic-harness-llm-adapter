@@ -74,7 +74,7 @@ def finalize(
     itself.
 
     ``acp_elicitation`` lets an ACP agent ask the person questions through
-    form elicitations; an OpenHands agent ignores it.
+    form elicitations.
 
     """
     if isinstance(source, ResolvedLaunch):

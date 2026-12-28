@@ -3,18 +3,14 @@
 Pure data types -- no I/O -- so they unit-test in isolation.
 """
 
-import sys
-from collections.abc import Mapping
 from enum import StrEnum
-from types import MappingProxyType
 from typing import NamedTuple, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 
 __all__ = [
     "CacheTier",
-    "Platform",
     "PromptBlocks",
     "PromptContext",
     "PromptSection",
@@ -29,25 +25,6 @@ class CacheTier(StrEnum):
 
     STATIC = "static"
     DYNAMIC = "dynamic"
-
-
-class Platform(StrEnum):
-    """Host platform, derived from :data:`sys.platform`."""
-
-    WINDOWS = "windows"
-    MACOS = "macos"
-    LINUX = "linux"
-    OTHER = "other"
-
-    @classmethod
-    def current(cls) -> "Platform":
-        if sys.platform == "win32":
-            return cls.WINDOWS
-        if sys.platform == "darwin":
-            return cls.MACOS
-        if sys.platform.startswith("linux"):
-            return cls.LINUX
-        return cls.OTHER
 
 
 class SecretInfo(NamedTuple):
@@ -66,25 +43,12 @@ class SecretInfo(NamedTuple):
 
 
 class PromptContext(BaseModel):
-    """Frozen snapshot of everything that shapes a system prompt.
-
-    ``template_kwargs`` is the resolved kwarg dict for the static, cache-stable
-    block; the other fields snapshot per-conversation signals. ``model_family`` /
-    ``cli_mode`` are typed views over ``template_kwargs``.
-    """
+    """Frozen snapshot of the per-conversation signals that shape the context
+    block."""
 
     model_config = ConfigDict(frozen=True)
 
-    template_kwargs: Mapping[str, object] = Field(
-        default_factory=dict, validate_default=True
-    )
-    tool_names: tuple[str, ...] = Field(default_factory=tuple)
-    tool_guidance: tuple[str, ...] = Field(default_factory=tuple)
-    platform: Platform = Field(default_factory=Platform.current)
-    working_dir: str | None = None
     now: str | None = None
-    skill_names: tuple[str, ...] = Field(default_factory=tuple)
-    secret_names: tuple[str, ...] = Field(default_factory=tuple)
     # Resolved dynamic-tier data (skills gated + secrets merged before assembly),
     # consumed by the dynamic sections. ``repo_skills`` is (name, content) pairs;
     # ``secret_infos`` carries name, description, scope, and scope_description.
@@ -93,29 +57,6 @@ class PromptContext(BaseModel):
     custom_suffix: str | None = None
     memory_context: str | None = None
     secret_infos: tuple[SecretInfo, ...] = Field(default_factory=tuple)
-
-    @field_validator("template_kwargs", mode="after")
-    @classmethod
-    def _freeze_template_kwargs(
-        cls, value: Mapping[str, object]
-    ) -> Mapping[str, object]:
-        # frozen=True blocks attribute reassignment but not nested mutation;
-        # store a read-only copy so the snapshot and its views cannot drift.
-        return MappingProxyType(dict(value))
-
-    @property
-    def model_family(self) -> str | None:
-        value = self.template_kwargs.get("model_family")
-        return value if isinstance(value, str) else None
-
-    @property
-    def cli_mode(self) -> bool:
-        return bool(self.template_kwargs.get("cli_mode", False))
-
-    @property
-    def persona(self) -> str | None:
-        value = self.template_kwargs.get("persona")
-        return value if isinstance(value, str) and value.strip() else None
 
 
 @runtime_checkable

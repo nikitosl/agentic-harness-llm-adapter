@@ -20,7 +20,6 @@ def test_events_to_messages_system_prompt_blocks(dynamic_context, expected_block
     system_event = SystemPromptEvent(
         source="agent",
         system_prompt=TextContent(text="You are a helpful assistant."),
-        tools=[],
         dynamic_context=dynamic_context,
     )
 

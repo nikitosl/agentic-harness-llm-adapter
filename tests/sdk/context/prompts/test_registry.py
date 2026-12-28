@@ -102,19 +102,19 @@ def test_render_output_is_stripped() -> None:
 def test_build_threads_ctx_to_sections() -> None:
     """guard and render receive the ctx passed to build()."""
 
-    class _CliGated:
-        name = "cli"
+    class _SuffixGated:
+        name = "suffix"
         cache_tier = CacheTier.STATIC
 
         def guard(self, ctx: PromptContext) -> bool:
-            return ctx.cli_mode
+            return ctx.custom_suffix is not None
 
         def render(self, ctx: PromptContext) -> str | None:
-            return "CLI"
+            return ctx.custom_suffix
 
     reg = PromptRegistry()
-    reg.register(_CliGated())
-    on = PromptContext(template_kwargs={"cli_mode": True})
-    off = PromptContext(template_kwargs={"cli_mode": False})
-    assert reg.build(on).static == "CLI"
+    reg.register(_SuffixGated())
+    on = PromptContext(custom_suffix="SUFFIX")
+    off = PromptContext()
+    assert reg.build(on).static == "SUFFIX"
     assert reg.build(off).static == ""

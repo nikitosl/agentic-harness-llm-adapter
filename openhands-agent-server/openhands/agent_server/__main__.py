@@ -312,7 +312,6 @@ def main() -> None:
         reload_includes=[
             "openhands-agent-server",
             "openhands-sdk",
-            "openhands-tools",
         ],
         log_level=log_level,
         log_config=LOGGING_CONFIG,

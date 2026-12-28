@@ -94,7 +94,6 @@ async def svc(tmp_path):
             ),
             agent=FixtureAgent(
                 llm=LLM(usage_id="t", model="test-model", api_key=SecretStr("k")),
-                tools=[],
             ),
             conversations_dir=tmp_path / "conversations",
         )

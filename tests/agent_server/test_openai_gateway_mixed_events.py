@@ -235,9 +235,7 @@ async def test_cancelled_new_gateway_lookup_allows_next_direct_event(
             gateway._run_agent(
                 start_request=StartConversationRequest(
                     conversation_id=conversation_id,
-                    agent=FixtureAgent(
-                        llm=LLM(model="gpt-4o", usage_id="test"), tools=[]
-                    ),
+                    agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test")),
                     workspace=LocalWorkspace(working_dir=str(tmp_path)),
                     autotitle=False,
                 ),

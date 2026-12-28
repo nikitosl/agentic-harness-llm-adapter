@@ -125,7 +125,7 @@ def managed_llm(recovery_provider):
         retry_max_wait=0,
         timeout=5,
     )
-    assert register_managed_llm_key_refresh(FixtureAgent(llm=llm, tools=[])) == 1
+    assert register_managed_llm_key_refresh(FixtureAgent(llm=llm)) == 1
     return llm
 
 

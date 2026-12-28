@@ -58,7 +58,6 @@ def _make_conversation_with_skills(skills: list[Skill]) -> ConversationInfo:
         id=uuid4(),
         agent=FixtureAgent(
             llm=LLM(model="gpt-4o", api_key=SecretStr("k"), usage_id="test-llm"),
-            tools=[],
             agent_context=AgentContext(skills=skills),
         ),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
@@ -124,7 +123,6 @@ class TestTrimHelper:
             id=uuid4(),
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", api_key=SecretStr("k"), usage_id="t"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir="/tmp/test"),
             execution_status=ConversationExecutionStatus.IDLE,

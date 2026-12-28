@@ -6,13 +6,10 @@ The registry's full static and dynamic output is pinned byte-for-byte by
 """
 
 from datetime import UTC, datetime
-from pathlib import Path
-
-import pytest
 
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.context.prompts.presets import create_registry
-from openhands.sdk.context.prompts.section import Platform, PromptContext, SecretInfo
+from openhands.sdk.context.prompts.section import PromptContext, SecretInfo
 from openhands.sdk.context.prompts.sections.dynamic import (
     AvailableSkillsSection,
     CustomSecretsSection,
@@ -21,150 +18,7 @@ from openhands.sdk.context.prompts.sections.dynamic import (
     MemoryContextSection,
     RepoContextSection,
 )
-from openhands.sdk.context.prompts.sections.static import (
-    EfficiencySection,
-    MemorySection,
-    ModelSpecificSection,
-    RoleSection,
-    SecurityRiskAssessmentSection,
-    SecuritySection,
-    SoulSection,
-)
 from openhands.sdk.skills import KeywordTrigger, Skill
-from openhands.sdk.utils.path import to_posix_path
-
-from .test_prompt_snapshot import FAMILY_MODELS
-
-
-def test_default_registry_is_all_static() -> None:
-    # With no dynamic data in the context, every dynamic section guards off, so the
-    # dynamic block is empty.
-    ctx = _ctx(
-        security_policy_filename="security_policy.j2",
-        llm_security_analyzer=True,
-        model_family="anthropic_claude",
-        cli_mode=True,
-    )
-    blocks = create_registry().build(ctx)
-    assert blocks.dynamic is None
-    assert blocks.static.startswith("<SOUL>\nYou are OpenHands agent")
-    assert "<IMPORTANT>" in blocks.static
-
-
-# --- per-section unit tests (no Agent, no Jinja environment) -------------------
-
-
-def _ctx(
-    platform: Platform = Platform.LINUX, **template_kwargs: object
-) -> PromptContext:
-    return PromptContext(template_kwargs=template_kwargs, platform=platform)
-
-
-def test_static_text_section_renders_and_is_unguarded() -> None:
-    out = RoleSection().render(_ctx())
-    assert out is not None
-    assert out.startswith("<ROLE>")
-    assert out.endswith("</ROLE>")
-    assert RoleSection().guard(_ctx()) is True
-
-
-def test_soul_section_renders_custom_and_defaults() -> None:
-    section = SoulSection()
-    # Always emitted, like the template; falls back to the built-in identity.
-    assert section.guard(_ctx()) is True
-    default = section.render(_ctx())
-    assert default == (
-        "<SOUL>\nYou are OpenHands agent, a helpful AI assistant that can"
-        " interact with a computer to solve tasks.\n</SOUL>"
-    )
-    custom = section.render(_ctx(soul_content="You are a tiny cat agent."))
-    assert custom == "<SOUL>\nYou are a tiny cat agent.\n</SOUL>"
-
-
-def test_refine_swaps_shell_term_on_windows_only() -> None:
-    posix = EfficiencySection().render(_ctx(platform=Platform.LINUX)) or ""
-    windows = EfficiencySection().render(_ctx(platform=Platform.WINDOWS)) or ""
-    assert "bash" in posix and "powershell" not in posix
-    assert "powershell" in windows and "bash" not in windows
-
-
-def test_security_section_guarded_on_policy_filename() -> None:
-    assert SecuritySection().guard(_ctx(security_policy_filename="security_policy.j2"))
-    assert not SecuritySection().guard(_ctx(security_policy_filename=""))
-    assert not SecuritySection().guard(_ctx())
-
-
-def test_security_risk_assessment_branches_on_cli_mode() -> None:
-    section = SecurityRiskAssessmentSection()
-    cli = section.render(_ctx(cli_mode=True)) or ""
-    sandbox = section.render(_ctx(cli_mode=False)) or ""
-    assert "Safe, read-only actions." in cli
-    assert "Read-only actions inside sandbox." in sandbox
-    # Unset cli_mode matches the template default(true) -> CLI branch.
-    assert section.render(_ctx()) == cli
-
-
-def test_security_risk_assessment_guarded_on_analyzer() -> None:
-    assert SecurityRiskAssessmentSection().guard(_ctx(llm_security_analyzer=True))
-    assert not SecurityRiskAssessmentSection().guard(_ctx())
-
-
-def test_memory_section_body_switches_on_memory_enabled(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    section = MemorySection()
-    assert section.guard(_ctx()) is True
-    default = section.render(_ctx()) or ""
-    assert "Use `AGENTS.md` under the repository root" in default
-    assert ".openhands/memory/" not in default
-
-    # Without OH_PERSISTENCE_DIR the user-tier bullet stays a literal tilde so
-    # the static block leaks no per-user home path (cache-shared, machine
-    # independent). The path is inlined here, not in a separate dynamic section.
-    monkeypatch.delenv("OH_PERSISTENCE_DIR", raising=False)
-    enabled = section.render(_ctx(memory_enabled=True)) or ""
-    assert "persistent memory that survives across sessions" in enabled
-    assert "`.openhands/memory/`" in enabled
-    assert "<MEMORY_CONTEXT>" in enabled
-    assert "`~/.openhands/memory/`" in enabled
-    assert "<MEMORY_LOCATIONS>" not in enabled
-
-
-def test_memory_section_names_persistence_dir_when_set(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """When OH_PERSISTENCE_DIR is set the user-tier bullet points at its
-    resolved ``<base>/memory/`` directory (matching load_memory's read path),
-    not the ephemeral ``~/.openhands`` home."""
-    monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path / "persistent"))
-    enabled = MemorySection().render(_ctx(memory_enabled=True)) or ""
-    # Slash-separated on every platform, so the agent never sees a mixed path.
-    expected = to_posix_path(tmp_path / "persistent" / "memory")
-    assert f"`{expected}/`" in enabled
-    assert "~/.openhands/memory/" not in enabled
-
-
-def test_model_specific_selects_family_and_variant() -> None:
-    section = ModelSpecificSection()
-    anthropic = section.render(_ctx(model_family="anthropic_claude")) or ""
-    gemini = section.render(_ctx(model_family="google_gemini")) or ""
-    gpt5 = section.render(_ctx(model_family="openai_gpt", model_variant="gpt-5")) or ""
-    assert (
-        anthropic.startswith("<IMPORTANT>")
-        and "follow the instructions exactly" in anthropic
-    )
-    assert "too proactive" in gemini
-    assert "Communicate with the user" in gpt5
-
-
-def test_model_specific_omitted_without_matching_body() -> None:
-    section = ModelSpecificSection()
-    assert section.guard(_ctx()) is False  # no model family resolved
-    # Family resolved but no model_specific body -> nothing to add.
-    assert section.render(_ctx(model_family="meta_llama")) is None
-
-
-# --- dynamic tier: per-section unit tests ---------------------------------------
 
 
 def test_datetime_section() -> None:
@@ -379,8 +233,7 @@ def test_suffix_lists_triggered_skills_as_available_skills() -> None:
         current_datetime="2025-01-01T00:00:00+00:00",
     )
     suffix = (
-        agent_context.get_system_message_suffix(llm_model=FAMILY_MODELS["anthropic"])
-        or ""
+        agent_context.get_system_message_suffix(llm_model="claude-sonnet-5-5") or ""
     )
     assert "<SKILLS>" in suffix
     assert "<name>pdf-tools</name>" in suffix

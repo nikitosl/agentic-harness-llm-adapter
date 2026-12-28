@@ -583,7 +583,7 @@ class TestLiteralValues:
         """The conversation merge uses model_copy, on the server and its agent."""
         server = load_one(plugin_dir, data_root, {"type": "stdio", "command": "echo"})
         assert server is not None
-        agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[])
+        agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test"))
 
         copied = agent.model_copy(update={"mcp_config": {"s": server}})
 
@@ -854,7 +854,7 @@ def test_load_plugins_does_not_expand_package_servers(
             },
         },
     )
-    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test"), tools=[])
+    agent = FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test"))
 
     updated, _ = load_plugins(
         [PluginSource(source=str(plugin_dir))], agent, get_secret={}.get

@@ -287,7 +287,7 @@ def _conversation(tmp_path: Path, **kwargs: object) -> LocalConversation:
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)
     agent = kwargs.pop("agent", None) or FixtureAgent(
-        llm=LLM(model="test/model", api_key=SecretStr("test-key")), tools=[]
+        llm=LLM(model="test/model", api_key=SecretStr("test-key"))
     )
     return LocalConversation(
         agent=agent,  # type: ignore[arg-type]
@@ -341,7 +341,6 @@ def test_conversation_plugin_source_is_encoded_like_strict_fetch(tmp_path: Path)
 def test_conversation_marketplace_sources_are_encoded(tmp_path: Path):
     agent = FixtureAgent(
         llm=LLM(model="test/model", api_key=SecretStr("test-key")),
-        tools=[],
         agent_context=AgentContext(
             registered_marketplaces=[
                 MarketplaceRegistration(

@@ -423,7 +423,7 @@ async def test_pending_binding_is_ignored_for_regular_agent(tmp_path) -> None:
     conversation_id = uuid4()
     request = StartConversationRequest(
         conversation_id=conversation_id,
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=tmp_path / "workspace"),
         secrets={"CODEX_AUTH_JSON": StaticSecret(value=SecretStr("own-copy"))},
     )
@@ -751,7 +751,9 @@ async def test_late_binding_scrubs_open_uninitialized_conversation(tmp_path) -> 
         assert "context-copy" not in durable
 
         assert event_service._conversation is not None
-        event_service._conversation.agent._initialized = True
+        agent = event_service._conversation.agent
+        assert isinstance(agent, ACPAgent)
+        agent._initialized = True
         replacement = HttpVersionedCredentialBinding(
             "https://app.test/api/credential",
             {
@@ -863,7 +865,9 @@ async def test_first_binding_after_acp_initialization_is_rejected(tmp_path) -> N
         event_service = await service.get_event_service(info.id)
         assert event_service is not None
         assert event_service._conversation is not None
-        event_service._conversation.agent._initialized = True
+        agent = event_service._conversation.agent
+        assert isinstance(agent, ACPAgent)
+        agent._initialized = True
 
         with pytest.raises(CredentialBindingActivationTooLate):
             await service.activate_credential_binding(

@@ -27,7 +27,7 @@ Examples: none.
 Preconditions:
 - `uv sync --dev` has run; `control-sdk` is on `PATH` (`export PATH="$PWD/.agents/skills/verify-sdk/scripts:$PATH"`). `sdk-map run` does both.
 
-The programs under `programs/S06/` record every scripted LLM call (`recorder.py`, a `TestLLM` subclass), so checks read the exact system blocks and user messages the SDK sent. They still drive the retired built-in agent (`Agent`, `openhands.sdk.testing.TestLLM`) and must be rewritten around `ACPAgent` (for example with `programs/S21/fake_acp.py`) before these recipes can pass.
+The programs under `programs/S06/` record every scripted LLM call (`recorder.py`, a `TestLLM` subclass), so checks read the exact system blocks and user messages the SDK sent. All of them except `S06/context_block` still drive the retired built-in agent (`Agent`, `openhands.sdk.testing.TestLLM`) and must be rewritten around `ACPAgent` (for example with `programs/S21/fake_acp.py`) before these recipes can pass.
 
 - **What the model is sent from an `AgentContext` (`S06.context-suffixes`, `S06.context-skills`, `S06.context-secrets`, `S06.context-datetime`).** A conversation whose context has an always-on skill, a keyword skill, a disabled skill, both suffixes, two secrets and a fixed date runs three scripted turns: the keyword (in another case), the keyword again, and a plain message.
   ```sh
@@ -59,7 +59,8 @@ The programs under `programs/S06/` record every scripted LLM call (`recorder.py`
     --check datetime_in_prompt eq true --check datetime_last eq true --check suffix_before_secrets eq true \
     --check claude_vendor_for_claude eq true --check gemini_vendor_for_claude eq false \
     --check claude_vendor_for_gpt eq false \
-    --check memory_header_names_dir eq true --check memory_in_context_dump eq false
+    --check memory_header_names_dir eq true --check memory_on_context eq true \
+    --check memory_in_context_dump eq false
   ```
 - **Persistent memory (`S06.memory-load`).** User and project `MEMORY.md` indexes (and a daily log) are written to disk; conversations with `AgentContext(load_memory=True)` start over them, then over an oversized user index, then over an empty project index and an unreadable user index.
   ```sh

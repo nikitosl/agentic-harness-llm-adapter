@@ -48,6 +48,8 @@ user_memory = paths["openhands"] / "memory"
 user_memory.mkdir(parents=True, exist_ok=True)
 (user_memory / "MEMORY.md").write_text("- prefers ruff\n")
 loaded = load_memory(paths["workspace"]) or ""
+# The loaded memory rides on the context but must not be serialized with it.
+with_memory = context.model_copy(update={"memory_context": loaded})
 
 emit(
     {
@@ -66,6 +68,7 @@ emit(
         "memory_header_names_dir": loaded.startswith(
             f"# User memory ({user_memory / 'MEMORY.md'})"
         ),
-        "memory_in_context_dump": "prefers ruff" in context.model_dump_json(),
+        "memory_on_context": "prefers ruff" in (with_memory.memory_context or ""),
+        "memory_in_context_dump": "prefers ruff" in with_memory.model_dump_json(),
     }
 )

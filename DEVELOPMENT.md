@@ -53,17 +53,9 @@ For questions, join our [Slack community](https://openhands.dev/joinslack).
 **Every LLM request built in this repository must place a `system` message before
 the first `user` message.**
 
-The canonical enforcement lives in `Agent.init_state()`
-(`openhands-sdk/openhands/sdk/agent/agent.py`): it guarantees the `SystemPromptEvent`
-sits at the head of the event stream (index 0/1) and raises `AssertionError` if a user
-`MessageEvent` appears before it. `LLMConvertibleEvent.events_to_messages()`
-(`openhands-sdk/openhands/sdk/event/base.py`) projects the event stream to messages in
-order, preserving the system lead-in on the main agent loop.
-
-This applies to **all** standalone LLM calls, not just the agent loop: goal judges,
-agent-server profile pre-flight pings, title generation, cleanup prompts, and hook
-prompts. Each must begin
-its message list with a `system` role.
+This applies to every standalone LLM call: goal judges, agent-server profile pre-flight
+pings, title generation, cleanup prompts, and hook prompts. Each must begin its message
+list with a `system` role.
 
 ### Why it matters
 

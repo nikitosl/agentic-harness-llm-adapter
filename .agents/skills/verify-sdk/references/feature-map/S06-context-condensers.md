@@ -20,14 +20,14 @@ Examples: none.
 ## How to get to it (agent POV)
 
 - `ACPAgent(acp_command=..., agent_context=AgentContext(...))` with `skills`, `system_message_suffix`, `user_message_suffix`, `secrets`, `current_datetime`, `disabled_skills`, `load_user_skills`, `load_public_skills`, `load_project_skills`, `load_memory`: `S06.context-*`, `S06.memory-*`. `AgentContext.get_system_message_suffix(...)` and `to_acp_prompt_context(...)` return the rendered text.
-- `from openhands.sdk.context.prompts.presets import create_registry, PromptPreset`; `create_registry(PromptPreset.PLANNING).build(ctx)` returns the static and dynamic blocks: `S06.system-prompt-*`. Files: `~/.openhands/memory/MEMORY.md` and `<workspace>/.openhands/memory/MEMORY.md` (`S06.memory-load`). `OH_PERSISTENCE_DIR` replaces `~/.openhands`.
+- `from openhands.sdk.context.prompts.presets import create_registry`; `create_registry().build(PromptContext(...)).dynamic` returns the context block: `S06.system-prompt-*`. Files: `~/.openhands/memory/MEMORY.md` and `<workspace>/.openhands/memory/MEMORY.md` (`S06.memory-load`). `OH_PERSISTENCE_DIR` replaces `~/.openhands`.
 
 ## Driving it
 
 Preconditions:
 - `uv sync --dev` has run; `control-sdk` is on `PATH` (`export PATH="$PWD/.agents/skills/verify-sdk/scripts:$PATH"`). `sdk-map run` does both.
 
-The programs under `programs/S06/` record every scripted LLM call (`recorder.py`, a `TestLLM` subclass), so checks read the exact system blocks and user messages the SDK sent.
+The programs under `programs/S06/` record every scripted LLM call (`recorder.py`, a `TestLLM` subclass), so checks read the exact system blocks and user messages the SDK sent. They still drive the retired built-in agent (`Agent`, `openhands.sdk.testing.TestLLM`) and must be rewritten around `ACPAgent` (for example with `programs/S21/fake_acp.py`) before these recipes can pass.
 
 - **What the model is sent from an `AgentContext` (`S06.context-suffixes`, `S06.context-skills`, `S06.context-secrets`, `S06.context-datetime`).** A conversation whose context has an always-on skill, a keyword skill, a disabled skill, both suffixes, two secrets and a fixed date runs three scripted turns: the keyword (in another case), the keyword again, and a plain message.
   ```sh
@@ -50,34 +50,30 @@ The programs under `programs/S06/` record every scripted LLM call (`recorder.py`
     --check blank_user_suffix missing
   ```
   The system message has two blocks: the static prompt, then the dynamic block with the repo skill, the `<available_skills>` entry for the keyword skill, the secret names and description (never a value), the date and the suffix. The keyword skill's body arrives once, appended to the first user message that matches; the user suffix is on every turn.
-- **Which system prompt is built (`S06.system-prompt-registry`, `S06.system-prompt-model-specific`).** Scripted one-turn conversations for each preset and model; the saved `SystemPromptEvent` is read back.
+- **The context block an ACP agent receives (`S06.system-prompt-registry`, `S06.system-prompt-model-specific`, `S06.memory-write-path`).** A repo with an AGENTS.md baseline and Claude and Gemini vendor files, a suffix, a secret and a fixed date are rendered for a Claude and a GPT model; then the user memory index is loaded under the run's `OH_PERSISTENCE_DIR`. No model is called, and this program does not use the retired agent.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
-  control-sdk program S06/prompt_variants \
-    --check default_tags contains SOUL --check default_tags contains SECURITY --check default_tags contains MEMORY \
-    --check static_same_across_contexts eq true --check static_has_dynamic_values eq false \
-    --check dynamic_has_values eq true --check soul_default eq true \
-    --check planning_differs eq true --check planning_tags contains PLAN_STRUCTURE \
-    --check plain_gpt5_section eq false --check gpt5_gpt5_section eq true --check gpt5_preamble eq true \
-    --check codex_gpt5_section eq true --check codex_preamble eq false \
-    --check canonical_gpt5_section eq true --check override_preamble eq true \
-    --check claude_vendor eq '["Claude-Specific"]' --check gemini_vendor eq '["Gemini-Specific"]' \
-    --check gpt4o_vendor len-eq 0 --check gpt4o_baseline eq true
+  control-sdk program S06/context_block \
+    --check baseline_in_prompt eq true --check suffix_in_prompt eq true \
+    --check secret_name_in_prompt eq true --check secret_value_in_prompt eq false \
+    --check datetime_in_prompt eq true --check datetime_last eq true --check suffix_before_secrets eq true \
+    --check claude_vendor_for_claude eq true --check gemini_vendor_for_claude eq false \
+    --check claude_vendor_for_gpt eq false \
+    --check memory_header_names_dir eq true --check memory_in_context_dump eq false
   ```
-- **Persistent memory (`S06.memory-load`, `S06.memory-write-path`).** User and project `MEMORY.md` indexes (and a daily log) are written to disk; conversations with `AgentContext(load_memory=True)` start over them, then over an oversized user index, then over an empty project index and an unreadable user index.
+- **Persistent memory (`S06.memory-load`).** User and project `MEMORY.md` indexes (and a daily log) are written to disk; conversations with `AgentContext(load_memory=True)` start over them, then over an oversized user index, then over an empty project index and an unreadable user index.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
   control-sdk program S06/memory \
     --check memory_before_first_message missing --check user_in_prompt eq true \
     --check project_in_prompt eq true --check user_before_project eq true \
-    --check daily_log_in_prompt eq false --check memory_in_static eq false \
-    --check write_path_advertised eq true --check memory_in_agent_context_dump eq false \
+    --check daily_log_in_prompt eq false \
+    --check memory_in_agent_context_dump eq false \
     --check memory_in_persisted_state eq false \
     --check big_first_line_kept eq false --check big_last_line_kept eq true \
     --check big_truncation_notice eq true --check big_partial_lines eq 0 --check big_kept_lines gt 50 \
     --check broken_status eq finished --check broken_has_memory_block eq false
   ```
-  The `<MEMORY>` guidance names `$OH_PERSISTENCE_DIR/memory/`, the same directory the loader read.
 
 ## Gotchas
 

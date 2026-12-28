@@ -27,7 +27,6 @@ Pre-commit hooks run automatically on commit with type checking and linting.
 ```bash
 uv run pytest                            # All tests
 uv run pytest tests/sdk/                 # SDK tests only
-uv run pytest tests/tools/               # Tools tests only
 ```
 
 ## Project Structure
@@ -35,7 +34,6 @@ uv run pytest tests/tools/               # Tools tests only
 ```
 software-agent-sdk/
 ├── openhands-sdk/          # Core SDK package
-├── openhands-tools/        # Built-in tools
 ├── openhands-agent-server/ # Agent server
 ├── examples/               # Usage examples
 └── tests/                  # Test suites
@@ -62,9 +60,9 @@ sits at the head of the event stream (index 0/1) and raises `AssertionError` if 
 (`openhands-sdk/openhands/sdk/event/base.py`) projects the event stream to messages in
 order, preserving the system lead-in on the main agent loop.
 
-This applies to **all** standalone LLM calls, not just the agent loop: condensers, goal
-judges, agent-server profile pre-flight pings, security analyzers, title generation,
-cleanup prompts, hook prompts, toolshield analyzers, and vision inspect. Each must begin
+This applies to **all** standalone LLM calls, not just the agent loop: goal judges,
+agent-server profile pre-flight pings, title generation, cleanup prompts, and hook
+prompts. Each must begin
 its message list with a `system` role.
 
 ### Why it matters

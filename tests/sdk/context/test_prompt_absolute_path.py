@@ -1,14 +1,11 @@
-"""Tests for absolute path support in system_prompt_filename."""
+"""Tests for absolute path support in render_template."""
 
 import os
 import tempfile
 
 import pytest
-from pydantic import SecretStr
 
 from openhands.sdk.context.prompts.prompt import render_template
-from openhands.sdk.llm import LLM
-from tests.fixtures.agents import FixtureAgent
 
 
 def test_render_template_with_relative_path():
@@ -50,58 +47,6 @@ def test_render_template_with_absolute_path():
     finally:
         # Clean up
         os.unlink(tmp_path)
-
-
-def test_agent_with_absolute_system_prompt_path():
-    """Test that Agent can use an absolute path for system_prompt_filename."""
-    # Create a temporary template file
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".j2", delete=False) as tmp_file:
-        tmp_file.write(
-            "You are a test assistant. CLI mode: {{ cli_mode|default(false) }}"
-        )
-        tmp_path = tmp_file.name
-
-    try:
-        llm = LLM(
-            model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
-        )
-
-        # Create agent with absolute path to system prompt
-        agent = FixtureAgent(
-            llm=llm,
-            tools=[],
-            system_prompt_filename=tmp_path,
-            system_prompt_kwargs={"cli_mode": True},
-        )
-
-        # Get system message
-        system_message = agent.static_system_message
-
-        # Verify the message was rendered correctly
-        assert "You are a test assistant" in system_message
-        assert "CLI mode: True" in system_message
-    finally:
-        # Clean up
-        os.unlink(tmp_path)
-
-
-def test_agent_with_relative_system_prompt_path():
-    """Test that Agent still works with relative paths (backward compatibility)."""
-    llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-
-    # Create agent with default relative path
-    agent = FixtureAgent(
-        llm=llm,
-        tools=[],
-        system_prompt_filename="system_prompt.j2",  # Relative path
-    )
-
-    # Get system message
-    system_message = agent.static_system_message
-
-    # Verify the message was rendered correctly
-    assert isinstance(system_message, str)
-    assert len(system_message) > 0
 
 
 def test_render_template_with_nonexistent_absolute_path():

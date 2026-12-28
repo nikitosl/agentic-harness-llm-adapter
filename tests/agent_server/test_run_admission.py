@@ -277,9 +277,7 @@ async def test_gateway_turn_refused_before_message_is_saved(runs, tmp_path):
         ):
             await _run_agent(
                 start_request=StartConversationRequest(
-                    agent=FixtureAgent(
-                        llm=LLM(model="gpt-4o", usage_id="test"), tools=[]
-                    ),
+                    agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test")),
                     workspace=LocalWorkspace(working_dir=str(tmp_path)),
                 ),
                 user_content=[TextContent(text="hi")],

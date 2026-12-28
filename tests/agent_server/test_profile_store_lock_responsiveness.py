@@ -53,17 +53,6 @@ _ALIVE_BUDGET_SECONDS = 2.0
             id="agent-profiles-materialize",
         ),
         pytest.param(
-            "meta-profiles/.meta-profiles.lock",
-            "POST",
-            "/api/meta-profiles/qa-busy",
-            {
-                "classifier_model": "qa-classifier",
-                "classes": [{"description": "UI", "model": "qa-model"}],
-            },
-            201,
-            id="meta-profiles",
-        ),
-        pytest.param(
             "provider-connections/.provider-connections.lock",
             "GET",
             "/api/llm/provider-connections",

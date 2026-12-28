@@ -20,7 +20,7 @@ from tests.fixtures.agents import FixtureAgent
 def mock_agent():
     """Create a real agent for testing."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
     return agent
 
 

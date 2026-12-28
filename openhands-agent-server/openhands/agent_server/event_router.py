@@ -23,31 +23,18 @@ from openhands.agent_server.dependencies import (
     get_conversation_service,
     get_event_reader,
     get_event_service,
-    get_settings_store,
 )
 from openhands.agent_server.errors import GatewayTimeout, error_responses
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.exceptions import ServiceInactive
-from openhands.agent_server.experimental_features import (
-    host_experimental_features,
-    is_enabled,
-)
 from openhands.agent_server.message_sender import SenderError, sender_message_header
 from openhands.agent_server.models import (
-    AskUserAnswerRequest,
-    ConfirmationResponseRequest,
     ElicitationResponseRequest,
     EventSortOrder,
-    ReactionRequest,
     SendMessageRequest,
     Success,
 )
 from openhands.agent_server.openai.usage import token_usage_delta
-from openhands.agent_server.persistence import (
-    FileSettingsStore,
-    SettingsStore,
-    run_store,
-)
 from openhands.agent_server.server_context import ServerContext, get_server_context
 from openhands.sdk import Message, TextContent
 from openhands.sdk.conversation.state import ConversationExecutionStatus
@@ -60,8 +47,7 @@ from openhands.sdk.errors import (
     Unavailable,
     Unprocessable,
 )
-from openhands.sdk.event import Event, ReactionEvent
-from openhands.sdk.event.ask_user import AskUserAnswerEvent
+from openhands.sdk.event import Event
 
 
 event_read_router = APIRouter(
@@ -426,134 +412,6 @@ async def _run_gateway_message(
     }
 
 
-@event_write_router.post(
-    "/respond_to_confirmation",
-    responses=error_responses(
-        {
-            NotFound: "Item not found",
-            RateLimited: "Server conversation run capacity is full",
-        }
-    ),
-)
-async def respond_to_confirmation(
-    request: ConfirmationResponseRequest,
-    event_service: EventService = Depends(get_event_service),
-) -> Success:
-    """Accept or reject a pending action in confirmation mode."""
-    await event_service.respond_to_confirmation(request)
-    return Success()
-
-
-reaction_router = APIRouter(
-    prefix="/conversations/{conversation_id}/reactions", tags=["Events"]
-)
-
-
-async def require_feature_enabled(
-    settings_store: SettingsStore, key: str, off_detail: str
-) -> None:
-    """Refuse with 409 unless the user has experimental feature ``key`` on.
-
-    A Docker runtime's server finds the user's switch on the host, which
-    checks it before forwarding the request, so this check is skipped there.
-    """
-    if host_experimental_features() is not None:
-        return
-    try:
-        features = await run_store(settings_store.experimental_features)
-    except (PermissionError, OSError):
-        raise Conflict("Cannot read the settings file to check the feature flag")
-    if not is_enabled(features, key):
-        raise Conflict(off_detail)
-
-
-@reaction_router.post(
-    "",
-    responses=error_responses(
-        {
-            Invalid: "There is no such message to react to",
-            NotFound: "Item not found",
-            Conflict: "Conversation reactions are turned off",
-        }
-    ),
-)
-async def react_to_message(
-    request: ReactionRequest,
-    event_service: EventService = Depends(get_event_service),
-    settings_store: FileSettingsStore = Depends(get_settings_store),
-) -> ReactionEvent:
-    """Add or remove the user's emoji reaction on a message.
-
-    The reaction is saved as a `ReactionEvent` and streamed like other events;
-    it does not run the agent. While tool calls wait for their results (a
-    pending confirmation) it is held back and saved once they are answered.
-    Without `target_event_id` it goes on the agent's latest message. Needs
-    the `conversation_reactions` feature on;
-    unlike the agent's tools, which a conversation gets when it starts, this
-    check follows the switch at once.
-    """
-    await require_feature_enabled(
-        settings_store,
-        "conversation_reactions",
-        "Conversation reactions are turned off",
-    )
-    try:
-        return await event_service.react(
-            request.emoji, request.target_event_id, removed=request.removed
-        )
-    except ServiceInactive:
-        raise
-    except ValueError as exc:
-        raise Invalid(str(exc))
-
-
-ask_user_router = APIRouter(
-    prefix="/conversations/{conversation_id}/ask_user", tags=["Events"]
-)
-
-
-@ask_user_router.post(
-    "/answer",
-    responses=error_responses(
-        {
-            Invalid: "That question is not waiting for an answer",
-            NotFound: "Item not found",
-            Conflict: "Decision cards are turned off",
-            RateLimited: "Answer saved but server run capacity is full",
-        }
-    ),
-)
-async def answer_ask_user(
-    request: AskUserAnswerRequest,
-    event_service: EventService = Depends(get_event_service),
-    settings_store: FileSettingsStore = Depends(get_settings_store),
-) -> AskUserAnswerEvent:
-    """Answer the agent's pending `ask_user` question, and run the agent.
-
-    Pick an option (`option_index`), give words (`text`), or both. The answer
-    is saved as an `AskUserAnswerEvent`, which clients use to show the card as
-    answered, followed by a user message the agent reads; then the agent runs.
-    `ask_id` must be the pending question: one the user already answered,
-    by a tap or by writing in the chat, is refused (400). There is no field
-    for another conversation to answer on the user's behalf. Needs the
-    `ask_user` feature on; this check follows the switch at once.
-    """
-    await require_feature_enabled(
-        settings_store, "ask_user", "Decision cards are turned off"
-    )
-    _refuse_during_gateway_run(event_service)
-    async with event_service._gateway_run_lock:
-        _refuse_during_gateway_run(event_service)
-        try:
-            return await event_service.answer_ask(
-                request.ask_id, request.option_index, request.text
-            )
-        except ServiceInactive:
-            raise
-        except ValueError as exc:
-            raise Invalid(str(exc))
-
-
 elicitation_router = APIRouter(
     prefix="/conversations/{conversation_id}/elicitations", tags=["Events"]
 )
@@ -594,6 +452,4 @@ async def respond_to_elicitation(
 event_router = APIRouter()
 event_router.include_router(event_read_router)
 event_router.include_router(event_write_router)
-event_router.include_router(reaction_router)
-event_router.include_router(ask_user_router)
 event_router.include_router(elicitation_router)

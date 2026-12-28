@@ -22,14 +22,11 @@ def _session_start_config(command: str) -> HookConfig:
 
 
 def _conversation(tmp_path: Path, hook_config: HookConfig) -> LocalConversation:
-    agent = FixtureAgent(
-        llm=LLM(model="test-model", api_key=SecretStr("test-key")), tools=[]
-    )
+    agent = FixtureAgent(llm=LLM(model="test-model", api_key=SecretStr("test-key")))
     return LocalConversation(
         agent=agent,
         workspace=str(tmp_path),
         hook_config=hook_config,
-        visualizer=None,
     )
 
 
@@ -48,7 +45,7 @@ def _message_has_marker(message: Message) -> bool:
 
 
 def test_session_start_additional_context_reaches_llm_messages(tmp_path):
-    """additionalContext must reach the agent without displacing the system prompt."""
+    """additionalContext must reach the agent as a user-role message, once."""
     command = python_command(
         f"import json; print(json.dumps({{'additionalContext': {MARKER!r}}}))"
     )
@@ -62,14 +59,8 @@ def test_session_start_additional_context_reaches_llm_messages(tmp_path):
         assert [e.additional_context for e in hook_events] == [MARKER]
 
         messages = _llm_messages(conversation)
-        # Repository-wide invariant: a system message precedes the first user
-        # message in every request. SessionStart runs before the agent emits its
-        # SystemPromptEvent, so the context must be delivered after it, not before.
-        assert messages[0].role == "system"
-
         marker_indexes = [i for i, m in enumerate(messages) if _message_has_marker(m)]
         assert marker_indexes, "additionalContext did not reach the agent"
-        assert all(i > 0 for i in marker_indexes), "context displaced the system prompt"
         assert all(messages[i].role == "user" for i in marker_indexes)
 
         # Delivered exactly once (no duplicate environment injection).

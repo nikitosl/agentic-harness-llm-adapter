@@ -31,7 +31,7 @@ How to add a new plugin format
    directories this format should claim.
 3. Implement the format-specific loaders (:meth:`~PluginFormat.load_manifest`,
    :meth:`~PluginFormat.load_mcp_config`, :meth:`~PluginFormat.load_hooks`,
-   :meth:`~PluginFormat.load_agents`, :meth:`~PluginFormat.load_commands`). Each
+   :meth:`~PluginFormat.load_commands`). Each
    owns one component type and should isolate its own failures rather than abort
    the whole plugin.
 4. Reuse the base where behavior is shared — notably

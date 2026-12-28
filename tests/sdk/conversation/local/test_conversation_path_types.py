@@ -14,7 +14,7 @@ from tests.fixtures.agents import FixtureAgent
 def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return FixtureAgent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm)
 
 
 def test_conversation_with_path_workspace():

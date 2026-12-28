@@ -4,7 +4,6 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from openhands.sdk.conversation.visualizer import ConversationVisualizerBase
 from openhands.sdk.hooks.config import HookConfig
 from openhands.sdk.hooks.executor import HookExecutor, HookResult
 from openhands.sdk.hooks.types import HookEvent, HookEventType
@@ -30,10 +29,6 @@ class HookManager:
         llm: "LLM | None" = None,
         llm_getter: "Callable[[], LLM | None] | None" = None,
         llm_call_context: "LLMCallContext | None" = None,
-        persistence_dir: str | None = None,
-        visualizer: type[ConversationVisualizerBase]
-        | ConversationVisualizerBase
-        | None = None,
         conversation_stats: "ConversationStats | None" = None,
     ):
         self.config = config or HookConfig.load(working_dir=working_dir)
@@ -42,8 +37,6 @@ class HookManager:
             llm=llm,
             llm_getter=llm_getter,
             llm_call_context=llm_call_context,
-            persistence_dir=persistence_dir,
-            visualizer=visualizer,
             conversation_stats=conversation_stats,
         )
         self.session_id = session_id

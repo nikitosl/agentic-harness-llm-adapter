@@ -1,3 +1,4 @@
+import logging
 from collections import OrderedDict
 from unittest.mock import patch
 
@@ -102,6 +103,7 @@ class TestExecuteCommandLoggingRedaction:
 
     def test_logs_command_without_errors(self, caplog):
         """Command logging with redaction doesn't raise errors."""
+        caplog.set_level(logging.INFO, logger="openhands.sdk.utils.command")
         with patch("subprocess.Popen") as mock_popen:
             mock_process = mock_popen.return_value
             mock_process.stdout = None
@@ -152,6 +154,7 @@ class TestExecuteCommandLoggingRedaction:
 
     def test_preserves_non_sensitive_args(self, caplog):
         """Non-sensitive arguments are preserved in logs."""
+        caplog.set_level(logging.INFO, logger="openhands.sdk.utils.command")
         with patch("subprocess.Popen") as mock_popen:
             mock_process = mock_popen.return_value
             mock_process.stdout = None

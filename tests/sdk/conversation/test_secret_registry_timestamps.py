@@ -9,7 +9,7 @@ from pydantic import BaseModel, SecretStr
 from openhands.sdk.conversation.event_store import EventLog
 from openhands.sdk.conversation.secret_registry import SecretRegistry
 from openhands.sdk.event import Event, MessageEvent, ObservationEvent
-from openhands.sdk.event.security import SecurityAnalysisEvent
+from openhands.sdk.event.acp_tool_call import ACPToolCallEvent
 from openhands.sdk.io.local import LocalFileStore
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.secret import StaticSecret
@@ -25,12 +25,11 @@ MASK = "<secret-hidden>"
 @pytest.mark.parametrize(
     "event",
     [
-        SecurityAnalysisEvent(
+        ACPToolCallEvent(
             timestamp=TIMESTAMP,
-            analyzer=SECRET,
-            policy=SECRET,
-            risks={},
-            details={"action": {"timestamp": SECRET, "nested": [{"id": SECRET}]}},
+            tool_call_id="call-acp",
+            title=SECRET,
+            raw_input={"timestamp": SECRET, "nested": [{"id": SECRET}]},
         ),
         MessageEvent(
             timestamp=TIMESTAMP,
@@ -45,7 +44,7 @@ MASK = "<secret-hidden>"
             action_id="action-finish",
         ),
     ],
-    ids=["security-analysis", "message", "observation"],
+    ids=["acp-tool-call", "message", "observation"],
 )
 def test_event_timestamp_survives_masking_and_reload(event, tmp_path):
     registry = SecretRegistry(
@@ -69,16 +68,14 @@ def test_event_timestamp_survives_masking_and_reload(event, tmp_path):
 
 
 class _Envelope(BaseModel):
-    event: SecurityAnalysisEvent
+    event: ACPToolCallEvent
     timestamp: str
     credential: SecretStr
     opaque: Annotated[str, SkipSecretMasking()]
 
 
 def test_timestamp_skip_is_inherited_without_skipping_surrounding_payload():
-    event = SecurityAnalysisEvent(
-        timestamp=TIMESTAMP, analyzer=SECRET, policy="p", risks={}
-    )
+    event = ACPToolCallEvent(timestamp=TIMESTAMP, tool_call_id="call-acp", title=SECRET)
     envelope = _Envelope(
         event=event, timestamp=SECRET, credential=SecretStr(SECRET), opaque=SECRET
     )
@@ -89,9 +86,9 @@ def test_timestamp_skip_is_inherited_without_skipping_surrounding_payload():
     masked = registry.mask_secrets_in_model(envelope)
 
     assert masked.event.timestamp == TIMESTAMP
-    assert masked.event.analyzer == MASK
+    assert masked.event.title == MASK
     assert masked.timestamp == MASK
     assert masked.opaque == SECRET
     assert masked.credential.get_secret_value() == SECRET
     assert masked.model_dump(mode="json")["credential"] == "**********"
-    assert envelope.event.analyzer == SECRET
+    assert envelope.event.title == SECRET

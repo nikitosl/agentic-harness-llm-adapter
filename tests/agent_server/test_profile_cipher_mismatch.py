@@ -148,10 +148,7 @@ def test_previous_key_lets_a_profile_activate_and_resave(dirs: Path):
         assert detail.json()["config"]["api_key"] == "sk-a"
 
         assert client.post(f"/api/profiles/{PROFILE}/activate").status_code == 200
-        settings = client.get(
-            "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-        ).json()
-        assert settings["agent_settings"]["llm"]["api_key"] == "sk-a"
+        assert client.get("/api/profiles").json()["active_profile"] == PROFILE
 
         resaved = client.post(
             f"/api/profiles/{PROFILE}",
@@ -165,7 +162,4 @@ def test_previous_key_lets_a_profile_activate_and_resave(dirs: Path):
     # The previous key is no longer needed for the profile or the settings.
     with _client(dirs) as client:
         assert client.post(f"/api/profiles/{PROFILE}/activate").status_code == 200
-        settings = client.get(
-            "/api/settings", headers={"X-Expose-Secrets": "plaintext"}
-        ).json()
-        assert settings["agent_settings"]["llm"]["api_key"] == "sk-a"
+        assert client.get("/api/profiles").json()["active_profile"] == PROFILE

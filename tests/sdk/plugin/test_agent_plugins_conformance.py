@@ -150,7 +150,6 @@ class TestVendoredExample:
         plugin = Plugin.load(fixture("agent-plugins-example"))
 
         assert plugin.mcp_config == {}
-        assert plugin.agents == []
         assert plugin.commands == []
         assert plugin.entry_slash_command is None
 
@@ -233,7 +232,6 @@ class TestManifestRejection:
         for loader in (
             "load_skills",
             "load_mcp_config",
-            "load_agents",
             "load_commands",
             "load_hooks",
         ):
@@ -265,7 +263,6 @@ class TestFixedLocations:
 
         assert [skill.name for skill in plugin.skills] == ["greet", "summarize"]
         assert set(plugin.mcp_config) == {"local-tools", "remote-api"}
-        assert [agent.name for agent in plugin.agents] == ["full-package-helper"]
         assert [command.name for command in plugin.commands] == ["report"]
         assert plugin.hooks is not None and not plugin.hooks.is_empty()
 
@@ -276,14 +273,13 @@ class TestFixedLocations:
         assert plugin.name == "manifest-only"
         assert plugin.skills == []
         assert plugin.mcp_config == {}
-        assert plugin.agents == []
         assert plugin.commands == []
         assert plugin.hooks is None
 
     def test_only_the_fixed_locations_are_searched(self):
         """``wrong-locations`` ships the Claude Code layout at the root.
 
-        ``.mcp.json``, ``hooks/``, ``commands/`` and ``agents/`` there are not
+        ``.mcp.json``, ``hooks/`` and ``commands/`` there are not
         this format's locations, so none of them may be loaded (§6.1).
         """
         plugin = Plugin.load(fixture("wrong-locations"))
@@ -292,7 +288,6 @@ class TestFixedLocations:
         assert plugin.mcp_config == {}
         assert plugin.hooks is None
         assert plugin.commands == []
-        assert plugin.agents == []
 
     def test_an_unsupported_component_type_is_ignored(self):
         """§11.3 rule 1: ``lsp/`` is not a v1 component type, and not an error."""
@@ -416,16 +411,10 @@ class TestFailureBoundaries:
         assert set(plugin.mcp_config) == {"good-server"}
 
     def test_a_bad_mcp_entry_does_not_take_another_component_type(self):
-        """Skills and agents load beside five skipped MCP entries."""
+        """Skills load beside five skipped MCP entries."""
         plugin = Plugin.load(fixture("partial-failures"))
 
         assert [skill.name for skill in plugin.skills] == ["good"]
-        assert [agent.name for agent in plugin.agents] == ["partial-failures-helper"]
-
-    def test_one_broken_agent_does_not_take_its_siblings(self):
-        plugin = Plugin.load(fixture("partial-failures"))
-
-        assert [agent.name for agent in plugin.agents] == ["partial-failures-helper"]
 
 
 class TestStdioDefaults:
@@ -473,7 +462,6 @@ class TestClientExtensions:
         plugin = Plugin.load(fixture("full-package"))
 
         assert [command.name for command in plugin.commands] == ["report"]
-        assert [agent.name for agent in plugin.agents] == ["full-package-helper"]
         assert plugin.hooks is not None
         assert [matcher.matcher for matcher in plugin.hooks.pre_tool_use] == [
             "full-package-*"

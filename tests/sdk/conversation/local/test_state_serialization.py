@@ -25,7 +25,6 @@ from openhands.sdk.event.llm_convertible import MessageEvent, SystemPromptEvent
 from openhands.sdk.io import InMemoryFileStore
 from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.llm.llm_registry import RegistryEvent
-from openhands.sdk.security.confirmation_policy import AlwaysConfirm
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import FixtureAgent
 
@@ -45,7 +44,7 @@ class _DifferentAgentForVerifyTest(AgentBase):
             api_key=SecretStr("test-key"),
             usage_id="test-llm",
         )
-        super().__init__(llm=llm, tools=[])
+        super().__init__(llm=llm)
 
     def init_state(self, state, on_event):
         pass
@@ -62,7 +61,7 @@ class _DifferentAgentForVerifyTest(AgentBase):
 def test_conversation_state_basic_serialization():
     """Test basic ConversationState serialization and deserialization."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         agent=agent,
         id=uuid.UUID("12345678-1234-5678-9abc-123456789001"),
@@ -70,9 +69,7 @@ def test_conversation_state_basic_serialization():
     )
 
     # Add some events
-    event1 = SystemPromptEvent(
-        source="agent", system_prompt=TextContent(text="system"), tools=[]
-    )
+    event1 = SystemPromptEvent(source="agent", system_prompt=TextContent(text="system"))
     event2 = MessageEvent(
         source="user",
         llm_message=Message(role="user", content=[TextContent(text="hello")]),
@@ -114,7 +111,7 @@ def test_conversation_state_persistence_save_load():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789002")
         persist_path_for_state = LocalConversation.get_persistence_dir(
@@ -129,7 +126,7 @@ def test_conversation_state_persistence_save_load():
 
         # Add events
         event1 = SystemPromptEvent(
-            source="agent", system_prompt=TextContent(text="system"), tools=[]
+            source="agent", system_prompt=TextContent(text="system")
         )
         event2 = MessageEvent(
             source="user",
@@ -181,7 +178,7 @@ def test_conversation_state_incremental_save():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789003")
         persist_path_for_state = LocalConversation.get_persistence_dir(
@@ -196,7 +193,7 @@ def test_conversation_state_incremental_save():
 
         # Add first event - auto-saves
         event1 = SystemPromptEvent(
-            source="agent", system_prompt=TextContent(text="system"), tools=[]
+            source="agent", system_prompt=TextContent(text="system")
         )
         state.events.append(event1)
         # Note: Do NOT register LLM stats here - LLM registration happens during
@@ -238,7 +235,7 @@ def test_conversation_state_event_file_scanning():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789004")
         persist_path_for_state = LocalConversation.get_persistence_dir(
@@ -254,7 +251,6 @@ def test_conversation_state_event_file_scanning():
             id="abcdef01",
             source="agent",
             system_prompt=TextContent(text="system1"),
-            tools=[],
         )
         (events_dir / "event-00000-abcdef01.json").write_text(
             event1.model_dump_json(exclude_none=True)
@@ -264,7 +260,6 @@ def test_conversation_state_event_file_scanning():
             id="abcdef02",
             source="agent",
             system_prompt=TextContent(text="system2"),
-            tools=[],
         )
         (events_dir / "event-00001-abcdef02.json").write_text(
             event2.model_dump_json(exclude_none=True)
@@ -301,7 +296,7 @@ def test_conversation_state_corrupted_event_handling():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         # Create event files with some corrupted
         conv_id = uuid.uuid4()
@@ -316,7 +311,6 @@ def test_conversation_state_corrupted_event_handling():
             id="abcdef01",
             source="agent",
             system_prompt=TextContent(text="system"),
-            tools=[],
         )
         (events_dir / "event-00000-abcdef01.json").write_text(
             valid_event.model_dump_json(exclude_none=True)
@@ -367,14 +361,13 @@ def test_conversation_state_empty_filestore():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         # Create conversation with empty persistence directory
         conversation = Conversation(
             agent=agent,
             persistence_dir=temp_dir,
             workspace=LocalWorkspace(working_dir="/tmp"),
-            visualizer=None,
         )
 
         # Should create new state
@@ -391,7 +384,7 @@ def test_conversation_state_missing_base_state():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         # Create events directory with files but no base_state.json
         events_dir = Path(temp_dir, "events")
@@ -400,7 +393,6 @@ def test_conversation_state_missing_base_state():
             id="abcdef01",
             source="agent",
             system_prompt=TextContent(text="system"),
-            tools=[],
         )
         (events_dir / "event-00000-abcdef01.json").write_text(
             event.model_dump_json(exclude_none=True)
@@ -425,7 +417,7 @@ def test_conversation_state_exclude_from_base_state():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         state = ConversationState.create(
             workspace=LocalWorkspace(working_dir="/tmp"),
             persistence_dir=temp_dir,
@@ -435,7 +427,7 @@ def test_conversation_state_exclude_from_base_state():
 
         # Add events
         event = SystemPromptEvent(
-            source="agent", system_prompt=TextContent(text="system"), tools=[]
+            source="agent", system_prompt=TextContent(text="system")
         )
         state.events.append(event)
 
@@ -453,7 +445,7 @@ def test_conversation_state_exclude_from_base_state():
 def test_conversation_state_thread_safety():
     """Test ConversationState thread safety with lock/unlock."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
     state = ConversationState.create(
         workspace=LocalWorkspace(working_dir="/tmp"),
         agent=agent,
@@ -480,7 +472,7 @@ def test_agent_pydantic_validation_on_creation():
     """Test that Pydantic validation happens when creating agents."""
     # Valid agent creation - Pydantic validates
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
     assert agent.llm.model == "gpt-4o-mini"
 
     # Invalid LLM creation should fail Pydantic validation
@@ -488,45 +480,13 @@ def test_agent_pydantic_validation_on_creation():
         LLM(model="", api_key=SecretStr("test-key"), usage_id="test-llm")
 
 
-def test_agent_verify_validates_tools_match():
-    """Test that agent.verify() validates tools match between runtime and persisted."""
-    from openhands.sdk.agent import AgentBase
-    from openhands.sdk.tool import Tool
-
-    llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-
-    # Create original agent with two tools
-    original_agent = FixtureAgent(
-        llm=llm, tools=[Tool(name="TerminalTool"), Tool(name="FileEditorTool")]
-    )
-
-    # Serialize and deserialize to simulate persistence
-    serialized = original_agent.model_dump_json()
-    persisted_agent = AgentBase.model_validate_json(serialized)
-
-    # Runtime agent with same tools should succeed
-    same_tools_agent = FixtureAgent(
-        llm=llm, tools=[Tool(name="TerminalTool"), Tool(name="FileEditorTool")]
-    )
-    result = same_tools_agent.verify(persisted_agent)
-    assert result is same_tools_agent
-
-    # Runtime agent with different tools should fail
-    different_tools_agent = FixtureAgent(llm=llm, tools=[Tool(name="TerminalTool")])
-    with pytest.raises(ValueError, match="tools were removed mid-conversation"):
-        different_tools_agent.verify(persisted_agent)
-
-
 def test_agent_verify_allows_different_llm():
     """Test that agent.verify() allows different LLM configuration."""
     from openhands.sdk.agent import AgentBase
-    from openhands.sdk.tool import Tool
-
-    tools = [Tool(name="TerminalTool")]
 
     # Create original agent
     llm1 = LLM(model="gpt-4o-mini", api_key=SecretStr("key1"), usage_id="llm1")
-    original_agent = FixtureAgent(llm=llm1, tools=tools)
+    original_agent = FixtureAgent(llm=llm1)
 
     # Serialize and deserialize
     serialized = original_agent.model_dump_json()
@@ -534,7 +494,7 @@ def test_agent_verify_allows_different_llm():
 
     # Runtime agent with different LLM should succeed (LLM can change freely)
     llm2 = LLM(model="gpt-4o", api_key=SecretStr("key2"), usage_id="llm2")
-    different_llm_agent = FixtureAgent(llm=llm2, tools=tools)
+    different_llm_agent = FixtureAgent(llm=llm2)
     result = different_llm_agent.verify(persisted_agent)
     assert result is different_llm_agent
     assert result.llm.model == "gpt-4o"
@@ -543,7 +503,7 @@ def test_agent_verify_allows_different_llm():
 def test_agent_verify_different_class_raises_error():
     """Test that agent.verify() raises error for different agent classes."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    original_agent = FixtureAgent(llm=llm, tools=[])
+    original_agent = FixtureAgent(llm=llm)
     different_agent = _DifferentAgentForVerifyTest()
 
     with pytest.raises(ValueError, match="Cannot load from persisted"):
@@ -556,7 +516,7 @@ def test_conversation_state_flags_persistence():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789006")
         persist_path_for_state = LocalConversation.get_persistence_dir(
             temp_dir, conv_id
@@ -572,7 +532,6 @@ def test_conversation_state_flags_persistence():
 
         # Set various flags
         state.execution_status = ConversationExecutionStatus.FINISHED
-        state.confirmation_policy = AlwaysConfirm()
         state.activated_knowledge_skills = ["agent1", "agent2"]
 
         # Create a new ConversationState that loads from the same persistence directory
@@ -588,7 +547,6 @@ def test_conversation_state_flags_persistence():
         assert loaded_state.agent.llm.model == state.agent.llm.model
         # Verify flags are preserved
         assert loaded_state.execution_status == ConversationExecutionStatus.FINISHED
-        assert loaded_state.confirmation_policy == AlwaysConfirm()
         assert loaded_state.activated_knowledge_skills == ["agent1", "agent2"]
         # Test model_dump equality - stats should be preserved on resume
         assert loaded_state.model_dump(mode="json") == state.model_dump(mode="json")
@@ -603,12 +561,11 @@ def test_conversation_with_agent_different_llm_config():
             api_key=SecretStr("original-key"),
             usage_id="test-llm",
         )
-        original_agent = FixtureAgent(llm=original_llm, tools=[])
+        original_agent = FixtureAgent(llm=original_llm)
         conversation = Conversation(
             agent=original_agent,
             persistence_dir=temp_dir,
             workspace=LocalWorkspace(working_dir="/tmp"),
-            visualizer=None,
         )
 
         # Send a message (this triggers lazy agent initialization)
@@ -630,7 +587,7 @@ def test_conversation_with_agent_different_llm_config():
         new_llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("new-key"), usage_id="test-llm"
         )
-        new_agent = FixtureAgent(llm=new_llm, tools=[])
+        new_agent = FixtureAgent(llm=new_llm)
 
         # This should succeed because API key differences are resolved
         new_conversation = Conversation(
@@ -638,7 +595,6 @@ def test_conversation_with_agent_different_llm_config():
             persistence_dir=temp_dir,
             workspace=LocalWorkspace(working_dir="/tmp"),
             conversation_id=conversation_id,  # Use same ID
-            visualizer=None,
         )
 
         assert new_conversation._state.agent.llm.api_key is not None
@@ -658,7 +614,7 @@ def test_resume_uses_runtime_workspace_and_max_iterations():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789007")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -685,13 +641,13 @@ def test_resume_uses_runtime_workspace_and_max_iterations():
         assert resumed_state.max_iterations == 200
 
 
-def test_resume_preserves_persisted_execution_status_and_stuck_detection():
-    """Test that resume preserves execution_status and stuck_detection."""
+def test_resume_preserves_persisted_execution_status():
+    """Test that resume preserves execution_status."""
     with tempfile.TemporaryDirectory() as temp_dir:
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789008")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -700,7 +656,6 @@ def test_resume_preserves_persisted_execution_status_and_stuck_detection():
             persistence_dir=persist_path,
             agent=agent,
             id=conv_id,
-            stuck_detection=False,
         )
         state.execution_status = ConversationExecutionStatus.PAUSED
 
@@ -709,11 +664,9 @@ def test_resume_preserves_persisted_execution_status_and_stuck_detection():
             persistence_dir=persist_path,
             agent=agent,
             id=conv_id,
-            stuck_detection=True,
         )
 
         assert resumed_state.execution_status == ConversationExecutionStatus.PAUSED
-        assert resumed_state.stuck_detection is False
 
 
 def test_resume_preserves_blocked_actions_and_messages():
@@ -722,7 +675,7 @@ def test_resume_preserves_blocked_actions_and_messages():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789009")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -752,7 +705,7 @@ def test_conversation_state_stats_preserved_on_resume():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
 
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789010")
         persist_path_for_state = LocalConversation.get_persistence_dir(
@@ -800,7 +753,7 @@ def test_conversation_state_stats_preserved_on_resume():
         new_llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        new_agent = FixtureAgent(llm=new_llm, tools=[])
+        new_agent = FixtureAgent(llm=new_llm)
 
         resumed_state = ConversationState.create(
             workspace=LocalWorkspace(working_dir="/tmp"),
@@ -829,7 +782,7 @@ def test_resume_with_conversation_id_mismatch_raises_error():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         original_id = uuid.UUID("12345678-1234-5678-9abc-12345678900b")
         different_id = uuid.UUID("12345678-1234-5678-9abc-12345678900c")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, original_id)
@@ -862,7 +815,7 @@ def test_conversation_state_secrets_serialization_deserialization():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-123456789099")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -944,7 +897,7 @@ def test_conversation_state_secrets_with_cipher():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-1234567890aa")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -1039,7 +992,6 @@ def test_agent_context_seed_preserves_persisted_registry_secret_on_resume():
         )
         agent = FixtureAgent(
             llm=llm,
-            tools=[],
             agent_context=AgentContext(
                 secrets={
                     "ANTHROPIC_API_KEY": StaticSecret(value=SecretStr("sk-from-ctx"))
@@ -1094,7 +1046,7 @@ def test_conversation_state_save_with_cipher_load_without():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-1234567890bb")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -1151,7 +1103,7 @@ def test_conversation_state_save_without_cipher_load_with():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-1234567890cc")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -1204,7 +1156,7 @@ def test_conversation_state_cipher_mismatch():
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        agent = FixtureAgent(llm=llm, tools=[])
+        agent = FixtureAgent(llm=llm)
         conv_id = uuid.UUID("12345678-1234-5678-9abc-1234567890dd")
         persist_path = LocalConversation.get_persistence_dir(temp_dir, conv_id)
 
@@ -1249,134 +1201,35 @@ def test_conversation_state_cipher_mismatch():
         assert api_key_value is None
 
 
-def test_agent_verify_fails_when_explicit_tools_differ():
-    """Test that verify() fails when explicit tools differ.
-
-    Tools cannot be changed mid-conversation. This test verifies that
-    changing explicit tools fails verification.
-    """
-    from openhands.sdk.agent import AgentBase
-    from openhands.sdk.tool import Tool
-
-    llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-
-    # Create persisted agent with TerminalTool
-    persisted_agent_obj = FixtureAgent(
-        llm=llm,
-        tools=[Tool(name="TerminalTool")],
-        include_default_tools=["FinishTool"],
-    )
-
-    # Serialize and deserialize to simulate loading from persistence
-    serialized = persisted_agent_obj.model_dump_json()
-    persisted_agent = AgentBase.model_validate_json(serialized)
-
-    # Create a runtime agent with DIFFERENT explicit tools (FileEditorTool instead of
-    # TerminalTool) - this should FAIL because tools must match exactly
-    runtime_agent = FixtureAgent(
-        llm=llm,
-        tools=[Tool(name="FileEditorTool")],  # Different from persisted!
-        include_default_tools=["FinishTool"],
-    )
-
-    # Should fail because TerminalTool was removed (FileEditorTool vs TerminalTool)
-    with pytest.raises(ValueError, match="tools were removed mid-conversation"):
-        runtime_agent.verify(persisted_agent)
-
-
-def test_agent_verify_fails_when_builtin_tools_differ():
-    """Test that verify() fails when builtin tools differ.
-
-    Tools cannot be changed mid-conversation. This test verifies that
-    changing builtin tools (include_default_tools) fails verification,
-    even when explicit tools match.
-    """
-    from openhands.sdk.agent import AgentBase
-    from openhands.sdk.tool import Tool
-
-    llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-
-    # Persisted agent has FinishTool as builtin
-    persisted_agent_obj = FixtureAgent(
-        llm=llm,
-        tools=[Tool(name="TerminalTool")],
-        include_default_tools=["FinishTool"],
-    )
-
-    serialized = persisted_agent_obj.model_dump_json()
-    persisted_agent = AgentBase.model_validate_json(serialized)
-
-    # Runtime agent has ThinkTool instead of FinishTool (same explicit tools)
-    runtime_agent = FixtureAgent(
-        llm=llm,
-        tools=[Tool(name="TerminalTool")],  # Same explicit tools
-        include_default_tools=["ThinkTool"],  # Different builtin!
-    )
-
-    # Should fail because FinishTool was removed (ThinkTool replaces it)
-    with pytest.raises(ValueError, match="tools were removed mid-conversation"):
-        runtime_agent.verify(persisted_agent)
-
-
-def test_agent_verify_fails_when_builtin_tool_removed():
-    """Test that verify fails when a builtin tool is removed."""
-    from openhands.sdk.agent import AgentBase
-    from openhands.sdk.tool import Tool
-
-    llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-
-    persisted_agent_obj = FixtureAgent(
-        llm=llm,
-        tools=[Tool(name="TerminalTool")],
-        include_default_tools=["FinishTool", "ThinkTool"],  # Has both
-    )
-
-    serialized = persisted_agent_obj.model_dump_json()
-    persisted_agent = AgentBase.model_validate_json(serialized)
-
-    # Runtime agent removes ThinkTool
-    runtime_agent = FixtureAgent(
-        llm=llm,
-        tools=[Tool(name="TerminalTool")],
-        include_default_tools=["FinishTool"],  # Missing ThinkTool!
-    )
-
-    # Should fail because ThinkTool was removed
-    with pytest.raises(ValueError, match="tools were removed mid-conversation"):
-        runtime_agent.verify(persisted_agent)
-
-
-def test_persisted_conversation_with_think_tool_resumes_after_default_removal(
+def test_persisted_conversation_with_retired_tool_fields_resumes(
     tmp_path: Path,
 ):
-    """A conversation persisted with the old default set still resumes.
+    """A conversation persisted by the retired built-in agent still resumes.
 
-    ``ThinkTool`` is no longer a default, so the persisted agent carries a
-    built-in the runtime no longer selects. The resume path keeps the persisted
-    agent rather than re-verifying a runtime one, so the conversation stays
-    resumable and keeps the tool it was created with.
+    Its saved agent carries ``tools`` and ``include_default_tools``; loading
+    drops those keys, so the conversation stays resumable without them.
     """
     conversation_id = uuid.uuid4()
     persistence_root = tmp_path / "persist"
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
 
-    # Persist a conversation whose agent has the pre-change default set.
-    legacy_agent = FixtureAgent(
-        llm=llm,
-        tools=[],
-        include_default_tools=["FinishTool", "ThinkTool"],
-    )
-    legacy_conversation = LocalConversation(
-        agent=legacy_agent,
+    conversation = LocalConversation(
+        agent=FixtureAgent(llm=llm),
         workspace=tmp_path,
         persistence_dir=persistence_root,
         conversation_id=conversation_id,
-        visualizer=None,
     )
-    legacy_conversation.send_message(
-        Message(role="user", content=[TextContent(text="hello")])
+    conversation.send_message(Message(role="user", content=[TextContent(text="hello")]))
+    del conversation
+
+    path = (
+        Path(LocalConversation.get_persistence_dir(persistence_root, conversation_id))
+        / "base_state.json"
     )
-    del legacy_conversation
+    saved = json.loads(path.read_text())
+    saved["agent"]["tools"] = [{"name": "TerminalTool", "params": {}}]
+    saved["agent"]["include_default_tools"] = ["FinishTool", "ThinkTool"]
+    path.write_text(json.dumps(saved))
 
     # Resume without supplying an agent, as the agent-server does.
     resumed = LocalConversation(
@@ -1384,10 +1237,12 @@ def test_persisted_conversation_with_think_tool_resumes_after_default_removal(
         workspace=tmp_path,
         persistence_dir=persistence_root,
         conversation_id=conversation_id,
-        visualizer=None,
     )
 
-    assert resumed.agent.include_default_tools == ["FinishTool", "ThinkTool"]
+    dumped = resumed.agent.model_dump()
+    assert "tools" not in dumped
+    assert "include_default_tools" not in dumped
+    assert any(isinstance(event, MessageEvent) for event in resumed.state.events)
 
 
 def test_context_manager_batches_saves() -> None:
@@ -1421,7 +1276,7 @@ def test_context_manager_batches_saves() -> None:
     with state:
         state.execution_status = ConversationExecutionStatus.RUNNING
         state.max_iterations = 999
-        state.stuck_detection = False
+        state.activated_knowledge_skills = ["skill"]
 
     assert save_count == 1
 
@@ -1433,7 +1288,7 @@ def test_context_manager_batches_saves() -> None:
 @pytest.mark.parametrize("enabled", [False, True])
 def test_saved_conversation_with_retired_browser_kwarg_resumes(tmp_path, enabled):
     conversation_id = uuid.uuid4()
-    agent = FixtureAgent(llm=LLM(model="test-model"), tools=[])
+    agent = FixtureAgent(llm=LLM(model="test-model"))
     workspace = LocalWorkspace(working_dir=str(tmp_path))
     persistence_dir = LocalConversation.get_persistence_dir(tmp_path, conversation_id)
     state = ConversationState.create(
@@ -1450,7 +1305,7 @@ def test_saved_conversation_with_retired_browser_kwarg_resumes(tmp_path, enabled
     )
     path = Path(persistence_dir) / "base_state.json"
     saved = json.loads(path.read_text())
-    saved["agent"]["system_prompt_kwargs"]["enable_browser"] = enabled
+    saved["agent"]["system_prompt_kwargs"] = {"enable_browser": enabled}
     path.write_text(json.dumps(saved))
 
     conversation = Conversation(
@@ -1460,7 +1315,7 @@ def test_saved_conversation_with_retired_browser_kwarg_resumes(tmp_path, enabled
         conversation_id=conversation_id,
     )
     try:
-        assert "enable_browser" not in conversation.state.agent.system_prompt_kwargs
+        assert "system_prompt_kwargs" not in conversation.state.agent.model_dump()
         assert any(
             isinstance(event, MessageEvent) for event in conversation.state.events
         )
@@ -1472,12 +1327,11 @@ def test_saved_conversation_with_retired_browser_kwarg_resumes(tmp_path, enabled
 def test_local_budget_resumes_and_numeric_override_persists(tmp_path, mock_llm, budget):
     with closing(
         LocalConversation(
-            agent=FixtureAgent(llm=mock_llm, tools=[]),
+            agent=FixtureAgent(llm=mock_llm),
             workspace=tmp_path,
             persistence_dir=tmp_path,
             max_budget_per_run=budget,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as created:
         conversation_id = created.id
@@ -1489,7 +1343,6 @@ def test_local_budget_resumes_and_numeric_override_persists(tmp_path, mock_llm, 
             persistence_dir=tmp_path,
             conversation_id=conversation_id,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as resumed:
         assert resumed.max_budget_per_run == budget
@@ -1502,7 +1355,6 @@ def test_local_budget_resumes_and_numeric_override_persists(tmp_path, mock_llm, 
             conversation_id=conversation_id,
             max_budget_per_run=7.5,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as overridden:
         assert overridden.max_budget_per_run == 7.5
@@ -1515,12 +1367,11 @@ def test_local_budget_resumes_and_numeric_override_persists(tmp_path, mock_llm, 
 def test_local_budget_property_uses_persisted_state(tmp_path, mock_llm):
     with closing(
         LocalConversation(
-            agent=FixtureAgent(llm=mock_llm, tools=[]),
+            agent=FixtureAgent(llm=mock_llm),
             workspace=tmp_path,
             persistence_dir=tmp_path,
             max_budget_per_run=2.5,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as conversation:
         path = tmp_path / conversation.id.hex / "base_state.json"
@@ -1544,7 +1395,6 @@ def test_local_budget_property_uses_persisted_state(tmp_path, mock_llm):
             persistence_dir=tmp_path,
             conversation_id=conversation_id,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as resumed:
         assert resumed.max_budget_per_run is None
@@ -1553,11 +1403,10 @@ def test_local_budget_property_uses_persisted_state(tmp_path, mock_llm):
 def test_local_budget_old_snapshot_without_cap_resumes_unbounded(tmp_path, mock_llm):
     with closing(
         LocalConversation(
-            agent=FixtureAgent(llm=mock_llm, tools=[]),
+            agent=FixtureAgent(llm=mock_llm),
             workspace=tmp_path,
             persistence_dir=tmp_path,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as created:
         conversation_id = created.id
@@ -1573,7 +1422,6 @@ def test_local_budget_old_snapshot_without_cap_resumes_unbounded(tmp_path, mock_
             persistence_dir=tmp_path,
             conversation_id=conversation_id,
             delete_on_close=False,
-            visualizer=None,
         )
     ) as resumed:
         assert resumed.max_budget_per_run is None

@@ -42,8 +42,16 @@ from openhands.agent_server.env_parser import (
     merge,
     to_env,
 )
-from openhands.sdk.security.risk import SecurityRisk
 from tests.sdk.utils.test_discriminated_union import Animal, Dog
+
+
+class SecurityRisk(str, Enum):
+    """Upper-case str enum (same shape as the retired SDK SecurityRisk)."""
+
+    UNKNOWN = "UNKNOWN"
+    LOW = "LOW"
+    MEDIUM = "MEDIUM"
+    HIGH = "HIGH"
 
 
 class NodeModel(BaseModel):

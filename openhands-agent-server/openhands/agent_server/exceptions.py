@@ -38,18 +38,9 @@ class GoalAlreadyRunning(ValueError):
         super().__init__("goal_already_running")
 
 
-class CondensationUnavailable(ValueError):
-    """The conversation's agent has no condenser that handles requests."""
-
-
 class InvalidParentConversation(ValueError):
     """``parent_conversation_id`` is unknown, self-referential, or in
     a different workspace."""
-
-
-class UnavailableAgentTool(ValueError):
-    """The agent names a tool whose ``tool_module_qualnames`` module the server
-    cannot import, so the agent could never be built."""
 
 
 class CredentialBindingActivationRequired(Conflict, RuntimeError):

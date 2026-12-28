@@ -400,21 +400,26 @@ def test_real_pydantic_nested_secrets_roundtrip(cipher):
 
 
 def test_real_pydantic_persisted_settings_roundtrip(cipher):
-    """Test PersistedSettings serialization with encrypted LLM api_key.
+    """Test PersistedSettings serialization with an encrypted agent secret.
 
-    This tests the primary use case: full PersistedSettings with
-    agent_settings.verification.critic_api_key encrypted and round-tripped.
+    This tests the primary use case: full PersistedSettings with an
+    agent_settings MCP server env secret encrypted and round-tripped.
     """
     from openhands.agent_server.persistence.models import PersistedSettings
+    from openhands.sdk.mcp.config import coerce_mcp_config, dump_mcp_config
 
     # Create settings with secret
-    settings = PersistedSettings()
-    assert isinstance(settings.agent_settings, ACPAgentSettings)
-    settings.agent_settings.verification.critic_api_key = SecretStr("sk-test-key-12345")
+    settings = PersistedSettings(
+        agent_settings=ACPAgentSettings(
+            mcp_config=coerce_mcp_config(
+                {"tools": {"command": "echo", "env": {"TOKEN": "sk-test-key-12345"}}}
+            )
+        )
+    )
 
     # Serialize with cipher
     data = settings.model_dump(mode="json", context={"cipher": cipher})
-    encrypted_key = data["agent_settings"]["verification"]["critic_api_key"]
+    encrypted_key = data["agent_settings"]["mcp_config"]["tools"]["env"]["TOKEN"]
 
     # Should be encrypted (not plaintext, not redacted)
     assert encrypted_key != "sk-test-key-12345"
@@ -423,10 +428,8 @@ def test_real_pydantic_persisted_settings_roundtrip(cipher):
     # Deserialize (decrypt)
     restored = PersistedSettings.model_validate(data, context={"cipher": cipher})
     assert isinstance(restored.agent_settings, ACPAgentSettings)
-    restored_key = restored.agent_settings.verification.critic_api_key
-    assert restored_key is not None
-    assert isinstance(restored_key, SecretStr)
-    assert restored_key.get_secret_value() == "sk-test-key-12345"
+    restored_env = dump_mcp_config(restored.agent_settings.mcp_config)["tools"]["env"]
+    assert restored_env["TOKEN"] == "sk-test-key-12345"
 
 
 # ── decrypt_str_with_cipher_or_keep / validate_secret_dict tests ────────

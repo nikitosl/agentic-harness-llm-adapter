@@ -1,8 +1,5 @@
 import asyncio
 import os
-import shutil
-import sys
-import tempfile
 import threading
 import traceback
 import uuid
@@ -11,11 +8,9 @@ from concurrent.futures import Future
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from importlib.metadata import version
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-import libtmux
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -44,7 +39,6 @@ from openhands.agent_server.config import (
     export_session_api_key,
     load_config,
 )
-from openhands.agent_server.conversation_lease import _is_pid_alive
 from openhands.agent_server.conversation_router import (
     conversation_catalog_router,
     conversation_router,
@@ -73,7 +67,6 @@ from openhands.agent_server.llm_router import llm_router
 from openhands.agent_server.local_secret_resolver import local_secret_resolution
 from openhands.agent_server.marketplaces_router import marketplaces_router
 from openhands.agent_server.mcp_router import mcp_oauth_redirect_router, mcp_router
-from openhands.agent_server.meta_profiles_router import meta_profiles_router
 from openhands.agent_server.middleware import CORSDispatcher
 from openhands.agent_server.openai.router import (
     check_openai_api_key,
@@ -101,7 +94,6 @@ from openhands.agent_server.server_details_router import (
 )
 from openhands.agent_server.settings_router import settings_router
 from openhands.agent_server.skills_router import skills_router
-from openhands.agent_server.sub_agents_router import sub_agents_router
 from openhands.agent_server.telemetry import (
     build_telemetry_sink,
     emit_server_started,
@@ -120,156 +112,14 @@ from openhands.agent_server.telemetry.models import (
 )
 from openhands.agent_server.telemetry.sanitizer import normalize_exception
 from openhands.agent_server.tool_preload_service import ToolPreloadService
-from openhands.agent_server.tool_router import tool_router
 from openhands.agent_server.vscode_router import vscode_router
 from openhands.agent_server.workspaces_router import workspaces_router
 from openhands.sdk.errors import DomainError
 from openhands.sdk.logger import DEBUG, get_logger
-from openhands.sdk.tool.registry import seal_tool_catalog, unseal_tool_catalog
 from openhands.sdk.utils.redact import sanitize_dict
-from openhands.tools.terminal.constants import (
-    TMUX_SOCKET_NAME,
-    TMUX_SOCKET_OWNER_OPTION,
-)
-from openhands.tools.terminal.env import UTF8_FALLBACK_LOCALE, ensure_utf8_locale
-from openhands.tools.terminal.terminal.tmux_terminal import _socket_creation_lock
 
 
 logger = get_logger(__name__)
-
-
-# tmux binds $TMUX_TMPDIR/tmux-<uid>/<socket name>, and fails with "File name
-# too long" when that does not fit sockaddr_un.sun_path (108 bytes on Linux,
-# 104 on macOS and the BSDs, NUL included).
-_MAX_TMUX_SOCKET_PATH = 107 if sys.platform.startswith("linux") else 103
-_MAX_TMUX_SOCKET_NAME = len(f"{TMUX_SOCKET_NAME}-{uuid.uuid4().hex}")
-_SHORT_TMUX_TMPDIR_ROOT = Path("/tmp")
-
-
-def _fits_tmux_socket(tmux_tmpdir: Path) -> bool:
-    if os.name != "posix":
-        return True
-    socket_dir = Path(os.path.realpath(tmux_tmpdir)) / f"tmux-{os.getuid()}"
-    socket_path_len = len(os.fsencode(socket_dir)) + 1 + _MAX_TMUX_SOCKET_NAME
-    return socket_path_len <= _MAX_TMUX_SOCKET_PATH
-
-
-def _default_server_tmux_tmpdir() -> Path:
-    name = f"openhands-agent-server-{os.getpid()}"
-    tmux_tmpdir = Path(tempfile.gettempdir()) / name
-    if _fits_tmux_socket(tmux_tmpdir):
-        return tmux_tmpdir
-    # macOS's per-user $TMPDIR (/var/folders/...) is too deep for a socket.
-    return _SHORT_TMUX_TMPDIR_ROOT / name
-
-
-def _ensure_server_tmux_tmpdir() -> tuple[Path, bool, bool]:
-    """Return the tmux directory, whether it was defaulted, and whether this
-    call created it (only then is it removed at shutdown)."""
-    existing = os.getenv("TMUX_TMPDIR")
-    if existing and _fits_tmux_socket(Path(existing)):
-        return Path(existing), False, False
-
-    tmux_tmpdir = _default_server_tmux_tmpdir()
-    created = not tmux_tmpdir.exists()
-    tmux_tmpdir.mkdir(parents=True, exist_ok=True)
-    os.environ["TMUX_TMPDIR"] = str(tmux_tmpdir)
-    if existing:
-        logger.warning(
-            "TMUX_TMPDIR %s is too long for tmux socket paths; "
-            "using per-server tmux directory %s instead",
-            existing,
-            tmux_tmpdir,
-        )
-    else:
-        logger.info(
-            "TMUX_TMPDIR not set; defaulting to per-server tmux directory %s",
-            tmux_tmpdir,
-        )
-    return tmux_tmpdir, True, created
-
-
-def _isolated_socket_names(socket_dir: Path) -> list[str]:
-    """Return per-instance socket names present in *socket_dir*."""
-    return [
-        path.name
-        for path in socket_dir.glob(f"{TMUX_SOCKET_NAME}-" + "[0-9a-f]" * 32)
-        if path.is_socket()
-    ]
-
-
-def _kill_sessions(server: libtmux.Server) -> None:
-    for session in server.sessions:
-        try:
-            session.kill()
-        except Exception as e:
-            logger.warning("Failed to kill tmux session %s: %s", session, e)
-
-
-def _socket_owner_pid(server: libtmux.Server) -> int | None:
-    """Return the recorded owner PID for a socket, or None when unknown."""
-    try:
-        raw = server.show_option(
-            TMUX_SOCKET_OWNER_OPTION, global_=True, scope=None, ignore_errors=True
-        )
-    except Exception:
-        return None
-    if raw is None:
-        return None
-    try:
-        return int(str(raw).strip())
-    except ValueError:
-        return None
-
-
-def _reclaim_stale_tmux_sockets(socket_dir: Path) -> None:
-    """Reclaim the legacy socket and any isolated socket whose owner is gone."""
-    try:
-        _kill_sessions(libtmux.Server(socket_name=TMUX_SOCKET_NAME))
-    except Exception as e:
-        logger.warning("Failed to cleanup tmux socket %s: %s", TMUX_SOCKET_NAME, e)
-
-    for socket_name in _isolated_socket_names(socket_dir):
-        try:
-            server = libtmux.Server(socket_name=socket_name)
-            owner_pid = _socket_owner_pid(server)
-            if owner_pid is not None and _is_pid_alive(owner_pid):
-                logger.debug(
-                    "Leaving tmux socket %s alone; owner pid %s is alive",
-                    socket_name,
-                    owner_pid,
-                )
-                continue
-            _kill_sessions(server)
-        except Exception as e:
-            logger.warning("Failed to cleanup tmux socket %s: %s", socket_name, e)
-
-
-def _cleanup_stale_tmux_sessions() -> None:
-    """Clean up legacy and isolated terminal sockets on server startup.
-
-    The legacy socket (``openhands``) is always reclaimed. Per-instance
-    sockets (``openhands-<32 hex>``) are only reclaimed when their owning
-    process is gone: several agent-servers may share one externally supplied
-    ``TMUX_TMPDIR``, and killing a live sibling's sessions silently destroys
-    that conversation's terminal.
-
-    The scan holds the same cross-process creation lock that terminal setup
-    takes between creating a socket and recording its owner, so a socket that
-    is still being set up by a live process is never reclaimed as stale.
-    """
-    if os.name != "posix":
-        return
-    socket_dir = Path(os.environ.get("TMUX_TMPDIR", "/tmp")) / f"tmux-{os.getuid()}"
-
-    try:
-        with _socket_creation_lock():
-            _reclaim_stale_tmux_sockets(socket_dir)
-    except Exception as e:
-        # The lock only closes a rare startup race; it must never stop cleanup
-        # from running (or the server from starting).
-        logger.warning("tmux socket creation lock unavailable: %s", e)
-        _reclaim_stale_tmux_sockets(socket_dir)
 
 
 TRACE_FLUSH_TIMEOUT_MILLIS = 5000
@@ -306,17 +156,9 @@ async def _flush_trace_export() -> None:
 
 @asynccontextmanager
 async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
-    original_tmux_tmpdir = os.environ.get("TMUX_TMPDIR")
     original_session_api_key = os.environ.get(V1_SESSION_API_KEY_ENV)
-    tmux_tmpdir, tmux_tmpdir_was_defaulted, tmux_tmpdir_was_created = (
-        _ensure_server_tmux_tmpdir()
-    )
-    # Stale-session cleanup below queries tmux before any terminal exists.
-    locale_override = ensure_utf8_locale() if os.name == "posix" else None
     secret_resolution: local_secret_resolution | None = None
     try:
-        # Clean up stale tmux sessions from previous server runs
-        _cleanup_stale_tmux_sessions()
         backend_manager = getattr(api.state, "canvas_extension_backend_manager", None)
         if backend_manager is not None:
             await backend_manager.reap_orphans()
@@ -341,8 +183,6 @@ async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
         )
         if not deferred:
             emit_server_started()
-
-        seal_tool_catalog()
 
         vscode_service = context.vscode_service
         tool_preload_service = ToolPreloadService() if config.preload_tools else None
@@ -483,7 +323,6 @@ async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
         # after `async with service` so terminal events are still accepted.
         if secret_resolution is not None:
             secret_resolution.__exit__(None, None, None)
-        unseal_tool_catalog()
         backend_manager = getattr(api.state, "canvas_extension_backend_manager", None)
         if backend_manager is not None:
             await backend_manager.shutdown()
@@ -491,35 +330,11 @@ async def api_lifespan(api: FastAPI) -> AsyncIterator[None]:
         await shutdown_telemetry_sink()
         await _flush_trace_export()
 
-        if tmux_tmpdir_was_defaulted:
-            if os.environ.get("TMUX_TMPDIR") == str(tmux_tmpdir):
-                if original_tmux_tmpdir is None:
-                    os.environ.pop("TMUX_TMPDIR", None)
-                else:
-                    os.environ["TMUX_TMPDIR"] = original_tmux_tmpdir
-        if locale_override is not None:
-            locale_name, original_locale = locale_override
-            if os.environ.get(locale_name) == UTF8_FALLBACK_LOCALE:
-                if original_locale is None:
-                    os.environ.pop(locale_name, None)
-                else:
-                    os.environ[locale_name] = original_locale
         if os.environ.get(V1_SESSION_API_KEY_ENV) != original_session_api_key:
             if original_session_api_key is None:
                 os.environ.pop(V1_SESSION_API_KEY_ENV, None)
             else:
                 os.environ[V1_SESSION_API_KEY_ENV] = original_session_api_key
-        if tmux_tmpdir_was_created:
-            # Only the per-server directory this process created; a
-            # user-provided TMUX_TMPDIR is never removed.
-            try:
-                shutil.rmtree(tmux_tmpdir)
-            except OSError as e:
-                logger.warning(
-                    "Failed to remove per-server tmux directory %s: %s",
-                    tmux_tmpdir,
-                    e,
-                )
 
 
 def _emit_request_failed(request: Request, exc: Exception, error_id: str) -> None:
@@ -684,11 +499,8 @@ def _add_api_routes(app: FastAPI) -> None:
     api_router.include_router(settings_router)
     api_router.include_router(workspaces_router)
     api_router.include_router(agent_profiles_router)
-    api_router.include_router(tool_router)
-    api_router.include_router(sub_agents_router)
     api_router.include_router(profiles_router)
     api_router.include_router(provider_connections_router)
-    api_router.include_router(meta_profiles_router)
     # /api/auth/* mints workspace cookies and requires the header to bootstrap,
     # so it lives under the header-only auth group.
     api_router.include_router(auth_router)

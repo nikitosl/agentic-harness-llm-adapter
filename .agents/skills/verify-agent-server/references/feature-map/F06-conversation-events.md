@@ -73,9 +73,8 @@ Routes: `GET /api/conversations/{conversation_id}/events/search`,
   or `{"type": "image", "image_urls": [...]}` (http or `data:` URLs). An
   optional `sender_conversation_id` (a conversation UUID) marks a message
   that another conversation's agent sends, not the user; it is left out of
-  the request schema's dumps while unset. The Python SDK `RemoteConversation.send_message()` and the
-  TypeScript `RemoteConversation.sendMessage()` always send `run: false` and
-  then call `POST /run` separately; `ConversationClient.sendEvent()` posts the
+  the request schema's dumps while unset. The TypeScript `RemoteConversation.sendMessage()` always sends `run: false` and
+  then calls `POST /run` separately; `ConversationClient.sendEvent()` posts the
   body as given. Recipes drive the route directly (`api POST`), so the body
   and the status are exactly what a client sends and sees; the CLI's
   `conversation send` wraps the same route for other families.

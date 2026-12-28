@@ -18,6 +18,7 @@ from pydantic import SecretStr
 import openhands.sdk.llm.llm as legacy_llm_module
 from openhands.sdk.conversation import Conversation
 from openhands.sdk.conversation.state import ConversationExecutionStatus
+from openhands.sdk.event import MessageEvent
 from openhands.sdk.llm import LLM, LLMCallContext, Message, TextContent
 from openhands.sdk.llm.call_context import llm_call_context_scope
 from openhands.sdk.llm.options.chat_options import select_chat_options
@@ -35,7 +36,18 @@ def _llm(**kwargs) -> LLM:
 
 
 def _agent(llm: LLM | None = None) -> FixtureAgent:
-    return FixtureAgent(llm=llm or _llm(), tools=[])
+    return FixtureAgent(llm=llm or _llm())
+
+
+class _CallContextReplyAgent(FixtureAgent):
+    """One LLM call per turn, with no call context passed explicitly."""
+
+    def step(self, conversation, on_event, on_token=None) -> None:
+        response = self.llm.completion(
+            [Message(role="user", content=[TextContent(text="hi")])]
+        )
+        on_event(MessageEvent(source="agent", llm_message=response.message))
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "reply")
 
 
 # ── LLMCallContext unit tests ──────────────────────────────────────────
@@ -256,23 +268,8 @@ def test_shared_agent_context_reaches_live_llm_transport():
                     "choices": [
                         {
                             "index": 0,
-                            "message": {
-                                "role": "assistant",
-                                "content": None,
-                                "tool_calls": [
-                                    {
-                                        "id": "call_finish",
-                                        "type": "function",
-                                        "function": {
-                                            "name": "finish",
-                                            "arguments": json.dumps(
-                                                {"message": "done"}
-                                            ),
-                                        },
-                                    }
-                                ],
-                            },
-                            "finish_reason": "tool_calls",
+                            "message": {"role": "assistant", "content": "done"},
+                            "finish_reason": "stop",
                         }
                     ],
                     "usage": {
@@ -303,9 +300,9 @@ def test_shared_agent_context_reaches_live_llm_transport():
             usage_id="live-context-test",
             stream=False,
         )
-        agent = _agent(llm)
-        first = Conversation(agent=agent, visualizer=None)
-        second = Conversation(agent=agent, visualizer=None)
+        agent = _CallContextReplyAgent(llm=llm)
+        first = Conversation(agent=agent)
+        second = Conversation(agent=agent)
         conversations.extend([first, second])
         first.send_message("first")
         second.send_message("second")
@@ -329,7 +326,7 @@ def test_shared_agent_context_reaches_live_llm_transport():
 def test_extra_headers_not_polluted_by_session_id():
     """Applying conversation context must not mutate configured headers."""
     llm = _llm(extra_headers={"X-Custom": "keep-me"})
-    conv = Conversation(agent=FixtureAgent(llm=llm, tools=[]))
+    conv = Conversation(agent=FixtureAgent(llm=llm))
 
     # extra_headers should only contain user-supplied values
     headers = conv.agent.llm.extra_headers or {}

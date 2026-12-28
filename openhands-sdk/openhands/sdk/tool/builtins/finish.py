@@ -1,21 +1,9 @@
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, ClassVar, Self
+"""The action and observation that close each ACP agent turn."""
 
 from pydantic import Field
 from rich.text import Text
 
-from openhands.sdk.tool.tool import (
-    Action,
-    Observation,
-    ToolAnnotations,
-    ToolDefinition,
-    ToolExecutor,
-)
-
-
-if TYPE_CHECKING:
-    from openhands.sdk.conversation.base import BaseConversation
-    from openhands.sdk.conversation.state import ConversationState
+from openhands.sdk.tool.schema import Action, Observation
 
 
 class FinishAction(Action):
@@ -41,68 +29,3 @@ class FinishObservation(Observation):
     def visualize(self) -> Text:
         """Return an empty Text representation since the message is in the action."""
         return Text()
-
-
-TOOL_DESCRIPTION = """Signals the completion of the current task or conversation.
-
-Use this tool when:
-- You have successfully completed the user's requested task
-- You cannot proceed further due to technical limitations or missing information
-
-The message should include:
-- A clear summary of actions taken and their results
-- Any next steps for the user
-- Explanation if you're unable to complete the task
-- Any follow-up questions if more information is needed
-"""
-
-
-class FinishExecutor(ToolExecutor):
-    def __call__(
-        self,
-        action: FinishAction,
-        conversation: "BaseConversation | None" = None,  # noqa: ARG002
-    ) -> FinishObservation:
-        return FinishObservation.from_text(text=action.message)
-
-
-class FinishTool(ToolDefinition[FinishAction, FinishObservation]):
-    """Tool for signaling the completion of a task or conversation."""
-
-    user_selectable: ClassVar[bool] = False
-
-    @classmethod
-    def create(
-        cls,
-        conv_state: "ConversationState | None" = None,  # noqa: ARG003
-        **params,
-    ) -> Sequence[Self]:
-        """Create FinishTool instance.
-
-        Args:
-            conv_state: Optional conversation state (not used by FinishTool).
-            **params: Additional parameters (none supported).
-
-        Returns:
-            A sequence containing a single FinishTool instance.
-
-        Raises:
-            ValueError: If any parameters are provided.
-        """
-        if params:
-            raise ValueError("FinishTool doesn't accept parameters")
-        return [
-            cls(
-                action_type=FinishAction,
-                observation_type=FinishObservation,
-                description=TOOL_DESCRIPTION,
-                executor=FinishExecutor(),
-                annotations=ToolAnnotations(
-                    title="finish",
-                    readOnlyHint=True,
-                    destructiveHint=False,
-                    idempotentHint=True,
-                    openWorldHint=False,
-                ),
-            )
-        ]

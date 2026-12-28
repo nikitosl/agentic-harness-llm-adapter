@@ -1,22 +1,19 @@
-# Fork, navigate, condense and ask_agent
+# Fork, navigate and ask_agent
 
 How a consumer branches and inspects a conversation's history without
 starting over. `fork` deep-copies a conversation (its whole event log, or only
 the branch up to one event) into a new, independent, `idle` conversation that
 names its source. `navigate` moves the conversation's HEAD (`leaf_event_id`)
 to an earlier event, or to the empty tree, in place: nothing is deleted, and
-the next appended event starts a sibling branch. `condense` forces one
-condensation step now: the agent's summarizing condenser asks its model for a
-summary and records a `Condensation` event. `ask_agent` asks the agent's model
+the next appended event starts a sibling branch. `ask_agent` asks the agent's model
 a side question about the conversation and returns the answer without
 recording it or changing the status.
 
-Source: `openhands-agent-server/openhands/agent_server/conversation_router.py`, `openhands-agent-server/openhands/agent_server/conversation_service.py`, `openhands-agent-server/openhands/agent_server/event_service.py`, `openhands-agent-server/openhands/agent_server/models.py`, `openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py`, `openhands-sdk/openhands/sdk/conversation/state.py`, `openhands-sdk/openhands/sdk/context/condenser/`
+Source: `openhands-agent-server/openhands/agent_server/conversation_router.py`, `openhands-agent-server/openhands/agent_server/conversation_service.py`, `openhands-agent-server/openhands/agent_server/event_service.py`, `openhands-agent-server/openhands/agent_server/models.py`, `openhands-sdk/openhands/sdk/conversation/impl/local_conversation.py`, `openhands-sdk/openhands/sdk/conversation/state.py`
 
 Needs: `llm`
 
 Routes: `POST /api/conversations/{conversation_id}/ask_agent`,
-`POST /api/conversations/{conversation_id}/condense`,
 `POST /api/conversations/{conversation_id}/fork`,
 `POST /api/conversations/{conversation_id}/navigate`
 
@@ -36,19 +33,13 @@ Routes: `POST /api/conversations/{conversation_id}/ask_agent`,
 - `F10.navigate-empty`: `{}` or `{"event_id": null}` selects the empty tree (`leaf_event_id` null, `head_is_empty` true on disk); the next appended event becomes a new root (`parent_id` `__root__`).
 - `F10.navigate-errors`: an unknown `event_id` is 404 `Unknown event_id: ...` and an unknown conversation 404, a missing body 422, a missing key 401; none of them moves HEAD.
 - `F10.navigate-final-response`: after navigating back before the agent's answer, `agent_final_response` reports the active branch (empty), not the abandoned answer.
-- `F10.condense-llm`: on a finished DeepSeek conversation `POST /condense` answers 200 `{"success": true}` after recording one `CondensationRequest` and one `Condensation` with a summary, pushed live on the events socket; the status stays `finished`.
-- `F10.condense-no-condenser`: an agent without a request-handling condenser (condenser disabled, or `no_op`) gets an error naming the cause, and no `CondensationRequest` or other event is recorded.
-- `F10.condense-status`: that refusal is a client error (4xx), not a 500.
-- `F10.condense-llm-failure`: when the condenser's model is unreachable, condense answers 500 with an `error_id`, leaves the `CondensationRequest` pending and records no `Condensation`.
-- `F10.condense-pending-action`: on a conversation waiting for confirmation (`AlwaysConfirm`, one terminal action pending), condense never runs the pending action: the command has not run, no observation is recorded, the status stays `waiting_for_confirmation`, and condense either records a `Condensation` or is refused (409); accepting the action afterwards runs it exactly once.
-- `F10.condense-errors`: an unknown id is 404 `Conversation not found`, a malformed id 422, a missing key 401 (and records nothing).
 - `F10.ask-agent`: `POST /ask_agent` answers a question about the conversation with DeepSeek (200 `{"response": ...}`), records no message or action and pushes none on the socket, and leaves the status unchanged; the only event it adds is one `stats` `ConversationStateUpdateEvent` that reports the call's usage under `ask-agent-llm`, in the event log and on the socket.
 - `F10.ask-agent-errors`: a missing `question` is 422, a missing key 401, and an unreachable model 500 with an `error_id`.
 - `F10.ask-agent-running`: while a run waits on its model, `ask_agent` answers at once (it does not wait for the step), records nothing but its `stats` update (usage under `ask-agent-llm`) and leaves the status `running`.
 - `F10.ask-agent-unknown`: an unknown conversation id is 404, as the route documents.
 - `F10.ask-agent-usage-saved`: the usage of an ask is part of the conversation's `stats` on `GET /api/conversations/{id}` right after the call (an `ask-agent-llm` entry, as in the `stats` event the ask recorded) and is still there after a restart.
 - `F10.restart-persist`: after a restart, forks keep their lineage, title, tags, HEAD and events, a fork id that names a persisted but not yet loaded conversation is still 409, and a navigated empty HEAD stays empty (the next message is still a new root).
-- `F10.restart-cold-calls`: after a restart, condense and ask_agent work on a conversation whose agent has not been initialized yet, and ask_agent still sees the history (the codename).
+- `F10.restart-cold-calls`: after a restart, ask_agent works on a conversation whose agent has not been initialized yet and still sees the history (the codename).
 
 ## How to get to it (agent POV)
 
@@ -59,9 +50,6 @@ Routes: `POST /api/conversations/{conversation_id}/ask_agent`,
 - REST: `POST /api/conversations/{conversation_id}/navigate` (required body
   `{"event_id": "<id>" | null}`; `{}` means null; query `include_skills`),
   200 `ConversationInfo` with the new `leaf_event_id`; 404, 422.
-- REST: `POST /api/conversations/{conversation_id}/condense` (no body), 200
-  `{"success": true}` once the condensation step finished; 404, 409 (no
-  condenser that handles requests), 500.
 - REST: `POST /api/conversations/{conversation_id}/ask_agent` (body
   `{"question": "..."}`), 200 `{"response": "..."}`; 404, 422, 500.
 - Second views used here: `GET /api/conversations/{conversation_id}`,
@@ -71,20 +59,12 @@ Routes: `POST /api/conversations/{conversation_id}/ask_agent`,
   requests an `llm-stub` received (`sink read`), and the events socket
   `/sockets/events/{conversation_id}`. `POST .../interrupt` (the run family)
   only ends the stub run in `F10.ask-agent-running`.
-- SDK: `RemoteConversation.fork(title=, tags=, reset_metrics=,
-  from_event_id=, conversation_id=)` returns a `RemoteConversation` on the
-  fork (passing `agent=` raises `NotImplementedError`);
-  `RemoteConversation.navigate_to(event_id | None)` posts and then refreshes
-  the cached state (HEAD is not broadcast); `RemoteConversation.condense()`;
-  `RemoteConversation.ask_agent(question)`
-  (`openhands-sdk/openhands/sdk/conversation/impl/remote_conversation.py`).
-  Example: `examples/02_remote_agent_server/11_conversation_fork.py`.
 - TypeScript client: `ConversationClient.forkConversation`,
-  `navigateConversation`, `condenseConversation`, `askAgent`
+  `navigateConversation`, `askAgent`
   (`clients/typescript/src/client/conversation-client.ts`) and
-  `RemoteConversation.fork`, `navigateTo`, `condense`, `askAgent`
+  `RemoteConversation.fork`, `navigateTo`, `askAgent`
   (`clients/typescript/src/conversation/remote-conversation.ts`).
-- Every recipe below drives the REST routes directly; the SDK and TypeScript
+- Every recipe below drives the REST routes directly; the TypeScript
   methods are thin wrappers over the same calls.
 
 ## Driving it with control-agent-server
@@ -98,9 +78,8 @@ Preconditions:
   fully-qualified event kinds that `events/search` and `events/count` filter
   on; `S`, a conversation on an unreachable placeholder model with two user
   messages that never runs (`$E1` = `QA_F10_M1`, `$E2` = `QA_F10_M2`); `A`, a
-  DeepSeek flash conversation told a codename and run to `finished`; `NC` and
-  `NOOP`, offline agents whose condenser is disabled or `no_op`; `OFF`, an
-  offline agent with the default summarizing condenser; and an `llm-stub`
+  DeepSeek flash conversation told a codename and run to `finished`; and an
+  `llm-stub`
   (`$SIDE_AGENT`) whose first call hangs for 300 s and whose later calls
   answer `QA_F10_SIDE` (a run that waits on its model cannot be held open
   with a real model). Only `A` calls a model here; the `F10.ask-agent-running`
@@ -110,20 +89,14 @@ Preconditions:
 control-agent-server llm preset deepseek
 NOPE=$(python3 -c 'import uuid; print(uuid.uuid4())')
 MSG=openhands.sdk.event.llm_convertible.message.MessageEvent
-CREQ=openhands.sdk.event.condenser.CondensationRequest
-COND=openhands.sdk.event.condenser.Condensation
 ACT=openhands.sdk.event.llm_convertible.action.ActionEvent
 STATE=openhands.sdk.event.conversation_state.ConversationStateUpdateEvent
-OFFLINE_LLM='{"model": "openai/qa-offline", "api_key": "qa-offline-key", "base_url": "http://127.0.0.1:9/v1", "num_retries": 0}'
 S=$(control-agent-server conversation start --placeholder-agent --no-autotitle --no-run --prompt QA_F10_M1 --print-id)
 control-agent-server api POST "/api/conversations/$S/events" --json '{"role": "user", "content": [{"type": "text", "text": "QA_F10_M2"}], "run": false}' --expect 200 --quiet
 E1=$(control-agent-server api GET "/api/conversations/$S/events/search" --query kind=$MSG --query body=QA_F10_M1 --check items len-eq 1 --field items.0.id)
 E2=$(control-agent-server api GET "/api/conversations/$S/events/search" --query kind=$MSG --query body=QA_F10_M2 --check items len-eq 1 --field items.0.id)
 A=$(control-agent-server conversation start --tools none --no-autotitle --prompt 'The project codename is PELICAN. Reply with just: OK' --wait --until finished,error --timeout 180 --print-id)
 control-agent-server api GET "/api/conversations/$A" --check execution_status eq finished --quiet
-NC=$(control-agent-server conversation start --body-json "{\"agent_settings\": {\"agent_kind\": \"openhands\", \"llm\": $OFFLINE_LLM, \"tools\": [], \"condenser\": {\"enabled\": false}}}" --no-autotitle --no-run --prompt QA_F10_NC --print-id)
-NOOP=$(control-agent-server conversation start --body-json "{\"agent_settings\": {\"agent_kind\": \"openhands\", \"llm\": $OFFLINE_LLM, \"tools\": [], \"condenser\": {\"condenser_kind\": \"no_op\"}}}" --no-autotitle --no-run --prompt QA_F10_NOOP --print-id)
-OFF=$(control-agent-server conversation start --placeholder-agent --no-autotitle --no-run --prompt QA_F10_OFFLINE --print-id)
 SIDE=$(control-agent-server fixture llm-stub --name qa-f10-side --step hang:300 --step reply:QA_F10_SIDE --print-path)
 SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key\", \"base_url\": \"$SIDE/v1\", \"num_retries\": 0}, \"tools\": []}"
 ```
@@ -261,8 +234,8 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   agents.
   ```sh
   KF=$(control-agent-server api POST "/api/conversations/$S/fork" --expect 201 --field id)
-  control-agent-server state cat base_state.json --conversation "$S" --max-chars 200 --check agent.llm.api_key exists --check agent.condenser.llm.api_key exists
-  control-agent-server state cat base_state.json --conversation "$KF" --max-chars 200 --check agent.llm.api_key exists --check agent.condenser.llm.api_key exists
+  control-agent-server state cat base_state.json --conversation "$S" --max-chars 200 --check agent.llm.api_key exists
+  control-agent-server state cat base_state.json --conversation "$KF" --max-chars 200 --check agent.llm.api_key exists
   ```
   Expected: both files hold the keys (encrypted with the server's cipher;
   `state cat` shows `<redacted:encrypted>`). `LocalConversation.fork` builds
@@ -327,7 +300,7 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   as `$E2`: two sibling branches. State changes do arrive as
   `ConversationStateUpdateEvent` frames keyed by field
   (`last_user_message_id` here), but no frame announces the HEAD move, which
-  is why the SDK and TypeScript `navigate` methods refresh their state with a
+  is why the TypeScript `navigate` methods refresh their state with a
   GET. HEAD now sits on the new message.
 - **Navigate to the empty tree (`F10.navigate-empty`).** `{}` and
   `{"event_id": null}` are the same request.
@@ -360,7 +333,7 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   a key (the same request with the key worked in `F10.navigate-event`). HEAD
   is still empty.
 - **Final response after navigating back (`F10.navigate-final-response`).**
-  Use a fork of `A` so `A` keeps its history for the condense bullets.
+  Use a fork of `A` so `A` keeps its history for the ask bullets.
   ```sh
   AN=$(control-agent-server api POST "/api/conversations/$A/fork" --expect 201 --field id)
   U1=$(control-agent-server api GET "/api/conversations/$AN/events/search" --query kind=$MSG --query source=user --check items len-eq 1 --field items.0.id)
@@ -374,108 +347,6 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   branch, not the abandoned answer (`OK`). The status stays `finished`, so
   `POST /run` right after such a navigate does nothing; send a new message to
   regenerate.
-- **Condense with DeepSeek (`F10.condense-llm`).** `A` uses the default
-  `LLMSummarizingCondenser` on DeepSeek flash.
-  ```sh
-  control-agent-server api GET "/api/conversations/$A" --quiet --check agent.condenser.kind eq LLMSummarizingCondenser
-  control-agent-server ws start "/sockets/events/$A" --name qa-f10-condense --duration 180
-  control-agent-server ws read qa-f10-condense --wait 15 --kinds ConversationStateUpdateEvent --contains full_state --expect-min 1
-  control-agent-server api POST "/api/conversations/$A/condense" --expect 200 --check success eq true --timeout 180 --save F10.condense-llm/condense
-  control-agent-server ws stop qa-f10-condense --wait 30 --kinds Condensation --expect-min 1 --save F10.condense-llm/frames
-  control-agent-server ws read qa-f10-condense --kinds CondensationRequest --expect-min 1
-  control-agent-server api GET "/api/conversations/$A/events/count" --query kind=$CREQ --check . eq 1
-  control-agent-server api GET "/api/conversations/$A/events/count" --query kind=$COND --check . eq 1
-  control-agent-server api GET "/api/conversations/$A/events/search" --query kind=$COND \
-    --check items.0.summary matches '\S' --check items.0.forgotten_event_ids len-ge 1 --save F10.condense-llm/condensation
-  control-agent-server api GET "/api/conversations/$A" --quiet --check execution_status eq finished
-  ```
-  The call returns after the summary exists: one `CondensationRequest` and
-  one `Condensation` (non-empty `summary`, at least one forgotten event id),
-  both pushed on the socket; `A` is still `finished`.
-- **No request-handling condenser (`F10.condense-no-condenser`).** `NC` has
-  its condenser disabled, `NOOP` a `no_op` one.
-  ```sh
-  control-agent-server api GET "/api/conversations/$NC" --quiet --check agent.condenser eq null
-  control-agent-server api GET "/api/conversations/$NOOP" --quiet --check agent.condenser.kind eq NoOpCondenser
-  N_NC=$(control-agent-server api GET "/api/conversations/$NC/events/count" --field .)
-  N_NOOP=$(control-agent-server api GET "/api/conversations/$NOOP/events/count" --field .)
-  control-agent-server api POST "/api/conversations/$NC/condense" --expect 4xx,5xx --check . matches 'No condenser configured' --save F10.condense-no-condenser/disabled
-  control-agent-server api POST "/api/conversations/$NOOP/condense" --expect 4xx,5xx --check . matches 'NoOpCondenser does not handle condensation requests' --save F10.condense-no-condenser/no-op
-  control-agent-server api GET "/api/conversations/$NC/events/count" --check . eq "$N_NC"
-  control-agent-server api GET "/api/conversations/$NOOP/events/count" --check . eq "$N_NOOP"
-  control-agent-server api GET "/api/conversations/$NOOP/events/count" --query kind=$CREQ --check . eq 0
-  control-agent-server api GET "/api/conversations/$NC" --quiet --check execution_status eq idle
-  ```
-  Both calls fail, naming the cause (`Cannot condense conversation: No
-  condenser configured` / `Condenser NoOpCondenser does not handle
-  condensation requests`; the check reads the whole body), and neither
-  conversation gains an event.
-- **Refusal status (`F10.condense-status`).** A missing condenser
-  is the caller's configuration, not a server fault.
-  ```sh
-  control-agent-server api GET "/api/conversations/$NC" --quiet --check execution_status eq idle
-  control-agent-server api POST "/api/conversations/$NC/condense" --expect 409 --check detail contains 'No condenser configured' --save F10.condense-status/disabled
-  control-agent-server api POST "/api/conversations/$NOOP/condense" --expect 409 --check detail contains 'NoOpCondenser does not handle condensation requests' --save F10.condense-status/no-op
-  ```
-  Both answer 409 with the cause in `detail` (`Cannot condense
-  conversation: ...`) and log no traceback: `EventService.condense` checks
-  the agent's condenser before stepping and the route maps that refusal to
-  409, since the same request succeeds once the agent has a condenser that
-  handles requests.
-- **Unreachable condenser model (`F10.condense-llm-failure`).** `OFF` uses
-  the default summarizing condenser on an unreachable placeholder model.
-  ```sh
-  control-agent-server api GET "/api/conversations/$OFF" --quiet --check agent.condenser.kind eq LLMSummarizingCondenser
-  control-agent-server api POST "/api/conversations/$OFF/condense" --expect 500 --check error_id exists --timeout 120 --save F10.condense-llm-failure/condense
-  control-agent-server api GET "/api/conversations/$OFF/events/count" --query kind=$CREQ --check . eq 1
-  control-agent-server api GET "/api/conversations/$OFF/events/count" --query kind=$COND --check . eq 0
-  control-agent-server api GET "/api/conversations/$OFF" --quiet --check execution_status eq idle
-  ```
-  500 with an `error_id` (the `exception` reads `Unable to compute forgotten
-  events`: the summary call and the hard-reset retries all failed). The
-  `CondensationRequest` stays in the log unhandled, so the next agent step
-  will try to condense first; no `Condensation` exists and the status is
-  still `idle`.
-- **Condense while an action awaits confirmation (`F10.condense-pending-action`).**
-  A conversation of its own under `AlwaysConfirm`, with the default
-  summarizing condenser, on an `llm-stub` whose first answer is one terminal
-  command and whose later answers are plain text (a summary, then a reply).
-
-  Needs: `tmux`
-  ```sh
-  PW="$AGENT_SERVER_VERIFY_RUN/fixtures/qa-f10-pending"; mkdir -p "$PW"
-  PSTUB=$(control-agent-server fixture llm-stub --name qa-f10-pending --step 'tool:terminal:{"command":"echo ran >> qa-f10-unapproved.txt"}' --step 'reply:QA_F10_PENDING_TEXT' --print-path)
-  PLLM="{\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key\", \"base_url\": \"$PSTUB/v1\", \"num_retries\": 0}"
-  P=$(control-agent-server api POST /api/conversations --json "{\"workspace\": {\"working_dir\": \"$PW\"}, \"agent_settings\": {\"agent_kind\": \"openhands\", \"llm\": $PLLM, \"tools\": [{\"name\": \"terminal\"}]}, \"confirmation_policy\": {\"kind\": \"AlwaysConfirm\"}, \"autotitle\": false}" --expect 201 --field id)
-  control-agent-server conversation send "$P" --text 'Run the command.' --wait --until waiting_for_confirmation --timeout 120
-  control-agent-server api GET "/api/conversations/$P" --quiet --check execution_status eq waiting_for_confirmation --check agent.condenser.kind eq LLMSummarizingCondenser
-  test ! -e "$PW/qa-f10-unapproved.txt"
-  PCODE=$(control-agent-server api POST "/api/conversations/$P/condense" --expect 200,409 --timeout 120 --save F10.condense-pending-action/condense | jq -r .status)
-  control-agent-server api GET "/api/conversations/$P/events/count" --query kind=openhands.sdk.event.llm_convertible.observation.ObservationEvent --check . eq 0 --save F10.condense-pending-action/observations
-  test ! -e "$PW/qa-f10-unapproved.txt"
-  control-agent-server api GET "/api/conversations/$P" --quiet --check execution_status eq waiting_for_confirmation
-  NCOND=$(control-agent-server api GET "/api/conversations/$P/events/count" --query kind=$COND --field .)
-  test "$PCODE" = 409 || test "$NCOND" -ge 1
-  control-agent-server api POST "/api/conversations/$P/events/respond_to_confirmation" --json '{"accept": true}' --expect 200
-  control-agent-server conversation wait "$P" --until finished --timeout 120
-  test "$(cat "$PW/qa-f10-unapproved.txt")" = ran
-  ```
-  Condense leaves the pending command alone (no file, no observation, still
-  `waiting_for_confirmation`) and accepting afterwards runs the command once.
-  With the default summarizing condenser it answers 200 `{"success": true}`
-  and records a `Condensation`: `LocalConversation._condense()` calls the
-  condenser directly on the history before the first pending action, never
-  an agent step, so nothing is confirmed implicitly. The SDK twin is
-  `S06.condense-pending-action`.
-- **Unknown, malformed and unauthenticated (`F10.condense-errors`).**
-  ```sh
-  control-agent-server api POST "/api/conversations/$NOPE/condense" --expect 404 --check detail eq 'Conversation not found' --save F10.condense-errors/unknown
-  control-agent-server api POST /api/conversations/not-a-uuid/condense --expect 422 --check detail.0.loc.1 eq conversation_id
-  control-agent-server api POST "/api/conversations/$A/condense" --auth none --expect 401
-  control-agent-server api GET "/api/conversations/$A/events/count" --query kind=$CREQ --check . eq 1
-  ```
-  404 `Conversation not found`, 422, 401; `A` still has exactly one
-  `CondensationRequest`.
 - **Ask a side question (`F10.ask-agent`).** Ask `A` about its own history
   while its socket is open.
   ```sh
@@ -543,14 +414,14 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   by the ask's `stats` update (an `ask-agent-llm` entry), and after the
   interrupt (which frees the run slot) no event carries the side answer.
 - **Unknown conversation (`F10.ask-agent-unknown`).** The route
-  documents 404, like condense and navigate.
+  documents 404, like navigate.
   ```sh
   control-agent-server api GET /openapi.json --auth none --quiet \
     --check 'paths./api/conversations/{conversation_id}/ask_agent.post.responses.404' exists
   control-agent-server api POST "/api/conversations/$NOPE/ask_agent" --json '{"question": "hi"}' --expect 404 --check detail eq 'Conversation not found' --save F10.ask-agent-unknown/unknown
   ```
-  Expected: 404 `{"detail": "Conversation not found"}`, the same answer
-  condense gives (`ConversationService.ask_agent` returns `None` for an
+  Expected: 404 `{"detail": "Conversation not found"}`
+  (`ConversationService.ask_agent` returns `None` for an
   unknown id and the router maps it to 404).
 - **State after a restart (`F10.restart-persist`).** Restart, then read the
   forks and `S`'s empty HEAD back.
@@ -575,19 +446,15 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   conversations, not only the loaded ones), leaving `FE` intact. The forks
   come back with their lineage, title, tags, HEAD and events; `S`'s HEAD is
   still empty, so the first message after the restart is a new root.
-- **Condense and ask on a cold conversation (`F10.restart-cold-calls`).**
+- **Ask on a cold conversation (`F10.restart-cold-calls`).**
   After the restart nothing has initialized `A`'s agent yet.
   ```sh
-  N_COND=$(control-agent-server api GET "/api/conversations/$A/events/count" --query kind=$COND --field .)
-  control-agent-server api POST "/api/conversations/$A/condense" --expect 200 --check success eq true --timeout 180 --save F10.restart-cold-calls/condense
-  control-agent-server api GET "/api/conversations/$A/events/count" --query kind=$COND --check . eq $((N_COND + 1))
   control-agent-server api POST "/api/conversations/$A/ask_agent" --json '{"question": "What is the project codename? Answer with the codename only."}' \
     --expect 200 --check response matches '(?i)pelican' --timeout 120 --save F10.restart-cold-calls/ask
   control-agent-server api GET "/api/conversations/$A" --quiet --check execution_status eq finished
   ```
-  A second `Condensation` is recorded and ask_agent still names the codename
-  from the reloaded history (the condenser keeps the first two events, the
-  system prompt and the user's message); `A` stays `finished`.
+  ask_agent still names the codename from the reloaded history; `A` stays
+  `finished`.
 - **Ask usage on GET and after a restart (`F10.ask-agent-usage-saved`).**
   A conversation of its own on an `llm-stub` with fixed usage numbers: the
   run's reply reports 11 prompt and 7 completion tokens, the ask's reply 5
@@ -630,7 +497,7 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
 - A fork's `tags` are the requested tags, or an empty set when omitted, in
   both the response and persisted metadata. The title is stored separately
   and adds no tag (#4814). Other stored configuration (secrets, plugins,
-  `parent_conversation_id`, client tools) is copied from the source. The
+  `parent_conversation_id`) is copied from the source. The
   fork's `last_user_message_id` starts `null`.
 - The fork's `base_state.json` is written with the source's cipher (the
   server's), so the fork's agent keeps its model keys
@@ -644,16 +511,12 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
 - HEAD moves are not broadcast on the events socket (`leaf_event_id` and
   `head_is_empty` changes are skipped by the state-change callback); clients
   re-read the conversation after `navigate`.
-- `condense` is synchronous and waits for a running step to finish (it takes
-  the state lock), so it can take as long as one model call. It needs a model:
-  without one that answers, it is a 500 that leaves a pending
-  `CondensationRequest` in the log.
 - `ask_agent` initializes the agent first, so on a conversation with no
   events yet (created without a message) it appends the `SystemPromptEvent`
   the first run would have written, even when the model call then fails. A
   conversation created with a message already has that event. During a run
-  it does not wait for the step (`F10.ask-agent-running`), unlike `condense`,
-  `fork` and `navigate`, which take the state lock (from source; not driven
+  it does not wait for the step (`F10.ask-agent-running`), unlike `fork` and
+  `navigate`, which take the state lock (from source; not driven
   here).
   Each call records and pushes one `stats` `ConversationStateUpdateEvent`
   whose `usage_to_metrics` includes an `ask-agent-llm` entry
@@ -665,5 +528,4 @@ SIDE_AGENT="{\"llm\": {\"model\": \"openai/qa-stub\", \"api_key\": \"qa-stub-key
   messages yet DeepSeek's answer came back as an empty `response` (200).
 - `fork` and `navigate` return `ConversationInfo` with
   `agent.agent_context.skills` emptied unless `?include_skills=true` (the
-  stored state keeps them); `condense` and `ask_agent` return no
-  conversation.
+  stored state keeps them); `ask_agent` returns no conversation.

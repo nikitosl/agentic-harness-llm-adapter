@@ -17,7 +17,6 @@ from openhands.sdk.llm.exceptions import LLMNoResponseError
 from openhands.sdk.llm.options.responses_options import select_responses_options
 from openhands.sdk.llm.utils.metrics import Metrics, TokenUsage
 from openhands.sdk.llm.utils.telemetry import Telemetry
-from openhands.sdk.tool.builtins.finish import FinishTool
 
 # Import common test utilities
 from tests.conftest import create_mock_litellm_response
@@ -61,10 +60,8 @@ def test_generate_dispatches_to_configured_api(default_llm, api_mode):
     if api_mode == "responses":
         responses.assert_called_once_with(
             messages=messages,
-            tools=None,
             include=None,
             store=False,
-            add_security_risk_prediction=False,
             on_token=None,
             call_context=None,
         )
@@ -72,8 +69,6 @@ def test_generate_dispatches_to_configured_api(default_llm, api_mode):
     else:
         completion.assert_called_once_with(
             messages=messages,
-            tools=None,
-            add_security_risk_prediction=False,
             on_token=None,
             call_context=None,
         )
@@ -98,10 +93,8 @@ async def test_agenerate_dispatches_to_configured_api(default_llm, api_mode):
     if api_mode == "responses":
         responses.assert_awaited_once_with(
             messages=messages,
-            tools=None,
             include=None,
             store=False,
-            add_security_risk_prediction=False,
             on_token=None,
             call_context=None,
         )
@@ -109,8 +102,6 @@ async def test_agenerate_dispatches_to_configured_api(default_llm, api_mode):
     else:
         completion.assert_awaited_once_with(
             messages=messages,
-            tools=None,
-            add_security_risk_prediction=False,
             on_token=None,
             call_context=None,
         )
@@ -438,26 +429,6 @@ def test_llm_token_counting(default_llm):
     assert token_count >= 0
 
 
-@patch("openhands.sdk.llm.llm.token_counter")
-def test_llm_token_counting_includes_tools(mock_token_counter, default_llm):
-    """Test LLM token counting forwards tool schemas to LiteLLM."""
-    mock_token_counter.return_value = 123
-    messages = [Message(role="user", content=[TextContent(text="Hello")])]
-    tools = list(FinishTool.create())
-
-    token_count = default_llm.get_token_count(
-        messages,
-        tools=tools,
-        add_security_risk_prediction=True,
-    )
-
-    assert token_count == 123
-    _, kwargs = mock_token_counter.call_args
-    assert len(kwargs["tools"]) == 1
-    assert kwargs["tools"][0]["function"]["name"] == "finish"
-    assert "message" in kwargs["tools"][0]["function"]["parameters"]["properties"]
-
-
 def test_llm_load_chat_template_tokenizer_prefers_transformers(monkeypatch):
     """The chat-template tokenizer uses Transformers when available."""
 
@@ -618,13 +589,8 @@ def test_llm_token_counting_prefers_chat_template_tokenizer(
     tokenizer = FakeChatTemplateTokenizer()
     default_llm._chat_template_tokenizer = tokenizer
     messages = [Message(role="user", content=[TextContent(text="Hello")])]
-    tools = list(FinishTool.create())
 
-    token_count = default_llm.get_token_count(
-        messages,
-        tools=tools,
-        add_security_risk_prediction=True,
-    )
+    token_count = default_llm.get_token_count(messages)
 
     assert token_count == 321
     mock_token_counter.assert_not_called()
@@ -633,8 +599,6 @@ def test_llm_token_counting_prefers_chat_template_tokenizer(
     assert applied_messages[0]["content"] == "Hello"
     assert kwargs["tokenize"] is True
     assert kwargs["add_generation_prompt"] is True
-    assert kwargs["tools"][0]["function"]["name"] == "finish"
-    assert "message" in kwargs["tools"][0]["function"]["parameters"]["properties"]
 
 
 @patch("openhands.sdk.llm.llm.token_counter")
@@ -783,38 +747,6 @@ def test_optional_tokenizer_loading_falls_back(monkeypatch, failure):
             )
             == 23
         )
-
-
-@patch("openhands.sdk.llm.llm.token_counter")
-def test_llm_token_counting_mocks_tools_for_non_native_models(mock_token_counter):
-    """Test token counting prompt-mocks tools when native tool calling is disabled."""
-    mock_token_counter.return_value = 456
-    llm = LLM(
-        model="gpt-4o",
-        api_key=SecretStr("test_key"),
-        usage_id="non-native-token-count-llm",
-        native_tool_calling=False,
-        caching_prompt=False,
-    )
-    messages = [
-        Message(role="system", content=[TextContent(text="System prompt")]),
-        Message(role="user", content=[TextContent(text="Hello")]),
-    ]
-
-    token_count = llm.get_token_count(
-        messages,
-        tools=list(FinishTool.create()),
-        add_security_risk_prediction=True,
-    )
-
-    assert token_count == 456
-    _, kwargs = mock_token_counter.call_args
-    assert kwargs["tools"] is None
-    formatted_messages = kwargs["messages"]
-    system_text = formatted_messages[0]["content"][0]["text"]
-    assert "You have access to the following functions" in system_text
-    assert "---- BEGIN FUNCTION #1: finish ----" in system_text
-    assert "<parameter=security_risk>LOW</parameter>" in system_text
 
 
 @patch("openhands.sdk.llm.llm.litellm_completion")
@@ -1150,54 +1082,6 @@ def test_llm_vision_support(default_llm):
     assert isinstance(vision_active, bool)
 
 
-def test_llm_function_calling_support(default_llm):
-    """Test LLM function calling support detection."""
-    llm = default_llm
-
-    # Function calling support detection should work without errors
-    native_tool_calling = llm.native_tool_calling
-    assert isinstance(native_tool_calling, bool)
-
-
-def test_llm_function_calling_enabled_by_default():
-    """Test that function calling is enabled by default for all models."""
-    # Test with a known model
-    llm_known = LLM(
-        model="gpt-4o", api_key=SecretStr("test_key"), usage_id="test-known"
-    )
-    assert llm_known.native_tool_calling is True
-
-    # Test with an unknown model - should still be enabled by default
-    llm_unknown = LLM(
-        model="some-unknown-model-xyz",
-        api_key=SecretStr("test_key"),
-        usage_id="test-unknown",
-    )
-    assert llm_unknown.native_tool_calling is True
-
-
-def test_llm_function_calling_can_be_disabled():
-    """Test that users can opt-out of function calling via
-    native_tool_calling=False."""
-    # Test with a known model that normally has function calling
-    llm_disabled = LLM(
-        model="gpt-4o",
-        api_key=SecretStr("test_key"),
-        native_tool_calling=False,
-        usage_id="test-disabled",
-    )
-    assert llm_disabled.native_tool_calling is False
-
-    # Test with an unknown model with function calling disabled
-    llm_unknown_disabled = LLM(
-        model="some-unknown-model-xyz",
-        api_key=SecretStr("test_key"),
-        native_tool_calling=False,
-        usage_id="test-unknown-disabled",
-    )
-    assert llm_unknown_disabled.native_tool_calling is False
-
-
 def test_llm_force_string_serializer_auto_detect():
     """Test that force_string_serializer auto-detects based on model when None."""
     # Test with the legacy DeepSeek family that requires string serialization
@@ -1222,14 +1106,14 @@ def test_llm_force_string_serializer_auto_detect():
         api_key=SecretStr("test_key"),
         usage_id="test-gpt",
         caching_prompt=False,  # Disable caching
-        native_tool_calling=False,  # Disable tool calling
         disable_vision=True,  # Disable vision to test simple string case
     )
     assert llm_gpt.force_string_serializer is None
-    # When formatting messages for GPT without special features, uses string by default
+    # Native tool calling is always on, so models that don't force strings
+    # get the list serializer
     formatted_gpt = llm_gpt.format_messages_for_llm(messages)
     assert len(formatted_gpt) == 1
-    assert isinstance(formatted_gpt[0]["content"], str)
+    assert isinstance(formatted_gpt[0]["content"], list)
 
 
 def test_llm_force_string_serializer_override():
@@ -1959,10 +1843,8 @@ def test_advertised_output_limit_is_not_a_request_default(mock_info, model, meta
     assert llm.effective_max_output_tokens == min(16384, advertised)
     options = llm._finalize_completion_params(
         formatted_messages=[{"role": "user", "content": "hello"}],
-        tools=None,
-        add_security_risk_prediction=False,
         kwargs={},
-    )[3]
+    )[1]
     assert options.get("max_completion_tokens", options.get("max_tokens")) == min(
         16384, advertised
     )
@@ -1995,10 +1877,8 @@ def test_default_manual_thinking_budget_is_bounded(model):
             {"role": "system", "content": "test"},
             {"role": "user", "content": "hello"},
         ],
-        tools=None,
-        add_security_risk_prediction=False,
         kwargs={},
-    )[3]
+    )[1]
     assert 1024 <= options["thinking"]["budget_tokens"] < output
     advertised = (llm.model_info or {}).get("max_output_tokens")
     if isinstance(advertised, int):

@@ -73,11 +73,9 @@ class ConversationTelemetryContext:
     user_id: str | None
     llm_model_family: str
     agent_kind: str
-    tool_count: int
     is_fork: bool
     has_agent_profile: bool
     workspace_kind: str
-    confirmation_policy: str
     is_automation: bool = False
 
 
@@ -146,11 +144,9 @@ class TelemetrySubscriber(Subscriber[Event]):
                 conversation_ref=self.context.conversation_ref,
                 llm_model_family=self.context.llm_model_family,
                 agent_kind=self.context.agent_kind,
-                tool_count=self.context.tool_count,
                 is_fork=self.context.is_fork,
                 has_agent_profile=self.context.has_agent_profile,
                 workspace_kind=self.context.workspace_kind,
-                confirmation_policy=self.context.confirmation_policy,
                 is_automation=self.context.is_automation,
             )
             self.sink.emit(

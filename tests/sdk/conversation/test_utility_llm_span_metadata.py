@@ -4,13 +4,13 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-from openhands.sdk.conversation.impl.remote_conversation import RemoteConversation
 from openhands.sdk.observability.laminar import OPERATION_METADATA_KEY
 
 
@@ -55,11 +55,6 @@ def _record_observe_kwargs(unbound_method: Any) -> dict[str, Any]:
             "conversation.generate_title",
             "title_generation",
         ),
-        (
-            RemoteConversation.generate_title,
-            "conversation.generate_title",
-            "title_generation",
-        ),
         (LocalConversation.ask_agent, "conversation.ask_agent", "ask_agent"),
     ],
 )
@@ -90,6 +85,16 @@ def _probe_exported_spans() -> list[dict[str, Any]]:
     from openhands.sdk.llm import LLM, Message, TextContent
     from tests.fixtures.agents import FixtureAgent
 
+    class SpanMetadataSideQuestionAgent(FixtureAgent):
+        """Answers side questions with its own LLM, as an agent override may."""
+
+        def ask_agent(self, question: str) -> str | None:
+            message = Message(role="user", content=[TextContent(text=question)])
+            response = self.llm.completion([message])
+            return "".join(
+                c.text for c in response.message.content if isinstance(c, TextContent)
+            )
+
     Laminar.initialize(
         project_api_key="test-key",
         base_url="http://localhost",
@@ -110,7 +115,7 @@ def _probe_exported_spans() -> list[dict[str, Any]]:
 
     llm = LLM(usage_id="probe-llm", model="gpt-4o", api_key=SecretStr("test-key"))
     conversation = Conversation(
-        agent=FixtureAgent(llm=llm, tools=[]),
+        agent=SpanMetadataSideQuestionAgent(llm=llm),
         callbacks=[],
         observability_metadata={"repo": "OpenHands/software-agent-sdk"},
     )
@@ -177,11 +182,15 @@ def _metadata(span: dict[str, Any]) -> dict[str, Any]:
 def test_operation_metadata_reaches_the_exported_llm_span() -> None:
     # Subprocess: Laminar.initialize() flips process-global tracing on for good,
     # which would change every later test in this worker.
+    # Run as a script, it needs the repository root to import ``tests``.
+    repo_root = str(Path(__file__).resolve().parents[3])
+    env = {**os.environ, "PYTHONPATH": repo_root}
     result = subprocess.run(
         [sys.executable, __file__],
         capture_output=True,
         text=True,
         timeout=600,
+        env=env,
     )
     assert result.returncode == 0, result.stderr[-4000:]
     spans = json.loads(result.stdout.splitlines()[-1])

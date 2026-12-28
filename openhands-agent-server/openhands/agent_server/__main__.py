@@ -174,38 +174,6 @@ def preload_modules(modules_arg: str | None) -> None:
             raise
 
 
-def check_browser():
-    """Check if browser functionality can render about:blank."""
-    executor = None
-    try:
-        # Import browser components
-        from openhands.tools.browser_use.definition import BrowserNavigateAction
-        from openhands.tools.browser_use.impl import BrowserToolExecutor
-
-        # Create executor
-        executor = BrowserToolExecutor(headless=True, session_timeout_minutes=2)
-
-        # Try to navigate to about:blank
-        action = BrowserNavigateAction(url="about:blank")
-        result = executor(action)
-
-        # Check if the operation was successful
-        if result.is_error:
-            print(f"Browser check failed: {str(result.content)}")
-            return False
-
-        print("Browser check passed: Successfully rendered about:blank")
-        return True
-
-    except Exception as e:
-        print(f"Browser check failed: {e}")
-        return False
-    finally:
-        # Ensure cleanup happens even if an error occurs
-        if executor is not None:
-            executor.close()
-
-
 class LoggingServer(uvicorn.Server):
     """Custom uvicorn Server that logs signal handling events.
 
@@ -266,11 +234,6 @@ def main() -> None:
         help="Enable auto-reload (disabled by default)",
     )
     parser.add_argument(
-        "--check-browser",
-        action="store_true",
-        help="Check if browser functionality works and exit",
-    )
-    parser.add_argument(
         "--import-modules",
         type=str,
         default=None,
@@ -292,18 +255,11 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    # Handle browser check (should run without importing user modules)
-    if args.check_browser:
-        if check_browser():
-            sys.exit(0)
-        else:
-            sys.exit(1)
-
     # Extend sys.path before importing user modules so external .py files
     # are reachable — critical for PyInstaller binary builds.
     extend_python_path(args.extra_python_path)
 
-    # Import user modules after early-exit checks
+    # Import user modules
     preload_modules(args.import_modules)
 
     # Resolve the bind host. When the operator does not pass --host we pick a
@@ -356,7 +312,6 @@ def main() -> None:
         reload_includes=[
             "openhands-agent-server",
             "openhands-sdk",
-            "openhands-tools",
         ],
         log_level=log_level,
         log_config=LOGGING_CONFIG,

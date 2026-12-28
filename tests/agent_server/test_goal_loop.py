@@ -1,11 +1,10 @@
 """Tests for the /goal driver loop in EventService (the agent-server side).
 
-These drive a real EventService + LocalConversation with a scripted TestLLM
-agent (each run finishes on a content-only reply) and a separate scripted judge.
+These drive a real EventService + LocalConversation with a scripted agent
+(each run finishes on one scripted reply) and a separate scripted judge.
 """
 
 import asyncio
-import json
 from threading import Event
 from typing import cast
 from unittest.mock import MagicMock, patch
@@ -16,18 +15,12 @@ from pydantic import PrivateAttr, SecretStr
 
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.models import StoredConversation
-from openhands.sdk.conversation.goal import GoalAsked, GoalController
 from openhands.sdk.conversation.state import ConversationExecutionStatus
-from openhands.sdk.event import MessageEvent
-from openhands.sdk.event.ask_user import find_pending_ask
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
-from openhands.sdk.llm import LLM, Message, MessageToolCall, TextContent
-from openhands.sdk.testing import TestLLM
-from openhands.sdk.tool import Tool
+from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.workspace import LocalWorkspace
-from openhands.tools.ask_user import AskUserTool
-from tests.fixtures.agents import FixtureAgent
-from tests.tools.ask_user.test_ask_user import QUESTION
+from tests.fixtures.agents import FixtureAgent, ScriptedReplyAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 def _scripted(*texts: str, usage_id: str) -> TestLLM:
@@ -50,22 +43,13 @@ class _GatedLLM(TestLLM):
     def completion(
         self,
         messages,
-        tools=None,
-        add_security_risk_prediction=False,
         on_token=None,
         call_context=None,
         **kwargs,
     ):
         self._entered.set()
         self._gate.wait(timeout=10)
-        return super().completion(
-            messages,
-            tools,
-            add_security_risk_prediction,
-            on_token,
-            call_context,
-            **kwargs,
-        )
+        return super().completion(messages, on_token, call_context, **kwargs)
 
 
 class _GatedJudge(TestLLM):
@@ -83,8 +67,6 @@ class _GatedJudge(TestLLM):
     def completion(
         self,
         messages,
-        tools=None,
-        add_security_risk_prediction=False,
         on_token=None,
         call_context=None,
         **kwargs,
@@ -93,14 +75,7 @@ class _GatedJudge(TestLLM):
         if self._calls == 1:
             self._entered.set()
             self._gate.wait(timeout=10)
-        return super().completion(
-            messages,
-            tools,
-            add_security_risk_prediction,
-            on_token,
-            call_context,
-            **kwargs,
-        )
+        return super().completion(messages, on_token, call_context, **kwargs)
 
 
 def _goal_status_updates(event_service: EventService) -> list:
@@ -121,19 +96,32 @@ def event_service(tmp_path):
                 workspace=LocalWorkspace(working_dir=str(tmp_path / "workspace")),
             ),
             agent=FixtureAgent(
-                llm=LLM(usage_id="agent", model="test-model", api_key=SecretStr("x")),
-                tools=[],
+                llm=LLM(usage_id="agent", model="test-model", api_key=SecretStr("x"))
             ),
             conversations_dir=tmp_path / "conversations",
         )
         yield service
 
 
+def _use_llm(service: EventService, llm: LLM) -> None:
+    """Give the running conversation's agent ``llm``.
+
+    The service round-trips the agent through ``base_state.json`` on start,
+    which would turn a scripted LLM back into a plain one.
+    """
+    conversation = service.get_conversation()
+    agent = conversation.agent.model_copy(update={"llm": llm})
+    with conversation._state:
+        conversation.agent = conversation._state.agent = agent
+
+
 async def _start(service: EventService, tmp_path, *agent_turns: str) -> None:
-    """Start the service and install a scripted agent LLM (one reply per run)."""
+    """Start the service with an agent giving one scripted reply per run."""
     (tmp_path / "workspace").mkdir(exist_ok=True)
+    assert service.agent is not None
+    service.agent = ScriptedReplyAgent(llm=service.agent.llm)
     await service.start()
-    service.get_conversation().switch_llm(_scripted(*agent_turns, usage_id="agent"))
+    _use_llm(service, _scripted(*agent_turns, usage_id="agent"))
 
 
 _DONE = '{"score": 1.0, "complete": true, "missing": ""}'
@@ -491,9 +479,11 @@ async def test_goal_loop_halts_on_run_error_as_interrupted(event_service, tmp_pa
     # Simulate "out of credits": the agent's run raises. The goal loop must record an
     # interrupted (resumable) status, not die silently with no outcome.
     (tmp_path / "workspace").mkdir(exist_ok=True)
+    event_service.agent = ScriptedReplyAgent(llm=event_service.agent.llm)
     await event_service.start()
-    event_service.get_conversation().switch_llm(
-        TestLLM.from_messages([RuntimeError("out of credits")], usage_id="agent")
+    _use_llm(
+        event_service,
+        TestLLM.from_messages([RuntimeError("out of credits")], usage_id="agent"),
     )
     judge = _scripted(
         '{"score": 0.1, "complete": false, "missing": "x"}', usage_id="judge"
@@ -785,9 +775,7 @@ async def test_hard_kill_restart_marks_active_goal_interrupted_and_resumable(
             "objective": "build x",
             "verdict": None,
         }
-        restarted.get_conversation().switch_llm(
-            _scripted("resumed and finished", usage_id="agent")
-        )
+        _use_llm(restarted, _scripted("resumed and finished", usage_id="agent"))
         await restarted.resume_goal_loop(judge_llm=_scripted(_DONE, usage_id="judge"))
         task = restarted._goal_loop_task
         assert task is not None
@@ -816,91 +804,3 @@ async def test_restart_leaves_inactive_goal_status_alone(
         assert _goal_status_updates(restarted) == before
     finally:
         await restarted.close()
-
-
-@pytest.mark.asyncio
-async def test_goal_loop_stops_on_a_question_for_the_user(event_service, tmp_path):
-    # The agent asked the user (ask_user): no followup may land over the
-    # question, so the loop stops, resumable, without judging the round.
-    await _start(event_service, tmp_path, "turn 1")
-    judge = _scripted(_NOT_DONE, usage_id="judge")
-    try:
-        with patch.object(
-            GoalController,
-            "on_run_finished",
-            return_value=GoalAsked(ask_id="ask-1", question="Postgres or SQLite?"),
-        ):
-            await event_service.start_goal_loop(
-                "build x", judge_llm=judge, max_iterations=5
-            )
-            await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
-
-        updates = _goal_status_updates(event_service)
-        assert updates[-1]["status"] == "interrupted"
-        assert updates[-1]["active"] is False
-        user_messages = [
-            e
-            for e in event_service.get_conversation()._state.events
-            if isinstance(e, MessageEvent) and e.source == "user"
-        ]
-        assert len(user_messages) == 1  # only the objective
-    finally:
-        await event_service.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("answer_in_chat", [False, True], ids=["card", "chat"])
-async def test_goal_resume_waits_for_a_real_answer(
-    event_service, tmp_path, answer_in_chat
-):
-    assert isinstance(event_service.agent, FixtureAgent)
-    event_service.agent.tools.append(Tool(name=AskUserTool.name))
-    await _start(event_service, tmp_path)
-    conversation = event_service.get_conversation()
-    conversation.switch_llm(
-        TestLLM.from_messages(
-            [
-                Message(
-                    role="assistant",
-                    tool_calls=[
-                        MessageToolCall(
-                            id="ask",
-                            name="ask_user",
-                            arguments=json.dumps(QUESTION),
-                            origin="completion",
-                        )
-                    ],
-                ),
-                Message(role="assistant", content=[TextContent(text="Shipped")]),
-            ],
-            usage_id="asking-agent",
-        )
-    )
-    judge = _scripted(_DONE, usage_id="judge")
-    try:
-        await event_service.start_goal_loop("Ship the fix", judge_llm=judge)
-        await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
-        pending = find_pending_ask(conversation.state.events)
-        assert pending is not None
-        with pytest.raises(ValueError, match="pending_ask"):
-            await event_service.resume_goal_loop(judge_llm=judge)
-        assert find_pending_ask(conversation.state.events) == pending
-
-        await event_service.send_message(
-            Message(role="user", content=[TextContent(text="Synthetic goal nudge")]),
-            _from_goal_loop=True,
-        )
-        assert find_pending_ask(conversation.state.events) == pending
-
-        if answer_in_chat:
-            message = Message(role="user", content=[TextContent(text="Use the flag")])
-        else:
-            _, message = conversation.answer_ask(pending.ask_id, option_index=0)
-        await event_service.send_message(message)
-        await event_service.resume_goal_loop(judge_llm=judge)
-        await asyncio.wait_for(event_service._goal_loop_task, timeout=15)
-        assert find_pending_ask(conversation.state.events) is None
-        assert event_service._goal_loop_outcome is not None
-        assert event_service._goal_loop_outcome.status == "complete"
-    finally:
-        await event_service.close()

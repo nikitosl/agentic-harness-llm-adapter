@@ -9,10 +9,7 @@ To add a feature, append an :class:`ExperimentalFeatureDefinition` to
 ``EXPERIMENTAL_FEATURES`` and read it where it takes effect with
 :func:`is_enabled`.
 
-The tools a feature gives the agent are chosen when a conversation starts
-(:func:`experimental_feature_tools`), so they follow the switch for
-conversations started after it; a route that checks the switch follows it at
-once. Child conversations reuse their parent's agent and tools.
+A route that checks the switch follows it at once.
 
 A Docker runtime's server has its own, empty settings: the host passes it the
 user's switches in ``OH_RUNTIME_EXPERIMENTAL_FEATURES`` and checks the live
@@ -25,9 +22,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from pydantic import BaseModel
-
-from openhands.sdk.event.ask_user import ASK_USER_TOOL_NAME
-from openhands.sdk.tool.spec import Tool
 
 
 @dataclass(frozen=True)
@@ -49,48 +43,6 @@ class ExperimentalFeature(BaseModel):
 class ExperimentalFeatureUpdate(BaseModel):
     enabled: bool
 
-
-CONVERSATION_REACTIONS = ExperimentalFeatureDefinition(
-    key="conversation_reactions",
-    label="Conversation reactions",
-    description=(
-        "The agent can put an emoji reaction on your messages, for example 👀 "
-        "when it starts on something before it answers, and you can react to "
-        "its messages. Applies to conversations started after you turn it on."
-    ),
-)
-
-ASK_USER = ExperimentalFeatureDefinition(
-    key="ask_user",
-    label="Decision cards",
-    description=(
-        "When a choice is yours to make, the agent can ask you one question "
-        "with a few options and a recommendation, shown as a card you answer "
-        "in one tap or in your own words. Applies to conversations started "
-        "after you turn it on."
-    ),
-)
-
-CONVERSATION_MENTIONS = ExperimentalFeatureDefinition(
-    key="conversation_mentions",
-    label="Conversation mentions",
-    description=(
-        "The agent can find your other conversations by title, read one you "
-        "point it at, and link to them in its answers. Applies to "
-        "conversations started after you turn it on."
-    ),
-)
-
-MESSAGE_EDITS = ExperimentalFeatureDefinition(
-    key="message_edits",
-    label="Message edits",
-    description=(
-        "The agent can edit its earlier messages when they got answered or "
-        "became wrong: it strikes the outdated part and adds a short note, and "
-        "the message shows as edited. Applies to conversations started after "
-        "you turn it on."
-    ),
-)
 
 # Read by clients only: the agent server gives this feature no tools or routes.
 FACTORIES = ExperimentalFeatureDefinition(
@@ -116,10 +68,6 @@ ACP_QUESTIONS = ExperimentalFeatureDefinition(
 )
 
 EXPERIMENTAL_FEATURES: list[ExperimentalFeatureDefinition] = [
-    CONVERSATION_REACTIONS,
-    ASK_USER,
-    CONVERSATION_MENTIONS,
-    MESSAGE_EDITS,
     FACTORIES,
     ACP_QUESTIONS,
 ]
@@ -145,24 +93,6 @@ def experimental_feature_flags(
         )
         for f in EXPERIMENTAL_FEATURES
     ]
-
-
-def experimental_feature_tools(features: Mapping[str, bool]) -> list[Tool]:
-    """Tools to add to an OpenHands agent for the features that are on."""
-    tools: list[Tool] = []
-    if is_enabled(features, CONVERSATION_REACTIONS.key):
-        # Tool names as registered by openhands.tools.reaction.
-        tools += [Tool(name="react"), Tool(name="unreact")]
-    if is_enabled(features, ASK_USER.key):
-        # Registered by openhands.tools.ask_user.
-        tools.append(Tool(name=ASK_USER_TOOL_NAME))
-    if is_enabled(features, CONVERSATION_MENTIONS.key):
-        # Tool names as registered by openhands.tools.conversation_mentions.
-        tools += [Tool(name="find_conversations"), Tool(name="read_conversation")]
-    if is_enabled(features, MESSAGE_EDITS.key):
-        # Tool name as registered by openhands.tools.message_edit.
-        tools.append(Tool(name="edit_message"))
-    return tools
 
 
 RUNTIME_EXPERIMENTAL_FEATURES_ENV = "OH_RUNTIME_EXPERIMENTAL_FEATURES"

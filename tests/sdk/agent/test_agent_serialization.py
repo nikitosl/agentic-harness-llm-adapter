@@ -3,18 +3,13 @@
 import json
 from collections.abc import Mapping
 from typing import Any
-from unittest.mock import Mock
 
-import mcp.types
 import pytest
 from pydantic import BaseModel
 
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.llm import LLM
-from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.config import coerce_mcp_config, dump_mcp_config
-from openhands.sdk.mcp.tool import MCPToolDefinition
-from openhands.sdk.tool.tool import ToolDefinition
 from openhands.sdk.utils.models import OpenHandsModel
 from tests.fixtures.agents import FixtureAgent
 
@@ -32,29 +27,11 @@ def dump_agent_mcp_config(agent: AgentBase) -> dict[str, dict[str, Any]]:
     return dump_mcp_config(agent.mcp_config)
 
 
-def create_mock_mcp_tool(name: str) -> MCPToolDefinition:
-    # Create mock MCP tool and client
-    mock_mcp_tool = mcp.types.Tool(
-        name=name,
-        description=f"A test MCP tool named {name}",
-        input_schema={
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "Query parameter"}
-            },
-            "required": ["query"],
-        },
-    )
-    mock_client = Mock(spec=MCPClient)
-    tools = MCPToolDefinition.create(mock_mcp_tool, mock_client)
-    return tools[0]  # Extract single tool from sequence
-
-
 def test_agent_supports_polymorphic_json_serialization() -> None:
     """Test that Agent supports polymorphic JSON serialization/deserialization."""
-    # Create a simple LLM instance and agent with empty tools
+    # Create a simple LLM instance and agent
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
 
     # Serialize to JSON (excluding non-serializable fields)
     agent_json = agent.model_dump_json()
@@ -65,13 +42,6 @@ def test_agent_supports_polymorphic_json_serialization() -> None:
     # Should deserialize to the correct type and have same core fields
     assert isinstance(deserialized_agent, FixtureAgent)
     assert deserialized_agent.model_dump() == agent.model_dump()
-
-
-def test_mcp_tool_serialization():
-    tool = create_mock_mcp_tool("test_mcp_tool_serialization")
-    dumped = tool.model_dump_json()
-    loaded = ToolDefinition.model_validate_json(dumped)
-    assert loaded.model_dump_json() == dumped
 
 
 def test_agent_serialization_redacts_mcp_config_by_default() -> None:
@@ -87,7 +57,7 @@ def test_agent_serialization_redacts_mcp_config_by_default() -> None:
             },
         }
     }
-    agent = FixtureAgent(llm=llm, tools=[], mcp_config=mcp_config_model(config))
+    agent = FixtureAgent(llm=llm, mcp_config=mcp_config_model(config))
 
     # mcp_config should be accessible in memory with full secrets
     assert dump_agent_mcp_config(agent) == config["mcpServers"]
@@ -118,7 +88,7 @@ def test_agent_serialization_exposes_mcp_config_with_expose_secrets() -> None:
             },
         }
     }
-    agent = FixtureAgent(llm=llm, tools=[], mcp_config=mcp_config_model(config))
+    agent = FixtureAgent(llm=llm, mcp_config=mcp_config_model(config))
 
     # With expose_secrets=True, mcp_config should be returned as-is
     agent_dump = agent.model_dump(mode="json", context={"expose_secrets": True})
@@ -149,7 +119,7 @@ def test_agent_serialization_encrypts_mcp_config_with_cipher() -> None:
             },
         }
     }
-    agent = FixtureAgent(llm=llm, tools=[], mcp_config=mcp_config_model(config))
+    agent = FixtureAgent(llm=llm, mcp_config=mcp_config_model(config))
     cipher = Cipher(secret_key="test-encryption-key")
 
     agent_dump = agent.model_dump(mode="json", context={"cipher": cipher})
@@ -178,7 +148,7 @@ def test_agent_mcp_config_encryption_decryption_roundtrip() -> None:
             },
         }
     }
-    agent = FixtureAgent(llm=llm, tools=[], mcp_config=mcp_config_model(config))
+    agent = FixtureAgent(llm=llm, mcp_config=mcp_config_model(config))
     cipher = Cipher(secret_key="test-encryption-key-roundtrip")
 
     # Serialize with cipher
@@ -198,9 +168,8 @@ def test_agent_mcp_config_accepts_plaintext_dict() -> None:
     mcp_config = {"fetch": {"command": "uvx", "args": ["fetch"]}}
     agent_dict = {
         "llm": {"model": "test-model", "usage_id": "test-llm"},
-        "tools": [],
         "mcp_config": mcp_config,
-        "kind": "Agent",
+        "kind": "FixtureAgent",
     }
 
     # Deserialize - should work without cipher
@@ -221,7 +190,6 @@ def test_agent_mcp_config_decrypts_nested_env_and_headers_with_cipher() -> None:
     encrypted_header = cipher.encrypt(SecretStr("Bearer plaintext-token"))
     agent_dict = {
         "llm": {"model": "test-model", "usage_id": "test-llm"},
-        "tools": [],
         "mcp_config": {
             "github": {
                 "command": "npx",
@@ -234,7 +202,7 @@ def test_agent_mcp_config_decrypts_nested_env_and_headers_with_cipher() -> None:
                 "headers": {"Authorization": encrypted_header},
             }
         },
-        "kind": "Agent",
+        "kind": "FixtureAgent",
     }
 
     agent = AgentBase.model_validate(agent_dict, context={"cipher": cipher})
@@ -258,9 +226,8 @@ def test_agent_mcp_config_decrypts_nested_env_and_headers_with_cipher() -> None:
 def test_agent_mcp_config_rejects_non_dict_plaintext_config() -> None:
     agent_dict = {
         "llm": {"model": "test-model", "usage_id": "test-llm"},
-        "tools": [],
         "mcp_config": [],
-        "kind": "Agent",
+        "kind": "FixtureAgent",
     }
 
     with pytest.raises(ValueError, match="Input should be a valid dictionary"):
@@ -273,9 +240,8 @@ def test_agent_mcp_config_rejects_malformed_secret_containers() -> None:
     cipher = Cipher(secret_key="test-per-value-mcp-key")
     agent_dict = {
         "llm": {"model": "test-model", "usage_id": "test-llm"},
-        "tools": [],
         "mcp_config": {"github": {"env": "not-a-dict"}},
-        "kind": "Agent",
+        "kind": "FixtureAgent",
     }
 
     with pytest.raises(ValueError, match=r"mcp_config\.github\.env"):
@@ -290,7 +256,7 @@ def test_agent_supports_polymorphic_field_json_serialization() -> None:
 
     # Create container with agent
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
     container = Container(agent=agent)
 
     # Serialize to JSON (excluding non-serializable fields)
@@ -313,8 +279,8 @@ def test_agent_supports_nested_polymorphic_json_serialization() -> None:
     # Create container with multiple agents
     llm1 = LLM(model="model-1", usage_id="test-llm")
     llm2 = LLM(model="model-2", usage_id="test-llm")
-    agent1 = FixtureAgent(llm=llm1, tools=[])
-    agent2 = FixtureAgent(llm=llm2, tools=[])
+    agent1 = FixtureAgent(llm=llm1)
+    agent2 = FixtureAgent(llm=llm2)
     container = NestedContainer(agents=[agent1, agent2])
 
     # Serialize to JSON (excluding non-serializable fields)
@@ -335,7 +301,7 @@ def test_agent_model_validate_json_dict() -> None:
     """Test that Agent.model_validate works with dict from JSON."""
     # Create agent
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
 
     # Serialize to JSON, then parse to dict
     agent_json = agent.model_dump_json()
@@ -363,7 +329,7 @@ def test_agent_preserves_pydantic_parameters_json() -> None:
     """Test that Agent preserves Pydantic parameters through JSON serialization."""
     # Create agent with extra data
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
 
     # Serialize to JSON
     agent_json = agent.model_dump_json()
@@ -379,7 +345,7 @@ def test_agent_type_annotation_works_json() -> None:
     """Test that AgentType annotation works correctly with JSON."""
     # Create agent
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
 
     # Use AgentType annotation
     class TestModel(OpenHandsModel):
@@ -403,7 +369,7 @@ def test_agent_type_annotation_on_basemodel_works_json() -> None:
     """Test that AgentType annotation works correctly with JSON."""
     # Create agent
     llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = FixtureAgent(llm=llm)
 
     # Use AgentType annotation
     class TestModel(BaseModel):
@@ -423,15 +389,18 @@ def test_agent_type_annotation_on_basemodel_works_json() -> None:
     assert deserialized_model.model_dump() == model.model_dump()
 
 
-def test_include_default_tools_serialization_default() -> None:
-    """Test that include_default_tools serializes correctly with default value."""
-    llm = LLM(model="test-model", usage_id="test-llm")
-    agent = FixtureAgent(llm=llm, tools=[])
+def test_agent_payload_with_retired_tool_fields_still_loads() -> None:
+    """Saved agents from the retired built-in agent carry tool fields; they drop."""
+    agent_dict = {
+        "llm": {"model": "test-model", "usage_id": "test-llm"},
+        "tools": [{"name": "TerminalTool"}],
+        "include_default_tools": ["FinishTool"],
+        "kind": "FixtureAgent",
+    }
 
-    # Serialize to JSON
-    agent_json = agent.model_dump_json()
-    agent_dict = json.loads(agent_json)
+    agent = AgentBase.model_validate(agent_dict)
 
-    # Default should include FinishTool only; ThinkTool is opt-in
-    assert "include_default_tools" in agent_dict
-    assert set(agent_dict["include_default_tools"]) == {"FinishTool"}
+    assert isinstance(agent, FixtureAgent)
+    dumped = agent.model_dump()
+    assert "tools" not in dumped
+    assert "include_default_tools" not in dumped

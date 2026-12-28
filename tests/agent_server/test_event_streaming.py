@@ -74,7 +74,6 @@ def event_service(tmp_path):
                     api_key=SecretStr("test-key"),
                     stream=True,
                 ),
-                tools=[],
             ),
             conversations_dir=tmp_path / "conversations",
         )
@@ -214,7 +213,6 @@ async def test_token_callbacks_not_wired_when_stream_disabled(tmp_path):
                     api_key=SecretStr("test-key"),
                     stream=False,
                 ),
-                tools=[],
             ),
             conversations_dir=tmp_path / "conversations",
         )

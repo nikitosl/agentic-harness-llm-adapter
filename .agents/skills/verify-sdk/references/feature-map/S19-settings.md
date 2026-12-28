@@ -1,115 +1,73 @@
 # Agent settings, persisted schema migrations and agent profiles
 
-An SDK user can describe an agent as data instead of code. `OpenHandsAgentSettings(llm=LLM(...), tools=[...], condenser=LLMSummarizingCondenserSettings(...), verification=VerificationSettings(...), mcp_config={...}, persona=..., agent_context=..., tool_concurrency_limit=...)` serializes to JSON, validates back, and `create_agent()` builds the `Agent` (tools defaulting to the standard set when left unset, a condenser only when enabled, a critic only when enabled and keyed). `ACPAgentSettings` does the same for an ACP-backed agent, resolving the server command from a provider registry. `validate_agent_settings(payload)` picks the variant from `agent_kind` and runs the migration chain on any persisted payload from `schema_version` 0 up to the current 8 (`ConversationSettings` has its own chain, currently 1), rejecting payloads newer than the code; `apply_agent_settings_diff(base, diff)` applies a JSON merge patch, switching variant when `agent_kind` changes; `export_agent_settings_schema()` emits the sectioned schema a settings UI renders. Golden payloads for every past schema version live in `tests/sdk/persisted_settings_baselines/vN/`, and a CI script proves the current code still loads them and the last PyPI release's payloads. On top of settings, an agent profile (`OpenHandsAgentProfile` / `ACPAgentProfile`, schema version 4) is a named, reference-bearing launch spec saved by `AgentProfileStore` under `~/.openhands/agent-profiles/<name>.json`; `openhands.sdk.launch.resolve(...)` turns it into validated settings by loading the referenced LLM profile, filtering MCP servers and skills. `openhands.sdk.credential` provides `HttpVersionedCredentialBinding`, a versioned load/replace client for file credentials that ACP agents sync with a credential source.
+An SDK user can describe an agent as data instead of code. In this fork the only agent-settings variant is `ACPAgentSettings(acp_server=..., acp_command=..., acp_model=..., mcp_config={...}, agent_context=...)`: it serializes to JSON, validates back, and `create_agent()` builds an `ACPAgent`, resolving the server command from a provider registry. `validate_agent_settings(payload)` runs the migration chain on any persisted payload from `schema_version` 0 up to the current 11 (`ConversationSettings` has its own chain, currently 1) and rejects payloads newer than the code; a persisted payload of the retired built-in agent (`agent_kind` `openhands` or `llm`) is migrated to ACP settings at v11, keeping only its MCP servers and agent context, while a current payload naming that kind is refused. `apply_agent_settings_diff(base, diff)` applies a JSON merge patch; `export_agent_settings_schema()` emits the sectioned schema a settings UI renders. Golden payloads for every past schema version live in `tests/sdk/persisted_settings_baselines/vN/`, and a CI script proves the current code still loads them and the last PyPI release's payloads. On top of settings, an agent profile (`ACPAgentProfile`, schema version 4) is a named, reference-bearing launch spec saved by `AgentProfileStore` under `~/.openhands/agent-profiles/<name>.json`; `openhands.sdk.launch.resolve(...)` turns it into validated settings by filtering MCP servers and skills. `openhands.sdk.credential` provides `HttpVersionedCredentialBinding`, a versioned load/replace client for file credentials that ACP agents sync with a credential source.
 
 Source: `openhands-sdk/openhands/sdk/settings/`, `openhands-sdk/openhands/sdk/conversation/request.py`, `openhands-sdk/openhands/sdk/conversation/message_request.py`, `openhands-sdk/openhands/sdk/profiles/`, `openhands-sdk/openhands/sdk/credential.py`, `.github/scripts/check_persisted_settings_compat.py`, `tests/sdk/persisted_settings_baselines/`
 
-Needs: `llm`, `tmux`, `network`
+Needs: `network`
 
-Examples: `examples/01_standalone_sdk/46_agent_settings.py`
+Examples: none
 
 ## Sub-features
 
-- `S19.settings-create-agent`: `OpenHandsAgentSettings(...).create_agent()` returns an `Agent` with the settings' LLM, tools, MCP config and agent context. Unit: `tests/sdk/test_settings.py::test_llm_create_agent_uses_settings_llm_and_tools`. Example: `examples/01_standalone_sdk/46_agent_settings.py`. Real-LLM: none.
-- `S19.settings-roundtrip`: settings dump to JSON and `model_validate` restores them, preserving the LLM model, condenser fields, disabled MCP servers and secrets held by a validated instance. Unit: `tests/sdk/test_settings.py::test_llm_roundtrip_preserves_llm_model`, `::test_disabled_mcp_server_survives_settings_round_trip`. Example: `examples/01_standalone_sdk/46_agent_settings.py`. Real-LLM: none.
-- `S19.settings-tools`: `tools=None` gives the standard tool set, `tools=[]` gives a bare agent, duplicates collapse, built-ins are matched by class name and attached once, and a registered tool named like a built-in is not replaced. Unit: `tests/sdk/test_settings.py::test_create_agent_defaults_tools_when_none`, `::test_create_agent_empty_tools_stays_bare`, `::test_create_agent_collapses_duplicate_tools`, `::test_builtin_named_twice_is_attached_once`. Example: `examples/01_standalone_sdk/46_agent_settings.py` (terminal-only variant). Real-LLM: none.
-- `S19.retired-switches`: the retired booleans `enable_sub_agents` and `enable_switch_llm_tool` (`RETIRED_TOOL_SWITCHES` in `openhands-sdk/openhands/sdk/tool/defaults.py`) are refused as input since schema v9 (`Removed agent settings: ...` from code, request payloads and diffs); persisted v6 payloads still fold them into `tools` through the v7 to v8 step, v8 payloads drop them, and they are never serialized again. Unit: `tests/sdk/test_settings.py::test_removed_switches_are_rejected_by_settings_and_diffs`, `::test_retired_tool_switches_are_not_serialized`, `::test_v6_settings_fold_the_retired_switches`, `::test_unversioned_settings_get_no_retired_switch_defaults`. Example: none. Real-LLM: none.
-- `S19.condenser-settings`: `LLMSummarizingCondenserSettings(enabled=True, max_size=...)` builds an `LLMSummarizingCondenser` whose fields match the condenser's, inheriting `max_tokens` from the LLM unless set; `enabled=False` gives no condenser; `NoOpCondenserSettings` builds a `NoOpCondenser`; a legacy condenser payload defaults to the summarizing variant. Unit: `tests/sdk/test_settings.py::test_llm_create_agent_builds_condenser_when_enabled`, `::test_llm_summarizing_condenser_settings_match_condenser_fields`, `::test_llm_create_agent_builds_no_op_condenser_variant`, `::test_llm_create_agent_no_condenser_when_disabled`. Example: `examples/01_standalone_sdk/46_agent_settings.py`. Real-LLM: none.
-- `S19.verification-settings`: `VerificationSettings(critic_enabled=True, ...)` builds a critic (with iterative refinement when configured) only when a critic API key or the LLM key is available; the key round-trips. Unit: `tests/sdk/test_settings.py::test_llm_create_agent_builds_critic_when_enabled`, `::test_llm_create_agent_no_critic_without_api_key`, `::test_llm_create_agent_critic_with_iterative_refinement`. Example: none. Real-LLM: none.
-- `S19.mcp-config-secrets`: `mcp_config` is a typed server map; env, headers and bearer auth are redacted in dumps, encrypted with a cipher when one is supplied, legacy plaintext decrypts, and `create_agent()` gets the real values. Unit: `tests/sdk/test_settings.py::test_openhands_agent_settings_mcp_config_redacts_env_and_headers`, `::test_mcp_config_encrypts_env_and_headers_with_cipher`, `::test_openhands_agent_settings_create_agent_keeps_real_mcp_secrets`. Example: none. Real-LLM: none.
-- `S19.tool-concurrency-persona`: `tool_concurrency_limit` defaults to 1 and rejects invalid values; `persona` is applied to the built agent's prompt, and without it the built-in prompt is used. Unit: `tests/sdk/test_settings.py::test_tool_concurrency_limit_invalid_values_rejected`, `::test_create_agent_applies_persona`. Example: none. Real-LLM: none.
-- `S19.subscription-llm-settings`: subscription-auth LLM fields round-trip through settings and are rehydrated into a working runtime LLM on load. Unit: `tests/sdk/test_settings.py::test_llm_subscription_fields_roundtrip`, `::test_llm_from_persisted_rehydrates_subscription_runtime`. Example: none. Real-LLM: none.
+- `S19.settings-roundtrip`: `ACPAgentSettings` dump to JSON and `model_validate` restores them, preserving the server, command, model, disabled MCP servers and secrets held by a validated instance; `default_agent_settings()` is Claude Code over ACP. Unit: `tests/sdk/test_settings.py::test_disabled_mcp_server_survives_settings_round_trip`, `::test_acp_agent_settings_from_persisted_returns_acp_subtype`, `tests/sdk/settings/test_acp_only_boundary.py::test_default_agent_settings_use_acp`. Example: none. Real-LLM: none.
+- `S19.retired-switches`: the retired booleans `enable_sub_agents` and `enable_switch_llm_tool` are dropped from persisted payloads on load and never serialized again. Unit: `tests/sdk/test_settings.py::test_unversioned_acp_settings_drop_the_retired_switches`. Example: none. Real-LLM: none.
+- `S19.mcp-config-secrets`: `mcp_config` is a typed server map; env, headers and bearer auth are redacted in dumps, encrypted with a cipher when one is supplied, legacy plaintext decrypts, and `create_agent()` gets the real values. Unit: `tests/sdk/test_settings.py::test_acp_agent_settings_mcp_config_redacts_env_and_headers`, `::test_mcp_config_encrypts_env_and_headers_with_cipher`, `::test_acp_agent_settings_create_agent_keeps_real_mcp_secrets`. Example: none. Real-LLM: none.
+- `S19.subscription-llm-settings`: subscription-auth LLM fields round-trip and are rehydrated into a working runtime LLM on load (`LLM.from_persisted`, `LLM.load_from_env`). Unit: `tests/sdk/test_settings.py::test_llm_from_persisted_rehydrates_subscription_runtime`, `::test_llm_load_from_env_rehydrates_subscription_runtime`. Example: none. Real-LLM: none.
 - `S19.acp-settings`: `ACPAgentSettings(acp_server=...)` resolves the default command for known servers (rewriting `npx` to a pinned binary when present; `antigravity` resolves to `agy acp`, and an explicit `acp_command` survives a JSON round trip), requires an explicit command for a custom server, refuses an `llm` (`ACPAgentSettings.llm was removed; use acp_model instead.`; a persisted v8 ACP payload drops it on migration), and maps the provider's API-key env var. Unit: `tests/sdk/test_settings.py::test_acp_create_agent_uses_server_default_command`, `::test_acp_custom_server_requires_explicit_command`, `::test_acp_settings_llm_is_removed`. Example: none. Real-LLM: none.
 - `S19.acp-providers-catalog`: the ACP provider registry (`ACP_PROVIDERS`: six `npx` providers plus the native `antigravity`, whose default command is the user-installed `agy acp`; detection by agent name, or by command, where a native launcher matches only by its exact basename; file-secret specs) and the install catalog of pinned npm packages (the `npx` providers only) with a rendered Docker install plan. Unit: `tests/sdk/settings/test_acp_providers.py`, `tests/sdk/settings/test_acp_install_catalog.py`. Example: none. Real-LLM: none.
-- `S19.validate-dispatch`: `validate_agent_settings` dispatches on `agent_kind` (`openhands` or `acp`), defaults to `openhands` when it is missing, and canonicalizes the legacy `llm` kind so it never returns `LLMAgentSettings`. Unit: `tests/sdk/test_settings.py::test_validate_agent_settings_dispatches_on_agent_kind`, `::test_validate_agent_settings_defaults_to_openhands_when_discriminator_missing`, `tests/sdk/test_apply_agent_settings_diff.py::test_validate_never_returns_llm_subclass`. Example: none. Real-LLM: none.
-- `S19.schema-migrations`: persisted agent settings from v0 to v9 migrate step by step to v10 (legacy proxy LLM, `modify_params`, MCP auth shapes and `type` to `transport`, ACP LLM removal, retired switches folded at v8 and dropped at v9, MCP servers with neither `command` nor `url` dropped at v10); a newer, negative or non-integer `schema_version` is rejected; `from_persisted` and `model_validate` agree on current payloads. Unit: `tests/sdk/test_settings.py::test_validate_agent_settings_migrates_v0_llm_payload`, `::test_validate_agent_settings_rejects_newer_schema_version`, `::test_openhands_agent_settings_from_persisted_migrates_legacy_payloads`. Example: none. Real-LLM: none.
-- `S19.conversation-settings`: `ConversationSettings` (schema v1) round-trips, migrates a v0 payload, rejects newer versions, validates observability metadata, accepts both agent variants, and `create_request(...)` builds a start-conversation request with confirmation policy and security analyzer. Unit: `tests/sdk/test_settings.py::test_conversation_settings_model_dump_roundtrip`, `::test_conversation_settings_from_persisted_migrates_v0_payload`, `::test_conversation_settings_create_request`. Example: none. Real-LLM: none.
-- `S19.apply-diff`: `apply_agent_settings_diff(base, diff)` deep-merges within a variant, treats `None` as unset (merge patch), replaces the base with a fresh variant when `agent_kind` switches (dropping `persona` for ACP), and keeps secrets from the base. Unit: `tests/sdk/test_apply_agent_settings_diff.py`. Example: none. Real-LLM: none.
-- `S19.schema-export`: `export_agent_settings_schema()` and `export_settings_schema(Model)` emit variant-tagged sections with field metadata (label, prominence), stay backward compatible, and work on both variants. Unit: `tests/sdk/test_settings.py::test_export_agent_settings_schema_emits_variant_tagged_sections`, `::test_export_settings_schema_remains_backward_compatible`, `::test_llm_agent_settings_export_schema_groups_sections`. Example: none. Real-LLM: none.
+- `S19.validate-dispatch`: `validate_agent_settings` always returns `ACPAgentSettings`: a payload without `agent_kind` is ACP, a current payload with `agent_kind` `openhands` is refused, and the built-in `Agent` and `OpenHandsAgentSettings` are not public. Unit: `tests/sdk/test_settings.py::test_validate_agent_settings_dispatches_current_acp_payload`, `tests/sdk/settings/test_acp_only_boundary.py`. Example: none. Real-LLM: none.
+- `S19.schema-migrations`: persisted agent settings from v0 to v10 migrate step by step to v11 (legacy proxy LLM, `modify_params`, MCP auth shapes and `type` to `transport`, ACP LLM removal, retired switches dropped, MCP servers with neither `command` nor `url` dropped at v10, the retired built-in agent turned into ACP settings at v11 with its MCP servers and agent context kept and everything else, the critic key included, dropped); a newer, negative or non-integer `schema_version` is rejected; `from_persisted` and `model_validate` agree on current payloads. Unit: `tests/sdk/test_settings.py::test_validate_agent_settings_migrates_legacy_mcp_auth_shapes`, `::test_validate_agent_settings_migrates_mcp_type_to_transport`, `::test_validate_agent_settings_drops_legacy_mcp_server_without_endpoint`, `::test_persisted_retired_agent_migration_drops_the_critic_key`, `::test_validate_agent_settings_rejects_newer_schema_version`, `tests/sdk/settings/test_acp_only_boundary.py::test_persisted_builtin_settings_migrate_to_acp`. Example: none. Real-LLM: none.
+- `S19.conversation-settings`: `ConversationSettings` (schema v1) round-trips, migrates a v0 payload, rejects newer versions, validates observability metadata, and `create_request(...)` builds a start-conversation request for an ACP agent, lifting `agent_context.secrets` into the request's secrets and keeping launcher-only runtime defaults out of it. Unit: `tests/sdk/test_settings.py::test_conversation_settings_model_dump_roundtrip`, `::test_conversation_settings_from_persisted_migrates_v0_payload`, `::test_conversation_settings_create_request_with_acp_agent`, `::test_acp_create_request_lifts_context_secrets_into_request_secrets`, `::test_runtime_settings_stay_out_of_create_request`. Example: none. Real-LLM: none.
+- `S19.apply-diff`: `apply_agent_settings_diff(base, diff)` deep-merges (the MCP catalog included, a `null` server entry deleting only that server), treats `None` as unset (merge patch), returns the validated base for an empty diff, keeps secrets from the base, and loads an unversioned persisted base or one with a retired `verification` key. Unit: `tests/sdk/test_apply_agent_settings_diff.py`. Example: none. Real-LLM: none.
+- `S19.schema-export`: `export_agent_settings_schema()` and `export_settings_schema(Model)` emit sections with field metadata (label, prominence), tagged with the `acp` variant only. Unit: `tests/sdk/test_settings.py::test_export_agent_settings_schema_emits_variant_tagged_sections`, `::test_acp_agent_settings_export_schema_has_acp_section`, `tests/sdk/settings/test_acp_only_boundary.py::test_exported_settings_schema_contains_only_acp_variant`. Example: none. Real-LLM: none.
 - `S19.persisted-baselines`: every `tests/sdk/persisted_settings_baselines/vN/*.json` (agent settings, agent profiles, conversation settings, agent-server persisted settings) loads with the current code and keeps its sentinel values; a shape change without a version bump, or a removed profile field, is rejected; every schema version must have a fixture. Unit: `tests/cross/test_check_persisted_settings_compat.py`. Example: none. Real-LLM: none.
 - `S19.pypi-baseline-gate`: the CI script generates payloads with the previous PyPI release of `openhands-sdk` and `openhands-agent-server` (via `uv`, with a release-date cutoff) and validates them against the current code. Unit: `tests/cross/test_check_persisted_settings_compat.py::test_generate_baseline_payloads_uses_uv_with_release_cutoff`, `::test_get_pypi_baseline_version_prefers_current_or_previous` (mocked). Example: none. Real-LLM: none.
-- `S19.profile-model`: `OpenHandsAgentProfile` requires `llm_profile_ref`, `ACPAgentProfile` requires a known ACP server and rejects LLM refs and persona; both carry a UUID `id`, `name`, `revision`, `mcp_server_refs` (null means all, `[]` means none), `secret_refs`, and never persist secrets. Unit: `tests/sdk/profiles/test_agent_profile.py`, `tests/sdk/profiles/test_secret_refs.py`. Example: none. Real-LLM: none.
-- `S19.profile-migrations`: profiles at schema v1 to v3 migrate to v4 (empty or default tools, embedded skills to `disabled_skills`, v2 switches to tools, v3 retired switch inputs dropped); newer, negative or non-integer versions are rejected. Unit: `tests/sdk/profiles/test_agent_profile.py::test_v1_untouched_default_migrates_empty_tools_to_null`, `::test_rejects_newer_schema_version`. Example: none. Real-LLM: none.
+- `S19.profile-model`: `ACPAgentProfile` requires a known ACP server (default `claude-code`, also without `agent_kind`) and rejects the retired built-in agent's fields (`llm_profile_ref`, `persona`, `tools`) and `agent_kind` `openhands`; it carries a UUID `id`, `name`, `revision`, `mcp_server_refs` (null means all, `[]` means none), `secret_refs`, and never persists secrets. Unit: `tests/sdk/profiles/test_agent_profile.py`, `tests/sdk/profiles/test_secret_refs.py`, `tests/sdk/settings/test_acp_only_boundary.py::test_agent_profile_rejects_builtin_openhands_agent`. Example: none. Real-LLM: none.
+- `S19.profile-migrations`: profiles at schema v1 to v3 migrate to v4 (embedded skills and the retired switch inputs dropped); newer, negative or non-integer versions are rejected; a stored profile of the retired built-in agent is refused as a legacy profile and left untouched on disk. Unit: `tests/sdk/profiles/test_agent_profile_store.py::test_load_rejects_newer_schema_version`, `::test_legacy_profile_is_preserved_on_disk`. Example: none. Real-LLM: none.
 - `S19.profile-store`: `AgentProfileStore(base_dir=None)` saves atomically with the schema version and id, lists, loads (showing available names on a miss), renames (keeping the id), deletes, lists summaries skipping corrupted files, enforces `max_profiles`, and is safe under concurrent access through a file lock. Unit: `tests/sdk/profiles/test_agent_profile_store.py`. Example: none. Real-LLM: none.
-- `S19.profile-resolve`: resolve selects the saved ACP profile, checks its MCP references and applies its secret scope. Finalize and preview use the same settings. Unit: `tests/sdk/launch/test_resolve.py`, `tests/sdk/launch/test_preview.py`. Example: none. Real-LLM: none.
-- `S19.profile-seed`: `build_seed_profile(settings)` derives the default profile from current settings (persona, explicit tools, ACP branch, no disabled skills); `save_profile_preserving_identity` keeps the id and bumps `revision`. Unit: `tests/sdk/profiles/test_store_protocol_hoists.py`. Example: none. Real-LLM: none.
-- `S19.profile-sandbox`: both profile variants take an optional `sandbox=ProfileSandboxSettings(spec_id=...)` (exported from `openhands.sdk.profiles`): a sandbox spec id the host that provisions sandboxes reads; it round-trips through `validate_agent_profile` and `AgentProfileStore`, a stored profile without it loads with `sandbox` `None`, an empty `spec_id`, a missing `spec_id`, an extra key or a non-object is refused, and `resolve()` gives exactly the same `AgentSettings` with or without it. Unit: `tests/sdk/profiles/test_agent_profile.py::test_sandbox_defaults_to_none_and_older_payloads_load`, `::test_sandbox_round_trips_on_both_variants`, `::test_sandbox_rejects_empty_or_unknown_fields`, `tests/sdk/launch/test_resolve.py::test_sandbox_metadata_does_not_change_the_resolved_settings`. Example: none. Real-LLM: none.
-- `S19.profile-sandbox-grouping`: both profile variants take an optional `sandbox_grouping_strategy: str | None` (since #7249), beside `sandbox` and settable without a sandbox spec: how the host places a new conversation among the user's running sandboxes, in values the host defines (`None` = the host's default). A stored profile without it loads with `None`, it round-trips through `validate_agent_profile` and `AgentProfileStore`, an empty string is refused (min length 1), and `resolve()` never copies it into `AgentSettings`. Unit: `tests/sdk/profiles/test_agent_profile.py::test_sandbox_grouping_strategy_defaults_to_none_and_older_payloads_load`, `::test_sandbox_grouping_strategy_round_trips_without_a_sandbox_spec`, `::test_sandbox_grouping_strategy_rejects_an_empty_value`, `tests/sdk/launch/test_resolve.py::test_sandbox_grouping_strategy_does_not_change_the_resolved_settings`. Example: none. Real-LLM: none.
+- `S19.profile-resolve`: resolve selects the saved ACP profile (or a profile object that is not stored), filters the user's MCP servers by its references, reports every dangling reference together, rejects an LLM override and a custom server without a command, and applies its secret scope. Finalize and preview use the same settings. Unit: `tests/sdk/launch/test_resolve.py`, `tests/sdk/launch/test_preview.py`. Example: none. Real-LLM: none.
+- `S19.profile-seed`: `build_seed_profile(settings)` derives the default ACP profile from current ACP settings (server, model, effort, command and arguments, timeouts; all MCP servers); `save_profile_preserving_identity` keeps the id and bumps `revision`. Unit: `tests/sdk/profiles/test_store_protocol_hoists.py`. Example: none. Real-LLM: none.
+- `S19.profile-sandbox`: an `ACPAgentProfile` takes an optional `sandbox=ProfileSandboxSettings(spec_id=...)` (exported from `openhands.sdk.profiles`): a sandbox spec id the host that provisions sandboxes reads; it round-trips through `validate_agent_profile` and `AgentProfileStore`, a stored profile without it loads with `sandbox` `None`, an empty `spec_id`, a missing `spec_id`, an extra key or a non-object is refused, and `resolve()` gives exactly the same `AgentSettings` with or without it. Unit: `tests/sdk/launch/test_resolve.py::test_sandbox_metadata_does_not_change_the_resolved_settings`. Example: none. Real-LLM: none.
+- `S19.profile-sandbox-grouping`: an `ACPAgentProfile` takes an optional `sandbox_grouping_strategy: str | None` (since #7249), beside `sandbox` and settable without a sandbox spec: how the host places a new conversation among the user's running sandboxes, in values the host defines (`None` = the host's default). A stored profile without it loads with `None`, it round-trips through `validate_agent_profile` and `AgentProfileStore`, an empty string is refused (min length 1), and `resolve()` never copies it into `AgentSettings`. Unit: `tests/sdk/launch/test_resolve.py::test_sandbox_grouping_strategy_does_not_change_the_resolved_settings`. Example: none. Real-LLM: none.
 - `S19.credential-binding`: `HttpVersionedCredentialBinding(url, headers).load()` GETs `{value, version}`, `replace(expected_version, value)` PUTs and returns the new version; 404 and 400/422 raise `CredentialNeedsReauthentication`, 409 `CredentialConflict`, 401/403 `CredentialAuthorizationRejected`, 501 `CredentialBindingUnsupported`, invalid URLs `CredentialInvalidResponse`; `reauthorize()` swaps headers for the same URL. Unit: `tests/sdk/test_credential.py`. Example: none. Real-LLM: none.
 
 ## How to get to it (agent POV)
 
-- `from openhands.sdk import OpenHandsAgentSettings`; `from openhands.sdk.settings import LLMSummarizingCondenserSettings, NoOpCondenserSettings, VerificationSettings, ACPAgentSettings, ConversationSettings, validate_agent_settings, apply_agent_settings_diff, default_agent_settings, create_agent_from_settings, export_agent_settings_schema, export_settings_schema`: `S19.settings-*`, `S19.condenser-settings`, `S19.verification-settings`, `S19.acp-settings`, `S19.validate-dispatch`, `S19.apply-diff`, `S19.schema-export`, `S19.conversation-settings`.
-- `settings.create_agent()`, `settings.model_dump(mode="json")`, `OpenHandsAgentSettings.model_validate(payload)`, `OpenHandsAgentSettings.from_persisted(payload)`, `ConversationSettings.from_persisted(payload)`: `S19.settings-roundtrip`, `S19.schema-migrations`.
-- Constants: `AGENT_SETTINGS_SCHEMA_VERSION = 8`, `CONVERSATION_SETTINGS_SCHEMA_VERSION = 1` (`settings/model.py`), `AGENT_PROFILE_SCHEMA_VERSION = 3` (`profiles/agent_profile.py`).
-- Files: `tests/sdk/persisted_settings_baselines/v1..v10/*.json`, `.github/scripts/check_persisted_settings_compat.py`, workflow `.github/workflows/persisted-settings-compat.yml`: `S19.persisted-baselines`, `S19.pypi-baseline-gate`.
-- `from openhands.sdk.profiles import AgentProfileStore, OpenHandsAgentProfile, ACPAgentProfile, validate_agent_profile, cascade_rename, delete_llm_profile, rename_llm_profile, build_seed_profile, save_profile_preserving_identity, ProfileSandboxSettings`; on disk `~/.openhands/agent-profiles/<name>.json` (moved by `OH_PERSISTENCE_DIR`): `S19.profile-*`. LLM profiles themselves (the `llm_profile_ref` targets) belong to the LLM profile store family (example 37).
+- `from openhands.sdk.settings import ACPAgentSettings, ConversationSettings, validate_agent_settings, apply_agent_settings_diff, default_agent_settings, create_agent_from_settings, export_agent_settings_schema, export_settings_schema`: `S19.settings-roundtrip`, `S19.acp-settings`, `S19.validate-dispatch`, `S19.apply-diff`, `S19.schema-export`, `S19.conversation-settings`.
+- `settings.create_agent()`, `settings.model_dump(mode="json")`, `ACPAgentSettings.model_validate(payload)`, `ACPAgentSettings.from_persisted(payload)`, `validate_agent_settings(payload, persisted=True)`, `ConversationSettings.from_persisted(payload)`: `S19.settings-roundtrip`, `S19.schema-migrations`.
+- Constants: `AGENT_SETTINGS_SCHEMA_VERSION = 11`, `CONVERSATION_SETTINGS_SCHEMA_VERSION = 1` (`settings/model.py`), `AGENT_PROFILE_SCHEMA_VERSION = 4` (`profiles/agent_profile.py`).
+- Files: `tests/sdk/persisted_settings_baselines/v1..v11/*.json`, `.github/scripts/check_persisted_settings_compat.py`, workflow `.github/workflows/persisted-settings-compat.yml`: `S19.persisted-baselines`, `S19.pypi-baseline-gate`.
+- `from openhands.sdk.profiles import AgentProfileStore, ACPAgentProfile, validate_agent_profile, build_seed_profile, save_profile_preserving_identity, ProfileSandboxSettings`; on disk `~/.openhands/agent-profiles/<name>.json` (moved by `OH_PERSISTENCE_DIR`): `S19.profile-*`.
 - `from openhands.sdk.credential import HttpVersionedCredentialBinding, ResolvedCredential, Credential*`: `S19.credential-binding`; consumed by the ACP agent's file-credential sync.
-- Env read by example 46: `LLM_API_KEY`, `LLM_MODEL` (default `gpt-5.5`), `LLM_BASE_URL`.
 
 ## Driving it
 
 Preconditions:
 - `uv sync --dev` has run; `control-sdk` is on `PATH` (`export PATH="$PWD/.agents/skills/verify-sdk/scripts:$PATH"`). `sdk-map run` does both.
-- `tmux` on `PATH` (the settings-built agents run the terminal tool).
 - The npm-pin and PyPI-gate bullets need outbound network to registry.npmjs.org and pypi.org (they exit 3, `blocked`, when the registry is unreachable); live bullets need `DEEPSEEK_API_KEY`.
-- Profile and LLM-profile stores live under the run's private `OH_PERSISTENCE_DIR`, never the caller's `~/.openhands`.
-
-- **Settings build a working agent (`S19.settings-create-agent`, `S19.settings-roundtrip`, `S19.settings-tools`, `S19.retired-switches`, `S19.condenser-settings`, `S19.verification-settings`, `S19.mcp-config-secrets`, `S19.tool-concurrency-persona`).** `OpenHandsAgentSettings` with tools, MCP servers, a condenser, a critic and a persona; saved as JSON, reloaded, built with `create_agent()`; then the built agent (its LLM swapped for a scripted one) runs the terminal in a conversation.
+- Profile stores live under the run's private `OH_PERSISTENCE_DIR`, never the caller's `~/.openhands`.
+- **Loading, migrating, diffing and describing settings (`S19.settings-roundtrip`, `S19.retired-switches`, `S19.mcp-config-secrets`, `S19.validate-dispatch`, `S19.schema-migrations`, `S19.conversation-settings`, `S19.apply-diff`, `S19.schema-export`, `S19.subscription-llm-settings`, `S19.acp-settings`).** The paths a settings store and a settings UI take.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
   control-sdk program S19/agent_settings \
-    --check create_agent.type eq Agent --check create_agent.model eq openai/settings-model \
-    --check create_agent.tools len-eq 2 --check create_agent.mcp_servers len-eq 3 --check create_agent.suffix eq "Answer tersely." \
-    --check roundtrip.schema_version eq 10 --check roundtrip.model eq openai/settings-model \
-    --check roundtrip.condenser_max_size eq 50 --check roundtrip.condenser_keep_first eq 3 \
-    --check roundtrip.off_server_enabled eq false --check roundtrip.off_server_command eq uvx \
-    --check roundtrip.llm_key_in_plain_dump eq false --check roundtrip.from_persisted_equal eq true \
-    --check tools.default contains terminal --check tools.default contains file_editor --check tools.default contains task_tracker \
-    --check tools.bare_count eq 0 --check tools.bare not-contains terminal --check tools.dup_terminal_count eq 1 \
-    --check retired_switches.live_diff_error contains "Removed agent settings: enable_sub_agents" \
-    --check retired_switches.in_code_error contains "Removed agent settings" \
-    --check retired_switches.request_error contains "enable_switch_llm_tool" \
-    --check retired_switches.migrated_tools contains task_tool_set --check retired_switches.serialized_keys len-eq 0 \
-    --check condenser.on_type eq LLMSummarizingCondenser --check condenser.on_max_size eq 80 \
-    --check condenser.on_max_tokens eq 32000 --check condenser.explicit_max_tokens eq 5000 \
-    --check condenser.off missing --check condenser.noop_type eq NoOpCondenser \
-    --check condenser.legacy_type eq LLMSummarizingCondenserSettings \
-    --check verification.with_llm_key eq APIBasedCritic --check verification.without_key missing \
-    --check verification.disabled missing --check verification.refinement_threshold eq 0.7 \
-    --check verification.refinement_max eq 2 --check verification.key_roundtrip eq true \
+    --check roundtrip.schema_version eq 11 --check roundtrip.off_server_enabled eq false --check roundtrip.off_server_command eq uvx \
+    --check roundtrip.from_persisted_equal eq true \
+    --check retired_switches.serialized_keys len-eq 0 \
     --check mcp_secrets.redacted_in_dump eq true --check mcp_secrets.encrypted_differs eq true \
     --check mcp_secrets.decrypted eq ghp-secret --check mcp_secrets.decrypted_header eq tok-secret \
     --check mcp_secrets.legacy_plaintext eq ghp-secret --check mcp_secrets.agent_real_env eq ghp-secret \
-    --check concurrency_persona.default_limit eq 1 --check concurrency_persona.rejected len-eq 3 \
-    --check concurrency_persona.four eq 4 --check concurrency_persona.persona_in_prompt eq true \
-    --check concurrency_persona.builtin_in_plain_prompt eq true \
-    --check conversation.status eq finished --check conversation.file eq built-from-settings \
-    --check conversation.persona_in_system_prompt eq true --check conversation.tool_names contains terminal
-  ```
-  `tools=None` gives the standard set, `tools=[]` only the built-in finish tool; a live `enable_sub_agents` diff and a v6 payload pin the same tool list (browser included, as for loaded settings), while settings built in code with the switch do not add the browser. The condenser inherits the LLM's `max_input_tokens` unless `max_tokens` is set. MCP `env`/headers are redacted in a plain dump, encrypted with a cipher, and the built agent gets the real values.
-- **Loading, migrating, diffing and describing settings (`S19.validate-dispatch`, `S19.schema-migrations`, `S19.conversation-settings`, `S19.apply-diff`, `S19.schema-export`, `S19.subscription-llm-settings`, `S19.acp-settings`).** The paths a settings store and a settings UI take.
-  ```sh
-  export SDK_VERIFY_RUN=$(control-sdk new --field run)
-  control-sdk program S19/agent_settings \
-    --check dispatch.openhands eq OpenHandsAgentSettings --check dispatch.acp eq ACPAgentSettings \
-    --check dispatch.missing_kind eq OpenHandsAgentSettings --check dispatch.legacy_llm_kind eq OpenHandsAgentSettings \
-    --check dispatch.legacy_is_llm_subclass eq false \
-    --check migrations.current_version eq 10 --check migrations.v0_dump_version eq 10 \
+    --check dispatch.acp eq ACPAgentSettings --check dispatch.missing_kind eq ACPAgentSettings \
+    --check dispatch.current_openhands_kind eq ValidationError --check dispatch.persisted_openhands_kind eq ACPAgentSettings \
+    --check migrations.current_version eq 11 --check migrations.v0_dump_version eq 11 \
     --check migrations.v0_mcp_server_map contains fetch \
-    --check migrations.rejected.11 eq true --check migrations.rejected.-1 eq true --check migrations.rejected.seven eq true \
+    --check migrations.rejected.12 eq true --check migrations.rejected.-1 eq true --check migrations.rejected.seven eq true \
     --check migrations.persisted_equals_validate eq true \
     --check conversation_settings.schema_version eq 1 --check conversation_settings.roundtrip eq true \
     --check conversation_settings.v0_max_iterations eq 12 --check conversation_settings.newer_rejected exists \
-    --check conversation_settings.request_max_iterations eq 77 --check conversation_settings.request_policy eq ConfirmRisky \
-    --check conversation_settings.request_analyzer eq LLMSecurityAnalyzer \
-    --check conversation_settings.override_max_iterations eq 5 --check conversation_settings.override_policy eq AlwaysConfirm \
-    --check conversation_settings.override_analyzer missing \
-    --check apply_diff.merged_max_size eq 90 --check apply_diff.merged_enabled_kept eq true \
-    --check apply_diff.merged_model eq openai/new --check apply_diff.merged_key_kept eq true \
-    --check apply_diff.persona_unset missing --check apply_diff.switched_type eq ACPAgentSettings \
-    --check apply_diff.switched_has_persona eq false \
-    --check schema.variants contains acp --check schema.variants contains openhands --check schema.labels eq true \
+    --check conversation_settings.request_max_iterations eq 77 --check conversation_settings.override_max_iterations eq 5 \
+    --check apply_diff.merged_model eq claude-opus-4-6 --check apply_diff.merged_key_kept eq true \
+    --check schema.variants contains acp --check schema.variants not-contains openhands --check schema.labels eq true \
     --check schema.prominence_values contains critical --check schema.conversation_sections ge 1 \
     --check subscription.auth_type eq subscription --check subscription.vendor eq openai \
     --check subscription.dumped_auth_type eq subscription --check subscription.api_key_in_dump eq false \
@@ -118,7 +76,7 @@ Preconditions:
     --check acp.custom_without_command eq ValueError --check acp.custom_command contains my_acp.py \
     --check acp.llm_error contains "ACPAgentSettings.llm was removed" --check acp.persisted_llm_dropped eq true
   ```
-  The `npx` default command applies because `claude-agent-acp` is not on `PATH` here (`acp.pinned_binary_on_path`); with the pinned binary installed it is rewritten to that binary.
+  The `npx` default command applies because `claude-agent-acp` is not on `PATH` here (`acp.pinned_binary_on_path`); with the pinned binary installed it is rewritten to that binary. MCP `env`/headers are redacted in a plain dump, encrypted with a cipher, and the built agent gets the real values. `programs/S19/agent_settings.py` still builds the retired `OpenHandsAgentSettings` and must be rewritten to emit these keys before this bullet can pass.
 - **Subscription LLM rehydration (`S19.subscription-llm-settings`), blocked: needs a ChatGPT subscription login (`LLM.subscription_login()`, interactive OAuth).** The round trip of the subscription fields is proven above; turning them into a working runtime LLM needs the stored OAuth credentials.
 - **ACP provider registry and install catalog (`S19.acp-providers-catalog`, `S19.acp-settings`).** The registry, detection by agent name and by command, file secrets, and the install plan, through the program and through the catalog's own CLI (the agent-server Dockerfile's `acp-providers` stage). The program also builds `ACPAgentSettings(acp_server="antigravity")` with no command and with `/opt/antigravity/bin/agy acp`, round-trips each through JSON and calls `create_agent()`.
   ```sh
@@ -154,7 +112,7 @@ Preconditions:
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
   control-sdk program S19/persisted_baselines \
-    --check fixtures ge 23 --check versions len-eq 10 --check loaded.agent_settings ge 12 --check loaded.agent_profile ge 5 \
+    --check fixtures ge 23 --check versions len-eq 11 --check loaded.agent_settings ge 12 --check loaded.agent_profile ge 5 \
     --check loaded.conversation_settings ge 1 --check load_failures len-eq 0 --check gate_error missing \
     --check missing_version_refused eq true --check sentinel_refused eq PersistedSettingsCompatError
   ```
@@ -164,42 +122,37 @@ Preconditions:
   control-sdk exec --timeout 900 --expect-output "persisted settings fixture" \
     --expect-output "from PyPI release openhands-sdk==" -- python .github/scripts/check_persisted_settings_compat.py
   ```
-- **Agent profiles (`S19.profile-model`, `S19.profile-migrations`, `S19.profile-store`, `S19.profile-resolve`, `S19.profile-seed`).** A launcher's path: an LLM profile `fast` and agent profiles are saved in the run's store, one is resolved against the user's MCP servers and skills and launched (scripted), and the LLM profile is renamed and (refused) deleted.
+- **Agent profiles (`S19.profile-model`, `S19.profile-migrations`, `S19.profile-store`, `S19.profile-resolve`, `S19.profile-seed`).** A launcher's path: ACP agent profiles are saved in the run's store, one is resolved against the user's MCP servers and skills, and the store's rename, limit and concurrency rules are exercised.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
   control-sdk program S19/agent_profiles \
     --check schema_version eq 4 --check model.id_is_uuid eq true --check model.mcp_refs_default missing \
-    --check model.errors.missing_llm_ref eq ValidationError --check model.errors.acp_unknown_server eq ValidationError \
+    --check model.errors.acp_unknown_server eq ValidationError \
     --check model.errors.acp_with_llm_ref eq ValidationError --check model.errors.acp_with_persona eq ValidationError \
     --check model.dump_keys_have_secret eq false \
-    --check migrations.v1_version eq 4 --check migrations.v1_tools missing --check migrations.v2_tools contains task_tool_set \
+    --check migrations.v1_version eq 4 \
     --check migrations.rejected.5 eq true --check migrations.rejected.-1 eq true --check migrations.rejected.three eq true \
     --check store.file_in_persistence_dir eq true --check store.file_schema_version eq 4 --check store.same_id eq true \
-    --check store.loaded_persona eq Pirate --check store.missing_names_available eq true \
+    --check store.missing_names_available eq true \
     --check store.rename_kept_id eq true --check store.renamed_name eq qa \
     --check store.summaries len-eq 2 --check store.limit eq ProfileLimitExceeded --check store.race_revision eq 5 \
     --check store.list_after_delete not-contains qa.json \
-    --check resolve.type eq OpenHandsAgentSettings --check resolve.model eq openai/fast-model --check resolve.llm_key_loaded eq true \
+    --check resolve.type eq ACPAgentSettings \
     --check resolve.mcp len-eq 1 --check resolve.all_mcp len-eq 2 --check resolve.none_mcp len-eq 0 \
-    --check resolve.skills len-eq 1 --check resolve.skills contains deploy --check resolve.persona eq Pirate \
-    --check resolve.errors.missing_llm eq UnresolvedProfileReferences --check resolve.errors.missing_llm_ref eq ghost \
+    --check resolve.skills len-eq 1 --check resolve.skills contains deploy \
     --check resolve.errors.dangling_mcp eq UnresolvedProfileReferences --check resolve.errors.dangling_mcp_refs contains gone \
-    --check resolve.errors.both_problems eq 2 --check resolve.ok_dry_valid eq true \
+    --check resolve.ok_dry_valid eq true \
     --check resolve.dry_dump.valid eq false --check resolve.dry_dump.dangling_mcp_server_refs contains gone \
-    --check resolve.dry_has_secret eq false --check resolve.launched_status eq finished \
-    --check refs.referrers contains a1 --check refs.delete_blocked_names_referrers eq true \
-    --check refs.rewritten contains a2 --check refs.a1_ref eq quick --check refs.llm_profiles contains quick.json \
-    --check seed.name eq default --check seed.llm_ref eq quick --check seed.persona eq Pirate \
-    --check seed.mcp_refs missing --check seed.disabled_skills len-eq 0 --check seed.acp_type eq ACPAgentProfile \
+    --check resolve.dry_has_secret eq false \
+    --check seed.name eq default --check seed.mcp_refs missing --check seed.acp_type eq ACPAgentProfile \
     --check seed.id_kept eq true --check seed.revision_bumped eq true
   ```
-  Six threads saving the same name through `save_profile_preserving_identity` leave one profile, one id, revision 5. `list()` returns file names (`coder.json`), as documented.
-- **Sandbox metadata on a profile (`S19.profile-sandbox`).** A v4 payload without the field, both variants with a spec id, four refused shapes, a save and load through the run's `AgentProfileStore`, and `resolve()` of the same profile with and without the field. No model call.
+  Six threads saving the same name through `save_profile_preserving_identity` leave one profile, one id, revision 5. `list()` returns file names (`coder.json`), as documented. `programs/S19/agent_profiles.py` still saves `OpenHandsAgentProfile`s and launches a built-in agent, and must be rewritten for ACP profiles before this bullet can pass.
+- **Sandbox metadata on a profile (`S19.profile-sandbox`).** A v4 payload without the field, an ACP profile with a spec id, four refused shapes, a save and load through the run's `AgentProfileStore`, and `resolve()` of the same profile with and without the field. No model call.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
   control-sdk program S19/profile_sandbox \
     --check old_payload_sandbox eq null \
-    --check variants.openhands.spec_id eq registry.example/agent-server:qa-s19 --check variants.openhands.round_trip eq true \
     --check variants.acp.type eq ACPAgentProfile --check variants.acp.spec_id eq registry.example/agent-server:qa-s19 \
     --check variants.acp.round_trip eq true \
     --check refused.empty_spec eq string_too_short --check refused.no_spec eq missing \
@@ -207,21 +160,19 @@ Preconditions:
     --check store.spec_id eq registry.example/agent-server:qa-s19 --check store.on_disk_spec eq 1 \
     --check resolve.same_settings eq true --check resolve.settings_mention_spec eq false
   ```
-  Expected: an older payload loads with no sandbox; the spec id survives validation, a dump-and-load and the store on both variants; the bad shapes are refused with those error types; and the resolved settings are identical with and without the sandbox, which never appears in them.
-- **Sandbox grouping strategy on a profile (`S19.profile-sandbox-grouping`).** A v4 payload without the field, both variants with a strategy and no sandbox spec, an empty string and a number, a save and load through the run's `AgentProfileStore`, and `resolve()` of the same profile with and without the field. No model call.
+  Expected: an older payload loads with no sandbox; the spec id survives validation, a dump-and-load and the store; the bad shapes are refused with those error types; and the resolved settings are identical with and without the sandbox, which never appears in them.
+- **Sandbox grouping strategy on a profile (`S19.profile-sandbox-grouping`).** A v4 payload without the field, an ACP profile with a strategy and no sandbox spec, an empty string and a number, a save and load through the run's `AgentProfileStore`, and `resolve()` of the same profile with and without the field. No model call.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
   control-sdk program S19/profile_grouping \
     --check old_payload_strategy eq null --check old_payload_sandbox eq null \
-    --check variants.openhands.strategy eq qa-s19-group-by-repo --check variants.openhands.sandbox eq null \
-    --check variants.openhands.dumped_strategy eq qa-s19-group-by-repo --check variants.openhands.round_trip eq true \
     --check variants.acp.type eq ACPAgentProfile --check variants.acp.strategy eq qa-s19-group-by-repo \
     --check variants.acp.sandbox eq null --check variants.acp.round_trip eq true \
     --check refused.empty eq string_too_short --check refused.number eq string_type \
     --check store.strategy eq qa-s19-group-by-repo --check store.sandbox eq null --check store.on_disk eq 1 \
     --check resolve.same_settings eq true --check resolve.settings_mention_strategy eq false
   ```
-  Expected: an older payload loads with the strategy unset; the strategy survives validation, a dump-and-load and the store on both variants with no sandbox spec; an empty or non-string value is refused; and the resolved settings are identical with and without it, which never appears in them.
+  Expected: an older payload loads with the strategy unset; the strategy survives validation, a dump-and-load and the store with no sandbox spec; an empty or non-string value is refused; and the resolved settings are identical with and without it, which never appears in them.
 - **Credential binding (`S19.credential-binding`).** A versioned credential source served on localhost (Bearer auth, 409 on a stale version, fixed status paths), loaded and replaced through `HttpVersionedCredentialBinding`.
   ```sh
   export SDK_VERIFY_RUN=$(control-sdk new --field run)
@@ -237,21 +188,14 @@ Preconditions:
     --check invalid_url eq CredentialInvalidResponse --check garbage eq CredentialInvalidResponse \
     --check unreachable eq CredentialSyncError --check server_puts eq 1
   ```
-- **Example 46, live (`S19.settings-create-agent`, `S19.settings-roundtrip`, `S19.settings-tools`, `S19.condenser-settings`).** Settings with a real model: the example round-trips the settings JSON, runs a conversation that writes `hello_settings.txt`, and builds a terminal-only agent without a condenser.
-  ```sh
-  export SDK_VERIFY_RUN=$(control-sdk new --llm deepseek-flash --field run)
-  control-sdk exec --model-env --expect-output "Roundtrip deserialization successful" \
-    --expect-output "Different settings produce different agent configuration" --expect-output EXAMPLE_COST \
-    -- python examples/01_standalone_sdk/46_agent_settings.py
-  ```
 
 ## Gotchas
 
-- `pyproject.toml` `addopts` deselects `stress`, `acp_live` and `docker_live` tests; `uv run pytest tests/sdk/settings -q` reports `86 passed, 13 deselected`, which is expected, not a failure.
+- `pyproject.toml` `addopts` deselects `stress`, `acp_live` and `docker_live` tests; the deselected count `uv run pytest tests/sdk/settings -q` reports is expected, not a failure.
 - A persisted shape change needs three things together (see `AGENTS.md`): bump the schema version constant, add the migration step, and add `tests/sdk/persisted_settings_baselines/vN/` fixtures for the old shape. `test_validate_fixture_cases_requires_every_schema_version` fails if a version has no fixture.
 - `check_persisted_settings_compat.py` fetches `https://pypi.org/pypi/openhands-sdk/json` and runs `uv` with `--exclude-newer`; without network it fails in the PyPI half even though the fixture half passed. If no published baseline exists it prints a `::warning` and exits 0.
-- `LLMAgentSettings` is a deprecated alias kept importable; `validate_agent_settings` never returns it. Code that checks `type(settings) is LLMAgentSettings` breaks.
-- MCP secrets are redacted in `model_dump()` unless a cipher or an expose context is given; a dumped-then-reloaded settings object without a cipher has lost the real values (`test_openhands_agent_settings_mcp_config_expose_encrypted_requires_cipher`).
+- A persisted settings file of the retired built-in agent loads as default ACP settings (Claude Code) with only its MCP servers and agent context kept: its LLM, tools, condenser and critic are gone after the v11 migration.
+- MCP secrets are redacted in `model_dump()` unless a cipher or an expose context is given; a dumped-then-reloaded settings object without a cipher has lost the real values (`test_configured_agent_settings_mcp_config_expose_encrypted_requires_cipher`).
 - `_DEFAULT_PROFILE_DIR` is computed at import time from `OH_PERSISTENCE_DIR`; set it before importing `openhands.sdk`, or pass `AgentProfileStore(base_dir=...)`.
 - `ACPProviderInfo.available_models` is deprecated (removal in 1.59.0); its tests emit `DeprecatedWarning`, which is expected.
 - No failing tests were found in this family's commands at 4cc0582.

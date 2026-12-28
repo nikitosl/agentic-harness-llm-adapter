@@ -8,7 +8,7 @@ from openhands.sdk.conversation.goal import (
     GoalDone,
 )
 from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.testing import TestLLM
+from tests.fixtures.test_llm import TestLLM
 
 
 def _judge(*texts: str) -> TestLLM:

@@ -16,9 +16,6 @@ from fastapi import (
 )
 from pydantic import TypeAdapter, ValidationError
 
-from openhands.agent_server._secrets_exposure import (
-    decrypt_incoming_llm_secrets,
-)
 from openhands.agent_server.agent_handoff import (
     build_agent_handoff,
     resolve_acp_server,
@@ -26,25 +23,19 @@ from openhands.agent_server.agent_handoff import (
 from openhands.agent_server.conversation_registry import ConversationRegistry
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import (
-    get_cipher,
     get_conversation_registry,
     get_conversation_service,
-    get_llm_profile_store,
 )
 from openhands.agent_server.errors import error_responses
 from openhands.agent_server.exceptions import (
-    CondensationUnavailable,
     ConversationAlreadyRunning,
     GoalAlreadyRunning,
     InvalidParentConversation,
-    UnavailableAgentTool,
 )
 from openhands.agent_server.launch import launch_error
 from openhands.agent_server.message_sender import SenderError
 from openhands.agent_server.models import (
     INCLUDE_SKILLS_PARAM_TITLE,
-    AddMCPServersRequest,
-    AddModelRouterRouteRequest,
     AgentHandoffResult,
     AgentResponseResult,
     AskAgentRequest,
@@ -56,8 +47,6 @@ from openhands.agent_server.models import (
     ForkConversationRequest,
     HistoricalAgentInfo,
     NavigateConversationRequest,
-    SetConfirmationPolicyRequest,
-    SetSecurityAnalyzerRequest,
     StartChildConversationRequest,
     StartChildConversationResponse,
     StartConversationRequest,
@@ -67,8 +56,6 @@ from openhands.agent_server.models import (
     UpdateSecretsRequest,
     trim_conversation_response_skills,
 )
-from openhands.agent_server.persistence import run_store
-from openhands.sdk import LLM
 from openhands.sdk.agent import ACPAgent
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.conversation.types import (
@@ -87,22 +74,13 @@ from openhands.sdk.errors import (
     UpstreamTimeout,
 )
 from openhands.sdk.launch import AgentLaunchError, LaunchStoreError
-from openhands.sdk.llm import (
-    ModelRouterStatus,
-    ModelRouterUpdateRequest,
-    RouterLLM,
-)
-from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.marketplace.registry import (
     MarketplaceNotFoundError,
     PluginNotFoundError,
     PluginResolutionError,
 )
-from openhands.sdk.mcp.exceptions import MCPServerStartError
 from openhands.sdk.plugin import PluginFetchError
 from openhands.sdk.profiles.resolver import ProfileNotFound
-from openhands.sdk.tool.client_tool import ClientToolRegistrationError
-from openhands.sdk.utils.cipher import Cipher
 
 
 conversation_catalog_router = APIRouter(prefix="/conversations", tags=["Conversations"])
@@ -416,9 +394,7 @@ async def start_conversation(
         info, is_new = await conversation_service.start_conversation(request)
     except (ProfileNotFound, AgentLaunchError, LaunchStoreError) as e:
         raise launch_error(e) from e
-    except ClientToolRegistrationError as e:
-        raise Unprocessable(str(e)) from e
-    except (InvalidParentConversation, UnavailableAgentTool, SenderError) as e:
+    except (InvalidParentConversation, SenderError) as e:
         raise Unprocessable(str(e)) from e
     response.status_code = status.HTTP_201_CREATED if is_new else status.HTTP_200_OK
     if not include_skills:
@@ -592,33 +568,6 @@ async def resume_goal_in_conversation(
 
 
 @conversation_router.post(
-    "/{conversation_id}/mcp",
-    responses=error_responses(
-        {NotFound: "Item not found", Invalid: "Invalid MCP server update"}
-    ),
-)
-async def add_conversation_mcp_servers(
-    conversation_id: UUID,
-    request: AddMCPServersRequest,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-    cipher: Cipher | None = Depends(get_cipher),
-) -> Success:
-    """Add modern MCP servers to one conversation."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    mcp_servers = {
-        name: server.with_decrypted_secrets(cipher=cipher)
-        for name, server in request.mcp_servers.items()
-    }
-    try:
-        await event_service.add_mcp_servers(mcp_servers)
-    except (ValueError, MCPServerStartError) as exc:
-        raise Invalid(str(exc)) from exc
-    return Success()
-
-
-@conversation_router.post(
     "/{conversation_id}/secrets",
     responses=error_responses({NotFound: "Item not found"}),
 )
@@ -639,198 +588,6 @@ async def update_conversation_secrets(
     secrets = cast(dict[str, SecretValue], request.secrets)
     await event_service.update_secrets(secrets)
     return Success()
-
-
-@conversation_router.post(
-    "/{conversation_id}/confirmation_policy",
-    responses=error_responses({NotFound: "Item not found"}),
-)
-async def set_conversation_confirmation_policy(
-    conversation_id: UUID,
-    request: SetConfirmationPolicyRequest,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> Success:
-    """Set the confirmation policy for a conversation."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    await event_service.set_confirmation_policy(request.policy)
-    return Success()
-
-
-@conversation_router.post(
-    "/{conversation_id}/security_analyzer",
-    responses=error_responses({NotFound: "Item not found"}),
-)
-async def set_conversation_security_analyzer(
-    conversation_id: UUID,
-    request: SetSecurityAnalyzerRequest,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> Success:
-    """Set the security analyzer for a conversation."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    await event_service.set_security_analyzer(request.security_analyzer)
-    return Success()
-
-
-@conversation_router.post(
-    "/{conversation_id}/switch_profile",
-    responses=error_responses(
-        {
-            Invalid: "Invalid or corrupted profile, or an ACP agent",
-            NotFound: "Conversation or profile not found",
-        }
-    ),
-)
-async def switch_conversation_profile(
-    conversation_id: UUID,
-    profile_name: str = Body(..., embed=True),
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> Success:
-    """Switch the conversation's LLM profile to a named profile."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    conversation = event_service.get_conversation()
-    try:
-        conversation.switch_profile(profile_name)
-    except FileNotFoundError:
-        raise NotFound(f"Profile '{profile_name}' not found")
-    except ValueError as e:
-        raise Invalid(str(e))
-    return Success()
-
-
-@conversation_router.post(
-    "/{conversation_id}/switch_llm",
-    responses=error_responses(
-        {
-            Invalid: "Agent is ACP (use switch_acp_model)",
-            NotFound: "Conversation not found",
-        }
-    ),
-)
-async def switch_conversation_llm(
-    conversation_id: UUID,
-    llm: LLM = Body(..., embed=True),  # noqa: B008
-    conversation_service: ConversationService = Depends(get_conversation_service),
-    cipher: Cipher | None = Depends(get_cipher),
-    llm_profile_store: LLMProfileStore = Depends(get_llm_profile_store),
-) -> Success:
-    """Swap the conversation's LLM to a caller-supplied object.
-
-    Used by app-servers that own the LLM directly and don't push profiles
-    to the agent-server's filesystem (see #3017), and by the frontend's
-    per-conversation model switch, which forwards a profile config that may
-    reference a saved provider connection by id instead of carrying an inline
-    API key.
-    """
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    conversation = event_service.get_conversation()
-    if cipher is not None:
-        llm = decrypt_incoming_llm_secrets(llm, cipher)
-    # Resolve a referenced provider connection before installing the LLM, so a
-    # profile linked to a shared connection runs with its api_key / base_url
-    # instead of a keyless config (mirrors LLMProfileStore.load). A dangling
-    # reference or missing credential surfaces as 422 before the working LLM
-    # is replaced. Inline-key configs without a provider_connection_id are
-    # byte-identical to the old path.
-    llm = await run_store(
-        llm_profile_store.resolve_provider_connection, llm, cipher=cipher
-    )
-    try:
-        conversation.switch_llm(llm)
-    except ValueError as e:
-        raise Invalid(str(e))
-    return Success()
-
-
-def _model_router_status(llm: LLM) -> ModelRouterStatus:
-    if not isinstance(llm, RouterLLM):
-        return ModelRouterStatus(enabled=False)
-    return llm.status()
-
-
-@conversation_router.get(
-    "/{conversation_id}/model_router",
-    response_model=ModelRouterStatus,
-    responses=error_responses({NotFound: "Conversation not found"}),
-)
-async def get_conversation_model_router(
-    conversation_id: UUID,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> ModelRouterStatus:
-    """Return model-router state for the conversation's active LLM."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    return _model_router_status(event_service.get_conversation().agent.llm)
-
-
-@conversation_router.post(
-    "/{conversation_id}/model_router/routes",
-    response_model=ModelRouterStatus,
-    responses=error_responses(
-        {
-            Invalid: "Conversation cannot add this model router route",
-            NotFound: "Conversation or profile not found",
-        }
-    ),
-)
-async def add_conversation_model_router_route(
-    conversation_id: UUID,
-    route_request: AddModelRouterRouteRequest,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> ModelRouterStatus:
-    """Add a saved LLM profile as a conversation model-router route."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    route_name = route_request.route_name or route_request.profile_name
-    try:
-        await event_service.add_model_router_route(
-            route_request.profile_name,
-            route_name=route_name,
-            base_route_name=route_request.base_route_name,
-        )
-    except FileNotFoundError:
-        raise NotFound(f"Profile '{route_request.profile_name}' not found")
-    except ValueError as e:
-        raise Invalid(str(e))
-    return _model_router_status(event_service.get_conversation().agent.llm)
-
-
-@conversation_router.patch(
-    "/{conversation_id}/model_router",
-    response_model=ModelRouterStatus,
-    responses=error_responses(
-        {
-            Invalid: (
-                "Conversation is not backed by a model router or route name is invalid"
-            ),
-            NotFound: "Conversation not found",
-        }
-    ),
-)
-async def update_conversation_model_router(
-    conversation_id: UUID,
-    request: ModelRouterUpdateRequest,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> ModelRouterStatus:
-    """Update model-router selection for the conversation's active LLM."""
-    event_service = await conversation_service.get_event_service(conversation_id)
-    if event_service is None:
-        raise NotFound()
-    conversation = event_service.get_conversation()
-    try:
-        conversation.update_model_router_selection(request.selection)
-    except ValueError as e:
-        raise Invalid(str(e))
-    return _model_router_status(conversation.agent.llm)
 
 
 @conversation_router.post(
@@ -1006,29 +763,6 @@ async def ask_agent(
     if response is None:
         raise NotFound("Conversation not found")
     return AskAgentResponse(response=response)
-
-
-@conversation_router.post(
-    "/{conversation_id}/condense",
-    responses=error_responses(
-        {
-            NotFound: "Item not found",
-            Conflict: "The agent has no condenser that handles requests",
-        }
-    ),
-)
-async def condense_conversation(
-    conversation_id: UUID,
-    conversation_service: ConversationService = Depends(get_conversation_service),
-) -> Success:
-    """Force condensation of the conversation history."""
-    try:
-        success = await conversation_service.condense(conversation_id)
-    except CondensationUnavailable as exc:
-        raise Conflict(str(exc)) from exc
-    if not success:
-        raise NotFound("Conversation not found")
-    return Success()
 
 
 @conversation_router.post(

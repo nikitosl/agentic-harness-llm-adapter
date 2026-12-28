@@ -20,9 +20,8 @@ from openhands.agent_server.models import (
     UpdateConversationRequest,
 )
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Tool
+from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationExecutionStatus
-from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import install_test_context
 from tests.fixtures.agents import FixtureAgent
@@ -58,7 +57,6 @@ def sample_conversation_info():
                 api_key=SecretStr("test-key"),
                 usage_id="test-llm",
             ),
-            tools=[Tool(name="TerminalTool")],
         ),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.IDLE,
@@ -221,7 +219,6 @@ async def test_event_service_start_forwards_tags_to_local_conversation(tmp_path)
     stored = StoredConversation(
         id=uuid4(),
         workspace=LocalWorkspace(working_dir=str(tmp_path)),
-        confirmation_policy=NeverConfirm(),
         tags=tags,
         created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
         updated_at=datetime(2025, 1, 1, 12, 30, 0, tzinfo=UTC),
@@ -229,7 +226,7 @@ async def test_event_service_start_forwards_tags_to_local_conversation(tmp_path)
 
     event_service = EventService(
         stored=stored,
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         conversations_dir=tmp_path / "conversations",
     )
 
@@ -262,7 +259,6 @@ async def test_event_service_start_forwards_observability_span_name(tmp_path):
     stored = StoredConversation(
         id=uuid4(),
         workspace=LocalWorkspace(working_dir=str(tmp_path)),
-        confirmation_policy=NeverConfirm(),
         observability_span_name="pr_review_evaluation",
         created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
         updated_at=datetime(2025, 1, 1, 12, 30, 0, tzinfo=UTC),
@@ -270,7 +266,7 @@ async def test_event_service_start_forwards_observability_span_name(tmp_path):
 
     event_service = EventService(
         stored=stored,
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         conversations_dir=tmp_path / "conversations",
     )
 

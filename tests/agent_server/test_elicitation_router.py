@@ -159,9 +159,7 @@ async def test_an_openhands_agent_has_no_questions_to_answer(client, service, tm
     cid = await _start(
         service,
         tmp_path,
-        FixtureAgent(
-            llm=LLM(model="gpt-4o", usage_id="test-llm", api_key="k"), tools=[]
-        ),
+        FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm", api_key="k")),
     )
 
     response = await client.post(_url(cid, "q"), json={"action": "decline"})

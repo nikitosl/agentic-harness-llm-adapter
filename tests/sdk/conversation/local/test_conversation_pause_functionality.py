@@ -12,7 +12,7 @@ Key requirements:
 import asyncio
 import threading
 from collections.abc import Sequence
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from pydantic import PrivateAttr, SecretStr
@@ -41,17 +41,9 @@ from openhands.sdk.llm import (
     TextContent,
     TokenCallbackType,
 )
-from openhands.sdk.security.confirmation_policy import AlwaysConfirm
-from openhands.sdk.testing import TestLLM
-from openhands.sdk.tool import (
-    Action,
-    Observation,
-    Tool,
-    ToolDefinition,
-    ToolExecutor,
-    register_tool,
-)
+from openhands.sdk.tool import Action, Observation
 from tests.fixtures.agents import FixtureAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 class PauseFunctionalityMockAction(Action):
@@ -70,9 +62,7 @@ class PauseFunctionalityMockObservation(Observation):
         return [TextContent(text=self.result)]
 
 
-class BlockingExecutor(
-    ToolExecutor[PauseFunctionalityMockAction, PauseFunctionalityMockObservation]
-):
+class BlockingExecutor:
     def __init__(self, step_entered: threading.Event):
         self.step_entered: threading.Event = step_entered
 
@@ -86,9 +76,7 @@ class BlockingExecutor(
         return PauseFunctionalityMockObservation(result=f"Executed: {action.command}")
 
 
-class TestExecutor(
-    ToolExecutor[PauseFunctionalityMockAction, PauseFunctionalityMockObservation]
-):
+class TestExecutor:
     """Test executor for pause functionality testing."""
 
     def __call__(
@@ -99,48 +87,39 @@ class TestExecutor(
         return PauseFunctionalityMockObservation(result=f"Executed: {action.command}")
 
 
-class PauseFunctionalityTestTool(
-    ToolDefinition[PauseFunctionalityMockAction, PauseFunctionalityMockObservation]
-):
-    """Concrete tool for pause functionality testing."""
+class PauseFunctionalityAgent(FixtureAgent):
+    """One scripted LLM call per step: a text reply finishes the turn, a tool
+    call emits an action and the observation ``_executor`` returns for it."""
 
-    name: ClassVar[str] = "test_tool"
+    _executor: Any = PrivateAttr(default_factory=TestExecutor)
 
-    @classmethod
-    def create(
-        cls, conv_state=None, **params
-    ) -> Sequence["PauseFunctionalityTestTool"]:
-        return [
-            cls(
-                description="A test tool",
-                action_type=PauseFunctionalityMockAction,
-                observation_type=PauseFunctionalityMockObservation,
-                executor=TestExecutor(),
+    def step(self, conversation, on_event, on_token=None) -> None:
+        message = self.llm.completion(messages=[]).message
+        if not message.tool_calls:
+            on_event(MessageEvent(source="agent", llm_message=message))
+            conversation.state.transition(
+                ConversationExecutionStatus.FINISHED, "test reply"
             )
-        ]
-
-
-class BlockingTestTool(
-    ToolDefinition[PauseFunctionalityMockAction, PauseFunctionalityMockObservation]
-):
-    """Concrete tool for blocking pause testing."""
-
-    name: ClassVar[str] = "test_tool"
-
-    @classmethod
-    def create(
-        cls, conv_state=None, step_entered=None, **params
-    ) -> Sequence["BlockingTestTool"]:
-        if step_entered is None:
-            raise ValueError("step_entered is required for BlockingTestTool")
-        return [
-            cls(
-                description="Blocking tool for pause test",
-                action_type=PauseFunctionalityMockAction,
-                observation_type=PauseFunctionalityMockObservation,
-                executor=BlockingExecutor(step_entered),
+            return
+        call = message.tool_calls[0]
+        action = PauseFunctionalityMockAction.model_validate_json(call.arguments)
+        event = ActionEvent(
+            thought=[],
+            action=action,
+            tool_name=call.name,
+            tool_call=call,
+            tool_call_id=call.id,
+            llm_response_id=call.id,
+        )
+        on_event(event)
+        on_event(
+            ObservationEvent(
+                observation=self._executor(action, conversation),
+                action_id=event.id,
+                tool_name=call.name,
+                tool_call_id=call.id,
             )
-        ]
+        )
 
 
 class RepeatingTestLLM(TestLLM):
@@ -163,8 +142,6 @@ class RepeatingTestLLM(TestLLM):
     def completion(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: TokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs: Any,
@@ -173,8 +150,6 @@ class RepeatingTestLLM(TestLLM):
             self._scripted_responses.append(self._template)
         return super().completion(
             messages,
-            tools,
-            add_security_risk_prediction,
             on_token,
             call_context,
             **kwargs,
@@ -191,19 +166,14 @@ class TestPauseFunctionality:
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
 
-        register_tool("test_tool", PauseFunctionalityTestTool)
-
-        self.agent: FixtureAgent = FixtureAgent(
-            llm=self.llm,
-            tools=[Tool(name="test_tool")],
-        )
+        self.agent: PauseFunctionalityAgent = PauseFunctionalityAgent(llm=self.llm)
         self.conversation: LocalConversation = Conversation(agent=self.agent)
 
     def _use_scripted_llm(self, responses: list[Message | Exception]) -> None:
         """Rebuild the agent and conversation around a TestLLM."""
         # A known model keeps agent setup from looking up vision profiles over HTTP.
         self.llm = TestLLM.from_messages(responses, model="gpt-4o-mini")
-        self.agent = FixtureAgent(llm=self.llm, tools=[Tool(name="test_tool")])
+        self.agent = PauseFunctionalityAgent(llm=self.llm)
         self.conversation = Conversation(agent=self.agent)
 
     def test_pause_basic_functionality(self):
@@ -303,58 +273,6 @@ class TestPauseFunctionality:
         ]
         assert len(agent_messages) == 1  # Agent ran and completed
 
-    def test_pause_with_confirmation_mode(self):
-        """Test that pause before run() with confirmation mode - pause is reset and agent waits for confirmation."""  # noqa: E501
-        # LLM returns an action
-        tool_call = MessageToolCall(
-            id="call_1",
-            name="test_tool",
-            arguments='{"command": "test_command"}',
-            origin="completion",
-        )
-        self._use_scripted_llm(
-            [Message(role="assistant", content=[], tool_calls=[tool_call])]
-        )
-
-        # Enable confirmation mode
-        self.conversation.set_confirmation_policy(AlwaysConfirm())
-        self.conversation.pause()
-        assert (
-            self.conversation.state.execution_status
-            == ConversationExecutionStatus.PAUSED
-        )
-
-        # Send message
-        self.conversation.send_message(
-            Message(role="user", content=[TextContent(text="Execute command")])
-        )
-
-        # Run resets pause and proceeds to create action, then waits for confirmation
-        self.conversation.run()
-
-        # Pause should be reset, agent should be waiting for confirmation
-        assert (
-            self.conversation.state.execution_status
-            == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-        )
-
-        # Action did not execute (no ObservationEvent should be recorded)
-
-        observations = [
-            event
-            for event in self.conversation.state.events
-            if isinstance(event, ObservationEvent)
-        ]
-        assert len(observations) == 0
-
-        # But there should be at least one ActionEvent pending confirmation
-        action_events = [
-            event
-            for event in self.conversation.state.events
-            if isinstance(event, ActionEvent)
-        ]
-        assert len(action_events) >= 1
-
     def test_multiple_pause_calls_create_one_event(self):
         """Test that multiple successive pause calls only create one PauseEvent."""
         # Call pause multiple times successively
@@ -383,9 +301,6 @@ class TestPauseFunctionality:
     def test_pause_while_running_continuous_actions(self):
         step_entered = threading.Event()
 
-        blocking_tool = BlockingTestTool.create(step_entered=step_entered)[0]
-        register_tool("test_tool", blocking_tool)
-
         # LLM keeps emitting actions (no finish). The run pauses during the first
         # one; the response repeats indefinitely so the loop cannot drain the
         # script and fail with TestLLMExhaustedError before pause() takes effect.
@@ -403,11 +318,9 @@ class TestPauseFunctionality:
             ),
             model="gpt-4o-mini",
         )
-        agent = FixtureAgent(
-            llm=llm,
-            tools=[Tool(name="test_tool")],
-        )
-        conversation = Conversation(agent=agent, stuck_detection=False)
+        agent = PauseFunctionalityAgent(llm=llm)
+        agent._executor = BlockingExecutor(step_entered)
+        conversation = Conversation(agent=agent)
 
         # Swap them in for this test only
         self.agent = agent
@@ -620,57 +533,6 @@ class TestPauseFunctionality:
             == ConversationExecutionStatus.FINISHED
         )
         assert self.llm.call_count == 2
-
-    @pytest.mark.timeout(5)
-    @pytest.mark.parametrize("stop", ["pause", "interrupt"])
-    def test_stop_during_run_startup_does_not_confirm_pending_actions(
-        self, monkeypatch: pytest.MonkeyPatch, stop: str
-    ):
-        """In confirmation mode run() confirms pending actions; a stop during its
-        startup must leave them pending instead."""
-        tool_call = MessageToolCall(
-            id="call_1",
-            name="test_tool",
-            arguments='{"command": "test_command"}',
-            origin="completion",
-        )
-        self._use_scripted_llm(
-            [
-                Message(role="assistant", content=[], tool_calls=[tool_call]),
-                Message(role="assistant", content=[TextContent(text="Task completed")]),
-            ]
-        )
-        self.conversation.set_confirmation_policy(AlwaysConfirm())
-        self.conversation.send_message(
-            Message(role="user", content=[TextContent(text="Execute command")])
-        )
-        self.conversation.run()
-        assert (
-            self.conversation.state.execution_status
-            == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-        )
-        entered, release = self._hold_agent_startup(monkeypatch)
-
-        t = threading.Thread(target=self.conversation.run, daemon=True)
-        t.start()
-        assert entered.wait(timeout=3.0), "run() never reached agent startup"
-        getattr(self.conversation, stop)()
-        release.set()
-        t.join(timeout=3.0)
-
-        assert not t.is_alive(), "run() did not return"
-        assert (
-            self.conversation.state.execution_status
-            == ConversationExecutionStatus.WAITING_FOR_CONFIRMATION
-        )
-        assert not any(
-            isinstance(e, ObservationEvent) for e in self.conversation.state.events
-        ), "a pending action ran after the stop"
-
-        self.conversation.run()
-        assert any(
-            isinstance(e, ObservationEvent) for e in self.conversation.state.events
-        )
 
     @pytest.mark.timeout(5)
     def test_pause_racing_resume_of_paused_conversation_is_kept(

@@ -20,8 +20,8 @@ from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.llm.exceptions import LLMAuthenticationError
-from openhands.sdk.testing import TestLLM
 from tests.fixtures.agents import FixtureAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 _RAW_LITELLM_ERROR = (
@@ -33,9 +33,16 @@ _RAW_LITELLM_ERROR = (
 _FRIENDLY_SUBSTRING = "invalid or has expired"
 
 
+class _AuthErrorCallLLMAgent(FixtureAgent):
+    """Make one LLM call per step so the scripted LLM error reaches the run loop."""
+
+    def step(self, conversation, on_event, on_token=None) -> None:
+        self.llm.completion(messages=[])
+
+
 def _make_auth_failing_conversation(tmpdir: str) -> LocalConversation:
     llm = TestLLM.from_messages([LLMAuthenticationError(_RAW_LITELLM_ERROR)])
-    agent = FixtureAgent(llm=llm, tools=[])
+    agent = _AuthErrorCallLLMAgent(llm=llm)
     conv = Conversation(agent=agent, persistence_dir=tmpdir, workspace=tmpdir)
     assert isinstance(conv, LocalConversation)
     conv.send_message(Message(role="user", content=[TextContent(text="hello")]))

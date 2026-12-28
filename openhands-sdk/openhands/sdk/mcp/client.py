@@ -8,8 +8,9 @@ import signal
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from types import CoroutineType
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import Any, Protocol, cast
 
+import mcp.types
 from anyio.abc import Process
 from fastmcp import Client as AsyncMCPClient
 from fastmcp.client.transports import StdioTransport
@@ -21,21 +22,11 @@ from openhands.sdk.mcp.exceptions import MCPError
 from openhands.sdk.utils.async_executor import AsyncExecutor
 
 
-if TYPE_CHECKING:
-    from openhands.sdk.mcp.tool import MCPToolDefinition
-
-
 logger = get_logger(__name__)
 
 
 class _ExitStackInternals(Protocol):
     _exit_callbacks: Iterable[tuple[bool, Callable[..., Any]]]
-
-
-ToolsReconciledCallback = Callable[
-    ["MCPClient", Sequence["MCPToolDefinition"]],
-    None,
-]
 
 
 class MCPClient(AsyncMCPClient):
@@ -45,11 +36,11 @@ class MCPClient(AsyncMCPClient):
       - call_async_from_sync(awaitable_or_fn, *args, timeout=None, **kwargs)
       - call_sync_from_async(fn, *args, **kwargs)  # await this from async code
 
-    After create_mcp_tools() populates it, use as a sync context manager:
+    After create_mcp_tools() connects it and lists the server's tools, use
+    as a sync context manager:
 
         with create_mcp_tools(config) as client:
-            for tool in client.tools:
-                # use tool
+            names = [tool.name for tool in client.tools]
         # Connection automatically closed
 
     Or manage lifecycle manually by calling sync_close() when done.
@@ -57,8 +48,7 @@ class MCPClient(AsyncMCPClient):
 
     _executor: AsyncExecutor
     _closed: bool
-    _tools: "list[MCPToolDefinition]"
-    _tools_reconciled_callback: ToolsReconciledCallback | None
+    _tools: list[mcp.types.Tool]
 
     def __init__(self, *args, **kwargs):
         kwargs.setdefault("mode", "auto")
@@ -66,11 +56,10 @@ class MCPClient(AsyncMCPClient):
         self._executor = AsyncExecutor()
         self._closed = False
         self._tools = []
-        self._tools_reconciled_callback = None
 
     @property
-    def tools(self) -> "list[MCPToolDefinition]":
-        """The MCP tools using this client connection (returns a copy)."""
+    def tools(self) -> list[mcp.types.Tool]:
+        """The tools the server advertised (returns a copy)."""
         return list(self._tools)
 
     async def connect(self) -> None:
@@ -316,11 +305,11 @@ class MCPClient(AsyncMCPClient):
         self.sync_close()
 
     # Iteration support for tools
-    def __iter__(self) -> "Iterator[MCPToolDefinition]":
+    def __iter__(self) -> Iterator[mcp.types.Tool]:
         return iter(self._tools)
 
     def __len__(self) -> int:
         return len(self._tools)
 
-    def __getitem__(self, index: int) -> "MCPToolDefinition":
+    def __getitem__(self, index: int) -> mcp.types.Tool:
         return self._tools[index]

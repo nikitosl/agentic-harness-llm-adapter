@@ -116,7 +116,6 @@ async def test_start_conversation_without_plugin(conversation_service):
         request = StartConversationRequest(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=temp_dir),
         )
@@ -132,7 +131,6 @@ async def test_start_conversation_without_plugin(conversation_service):
                 agent=request.agent,
                 workspace=request.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=request.confirmation_policy,
             )
             mock_event_service.get_state.return_value = mock_state
             mock_event_service.stored = StoredConversation(
@@ -175,7 +173,6 @@ async def test_start_conversation_with_plugins_list(conversation_service, tmp_pa
         request = StartConversationRequest(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=temp_dir),
             plugins=[PluginSource(source=str(plugin_dir))],
@@ -192,7 +189,6 @@ async def test_start_conversation_with_plugins_list(conversation_service, tmp_pa
                 agent=request.agent,
                 workspace=request.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=request.confirmation_policy,
             )
             mock_event_service.get_state.return_value = mock_state
             mock_event_service.stored = StoredConversation(
@@ -234,7 +230,6 @@ async def test_start_conversation_with_multiple_plugins(conversation_service, tm
         request = StartConversationRequest(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=temp_dir),
             plugins=[
@@ -254,7 +249,6 @@ async def test_start_conversation_with_multiple_plugins(conversation_service, tm
                 agent=request.agent,
                 workspace=request.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=request.confirmation_policy,
             )
             mock_event_service.get_state.return_value = mock_state
             mock_event_service.stored = StoredConversation(
@@ -289,7 +283,6 @@ async def test_plugins_persisted_in_stored_conversation_for_lazy_loading(
         request = StartConversationRequest(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=temp_dir),
             plugins=[PluginSource(source=str(plugin_dir))],
@@ -306,7 +299,6 @@ async def test_plugins_persisted_in_stored_conversation_for_lazy_loading(
                 agent=request.agent,
                 workspace=request.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=request.confirmation_policy,
             )
             mock_event_service.get_state.return_value = mock_state
             mock_event_service.stored = StoredConversation(
@@ -352,7 +344,6 @@ async def test_start_conversation_with_explicit_hook_config(conversation_service
         request = StartConversationRequest(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=temp_dir),
             hook_config=explicit_hooks,
@@ -369,7 +360,6 @@ async def test_start_conversation_with_explicit_hook_config(conversation_service
                 agent=request.agent,
                 workspace=request.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=request.confirmation_policy,
             )
             mock_event_service.get_state.return_value = mock_state
             mock_event_service.stored = StoredConversation(
@@ -423,7 +413,6 @@ async def test_start_conversation_stores_both_hooks_and_plugins_for_lazy_merge(
         request = StartConversationRequest(
             agent=FixtureAgent(
                 llm=LLM(model="gpt-4o", usage_id="test-llm"),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=temp_dir),
             plugins=[PluginSource(source=str(plugin_dir))],
@@ -441,7 +430,6 @@ async def test_start_conversation_stores_both_hooks_and_plugins_for_lazy_merge(
                 agent=request.agent,
                 workspace=request.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=request.confirmation_policy,
             )
             mock_event_service.get_state.return_value = mock_state
             mock_event_service.stored = StoredConversation(

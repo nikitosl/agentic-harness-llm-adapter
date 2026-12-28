@@ -4,7 +4,6 @@ from typing import Protocol, cast
 from pydantic import Field
 from rich.text import Text
 
-from openhands.sdk.critic.result import CriticResult
 from openhands.sdk.event.base import N_CHAR_PREVIEW, EventID, LLMConvertibleEvent
 from openhands.sdk.event.llm_convertible.reasoning_utils import (
     append_visible_responses_reasoning,
@@ -18,7 +17,6 @@ from openhands.sdk.llm import (
     TextContent,
     ThinkingBlock,
 )
-from openhands.sdk.security import risk
 from openhands.sdk.tool.schema import Action
 
 
@@ -36,6 +34,8 @@ def _action_declares_message(action: Action) -> bool:
 
 
 class ActionEvent(LLMConvertibleEvent):
+    _retired_fields = frozenset({"security_risk", "critic_result"})
+
     source: SourceType = "agent"
     thought: Sequence[TextContent] = Field(
         ..., description="The thought process of the agent before taking this action"
@@ -65,8 +65,7 @@ class ActionEvent(LLMConvertibleEvent):
             "The tool call received from the LLM response. We keep a copy of it "
             "so it is easier to construct it into LLM message"
             "This could be different from `action`: e.g., `tool_call` may contain "
-            "`security_risk` field predicted by LLM when LLM risk analyzer is enabled"
-            ", while `action` does not."
+            "fields the `action` does not keep."
         ),
     )
     llm_response_id: EventID = Field(
@@ -76,16 +75,6 @@ class ActionEvent(LLMConvertibleEvent):
             "This helps in tracking and managing results of parallel function calling "
             "from the same LLM response."
         ),
-    )
-
-    security_risk: risk.SecurityRisk = Field(
-        default=risk.SecurityRisk.UNKNOWN,
-        description="The LLM's assessment of the safety risk of this action.",
-    )
-
-    critic_result: CriticResult | None = Field(
-        default=None,
-        description="Optional critic evaluation of this action and preceding history.",
     )
 
     summary: str | None = Field(
@@ -120,9 +109,6 @@ class ActionEvent(LLMConvertibleEvent):
         """Return Rich Text representation of this action event."""
         content = Text()
 
-        if self.security_risk != risk.SecurityRisk.UNKNOWN:
-            content.append(self.security_risk.visualize)
-
         # Display summary if available
         if self.summary:
             content.append("Summary: ", style="bold cyan")
@@ -152,10 +138,6 @@ class ActionEvent(LLMConvertibleEvent):
             # When action is None (non-executable), show the function call
             content.append("Function call:\n", style="bold")
             content.append(f"- {self.tool_call.name} ({self.tool_call.id})\n")
-
-        # Display critic result if available
-        if self.critic_result is not None:
-            content.append(self.critic_result.visualize)
 
         return content
 

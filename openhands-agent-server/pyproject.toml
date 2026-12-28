@@ -11,7 +11,6 @@ dependencies = [
   "docker>=7.2.0,<8",
   "fastapi>=0.104",
   "openhands-sdk",
-  "openhands-tools",
   "openai>=2.33.0,<3",
   "pydantic>=2.14.4",
   "sqlalchemy>=2.1.9",

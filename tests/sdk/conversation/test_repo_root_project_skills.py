@@ -5,11 +5,10 @@ from unittest.mock import patch
 
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-from openhands.sdk.event import SystemPromptEvent
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.skills import Skill, load_project_skills
-from openhands.sdk.testing import TestLLM
 from tests.fixtures.agents import FixtureAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 def _agent(agent_context: AgentContext) -> FixtureAgent:
@@ -18,10 +17,14 @@ def _agent(agent_context: AgentContext) -> FixtureAgent:
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",
         ),
-        tools=[],
-        include_default_tools=[],
         agent_context=agent_context,
     )
+
+
+def _system_message_suffix(conversation: LocalConversation) -> str:
+    """The live agent's system message suffix (repo skills, memory, ...)."""
+    assert conversation.agent.agent_context is not None
+    return conversation.agent.agent_context.get_system_message_suffix() or ""
 
 
 def test_system_prompt_includes_repo_root_agents_md_when_workdir_is_subdir(
@@ -33,10 +36,10 @@ def test_system_prompt_includes_repo_root_agents_md_when_workdir_is_subdir(
     - work_dir is a subdirectory
     - git repo root contains AGENTS.md
     - AgentContext is built from load_project_skills(work_dir)
-    - LocalConversation initialization emits a SystemPromptEvent
+    - LocalConversation initialization resolves the agent context
 
     We assert the sentinel from the repo root AGENTS.md appears in the
-    SystemPromptEvent.dynamic_context.
+    agent's system message suffix.
     """
 
     (tmp_path / ".git").mkdir()
@@ -62,8 +65,6 @@ def test_system_prompt_includes_repo_root_agents_md_when_workdir_is_subdir(
             ],
             model="test-model",
         ),
-        tools=[],
-        include_default_tools=[],
         agent_context=ctx,
     )
 
@@ -75,11 +76,7 @@ def test_system_prompt_includes_repo_root_agents_md_when_workdir_is_subdir(
     )
     conversation.send_message("hi")
 
-    system_prompt_event = next(
-        e for e in conversation.state.events if isinstance(e, SystemPromptEvent)
-    )
-    assert system_prompt_event.dynamic_context is not None
-    assert "SENTINEL_ROOT_123" in system_prompt_event.dynamic_context.text
+    assert "SENTINEL_ROOT_123" in _system_message_suffix(conversation)
 
     conversation.close()
 
@@ -110,11 +107,7 @@ def test_load_project_skills_flag_injects_skills_in_standalone_sdk(tmp_path: Pat
     assert conversation.agent.agent_context is not None
     assert "agents" in {s.name for s in conversation.agent.agent_context.skills}
     # ...and rendered into the system prompt.
-    system_prompt_event = next(
-        e for e in conversation.state.events if isinstance(e, SystemPromptEvent)
-    )
-    assert system_prompt_event.dynamic_context is not None
-    assert "SENTINEL_FLAG_456" in system_prompt_event.dynamic_context.text
+    assert "SENTINEL_FLAG_456" in _system_message_suffix(conversation)
 
     conversation.close()
 
@@ -134,11 +127,7 @@ def test_load_project_skills_flag_off_does_not_inject(tmp_path: Path):
 
     assert conversation.agent.agent_context is not None
     assert conversation.agent.agent_context.skills == []
-    system_prompt_event = next(
-        e for e in conversation.state.events if isinstance(e, SystemPromptEvent)
-    )
-    dynamic = system_prompt_event.dynamic_context
-    assert dynamic is None or "SENTINEL_OFF_789" not in dynamic.text
+    assert "SENTINEL_OFF_789" not in _system_message_suffix(conversation)
 
     conversation.close()
 

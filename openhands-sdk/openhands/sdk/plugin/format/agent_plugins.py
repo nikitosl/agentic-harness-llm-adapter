@@ -28,8 +28,6 @@ from openhands.sdk.plugin.format.base import (
     _read_hooks_config,
 )
 from openhands.sdk.plugin.types import CommandDefinition, PluginManifest
-from openhands.sdk.subagent.load import load_agents_from_dir
-from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.utils.path import resolves_within
 
 
@@ -195,12 +193,6 @@ class AgentPluginsFormat(PluginFormat):
     def load_hooks(self, plugin_dir: Path) -> HookConfig | None:
         """Load hooks from ``dev.openhands/hooks/hooks.json``."""
         return _read_hooks_config(plugin_dir / EXTENSION_NAMESPACE, plugin_dir)
-
-    def load_agents(self, plugin_dir: Path) -> list[AgentDefinition]:
-        """Load agent definitions from ``dev.openhands/agents/``."""
-        return load_agents_from_dir(
-            plugin_dir / EXTENSION_NAMESPACE / "agents", root=plugin_dir
-        )
 
     def load_commands(self, plugin_dir: Path) -> list[CommandDefinition]:
         """Load command definitions from ``dev.openhands/commands/``."""

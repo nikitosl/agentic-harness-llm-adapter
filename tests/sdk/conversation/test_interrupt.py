@@ -67,11 +67,10 @@ class SlowLLM(LLM):
 
 
 def _make_conversation(llm: LLM, tmp_path) -> LocalConversation:
-    agent = ScriptedReplyAgent(llm=llm, tools=[])
+    agent = ScriptedReplyAgent(llm=llm)
     conv = LocalConversation(
         agent=agent,
         workspace=str(tmp_path),
-        visualizer=None,
     )
     conv.send_message("hello")
     return conv

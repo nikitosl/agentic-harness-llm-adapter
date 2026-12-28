@@ -1,12 +1,9 @@
-import json
-
 from pydantic import Field
 from rich.text import Text
 
 from openhands.sdk.event.base import N_CHAR_PREVIEW, LLMConvertibleEvent
 from openhands.sdk.event.types import SourceType
 from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.tool import ToolDefinition
 
 
 class SystemPromptEvent(LLMConvertibleEvent):
@@ -21,16 +18,14 @@ class SystemPromptEvent(LLMConvertibleEvent):
 
     Attributes:
         system_prompt: The static system prompt text (cacheable across conversations)
-        tools: List of available tools
         dynamic_context: Optional per-conversation context (hosts, repo info, etc.)
             Sent as a second TextContent block inside the system message.
     """
 
+    _retired_fields = frozenset({"tools"})
+
     source: SourceType = "agent"
     system_prompt: TextContent = Field(..., description="The system prompt text")
-    tools: list[ToolDefinition] = Field(
-        ..., description="List of tools as ToolDefinition objects"
-    )
     dynamic_context: TextContent | None = Field(
         default=None,
         description=(
@@ -49,24 +44,6 @@ class SystemPromptEvent(LLMConvertibleEvent):
         if self.dynamic_context:
             content.append("\n\nDynamic Context:\n", style="bold italic")
             content.append(self.dynamic_context.text)
-        content.append(f"\n\nTools Available: {len(self.tools)}")
-        for tool in self.tools:
-            # Use ToolDefinition properties directly
-            description = tool.description.split("\n")[0][:100]
-            if len(description) < len(tool.description):
-                description += "..."
-
-            content.append(f"\n  - {tool.name}: {description}\n")
-
-            # Get parameters from the action type schema
-            try:
-                params_dict = tool.action_type.to_mcp_schema()
-                params_str = json.dumps(params_dict)
-                if len(params_str) > 200:
-                    params_str = params_str[:197] + "..."
-                content.append(f"  Parameters: {params_str}")
-            except Exception:
-                content.append("  Parameters: <unavailable>")
         return content
 
     def to_llm_message(self) -> Message:
@@ -92,13 +69,9 @@ class SystemPromptEvent(LLMConvertibleEvent):
             if len(self.system_prompt.text) > N_CHAR_PREVIEW
             else self.system_prompt.text
         )
-        tool_count = len(self.tools)
         context_info = ""
         if self.dynamic_context:
             context_info = (
                 f"\n  Dynamic Context: {len(self.dynamic_context.text)} chars"
             )
-        return (
-            f"{base_str}\n  System: {prompt_preview}\n  "
-            f"Tools: {tool_count} available{context_info}"
-        )
+        return f"{base_str}\n  System: {prompt_preview}{context_info}"

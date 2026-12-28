@@ -60,7 +60,7 @@ Routes: `GET /api/workspaces`, `POST /api/workspaces`, `DELETE /api/workspaces`,
   `addWorkspaceParents(items)`, `deleteWorkspaceParent(path)`. Each call first
   reads `/server_info` and refuses servers older than 1.23.0. Driven by
   `F17.ts-client` (a `node` program on `clients/typescript/dist`).
-- SDK: no Python consumer; `RemoteWorkspace` does not call these routes.
+- SDK: no Python consumer.
 - Configuration: `OH_PERSISTENCE_DIR` chooses the directory of
   `workspaces.json`; without it the file sits next to the conversations
   directory (`F17.persistence-location`). Servers pointed at one directory

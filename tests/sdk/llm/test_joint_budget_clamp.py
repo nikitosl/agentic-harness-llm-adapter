@@ -42,7 +42,7 @@ def test_bedrock_clamps_max_tokens_when_input_is_large():
     call_kwargs = {"max_completion_tokens": 64_000}
 
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     # Headroom = 200_000 - 195_000 - 256 = 4_744; well above the floor.
     expected = 200_000 - 195_000 - JOINT_BUDGET_SAFETY_MARGIN_TOKENS
@@ -57,7 +57,7 @@ def test_bedrock_does_not_clamp_when_input_is_small():
 
     # 50k input + 64k output = 114k, well under the 200k window.
     with patch("openhands.sdk.llm.llm.token_counter", return_value=50_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out["max_completion_tokens"] == 64_000
     # Same dict identity not required, but should be unchanged in content.
@@ -71,7 +71,7 @@ def test_bedrock_floor_when_input_nearly_fills_window():
 
     # 199.9k input leaves only ~100 tokens of true headroom, well below floor.
     with patch("openhands.sdk.llm.llm.token_counter", return_value=199_900):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out["max_completion_tokens"] == JOINT_BUDGET_MIN_OUTPUT_TOKENS
 
@@ -83,7 +83,7 @@ def test_anthropic_direct_is_never_clamped():
 
     # Even a huge input must not clamp on a non-joint provider.
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out is call_kwargs
     assert out["max_completion_tokens"] == 64_000
@@ -95,7 +95,7 @@ def test_clamps_max_tokens_key_too():
     call_kwargs = {"max_tokens": 64_000}
 
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert "max_completion_tokens" not in out
     assert out["max_tokens"] == 200_000 - 195_000 - JOINT_BUDGET_SAFETY_MARGIN_TOKENS
@@ -107,7 +107,7 @@ def test_no_clamp_when_no_budget_key_present():
     call_kwargs = {"temperature": 0.0}
 
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out == {"temperature": 0.0}
 
@@ -120,7 +120,7 @@ def test_user_supplied_smaller_budget_is_preserved():
     # 195k input + user-supplied 2k output = 197k, still fits the 200k window
     # after the safety margin. Should not be clamped.
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out["max_completion_tokens"] == 2_000
 
@@ -134,7 +134,7 @@ def test_clamp_skipped_when_token_counter_raises():
         "openhands.sdk.llm.llm.token_counter",
         side_effect=RuntimeError("boom"),
     ):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out["max_completion_tokens"] == 64_000
 
@@ -149,16 +149,8 @@ def test_finalize_completion_params_applies_clamp_end_to_end():
     formatted = llm.format_messages_for_llm(messages)
 
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        (
-            _formatted,
-            _cc_tools,
-            _use_mock_tools,
-            call_kwargs,
-            _telemetry,
-        ) = llm._finalize_completion_params(
+        _formatted, call_kwargs, _telemetry = llm._finalize_completion_params(
             formatted_messages=formatted,
-            tools=None,
-            add_security_risk_prediction=False,
             kwargs={},
         )
 
@@ -181,6 +173,6 @@ def test_no_clamp_when_context_window_unknown():
     call_kwargs = {"max_completion_tokens": 64_000}
 
     with patch("openhands.sdk.llm.llm.token_counter", return_value=195_000):
-        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [], [])
+        out = llm._clamp_max_tokens_for_joint_budget(call_kwargs, [])
 
     assert out["max_completion_tokens"] == 64_000

@@ -11,7 +11,7 @@ from openhands.sdk.conversation.request import StartConversationRequest
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.event import PauseEvent
 from openhands.sdk.workspace import LocalWorkspace
-from tests.fixtures.agents import FixtureAgent
+from tests.fixtures.agents import ScriptedReplyAgent
 
 
 async def _rearm_waiting_for_capacity(owner, tmp_path, monkeypatch):
@@ -20,7 +20,7 @@ async def _rearm_waiting_for_capacity(owner, tmp_path, monkeypatch):
     for name in ("a", "b"):
         info, _ = await owner.start_conversation(
             StartConversationRequest(
-                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id=name), tools=[]),
+                agent=ScriptedReplyAgent(llm=LLM(model="gpt-4o", usage_id=name)),
                 workspace=LocalWorkspace(working_dir=str(tmp_path)),
                 autotitle=False,
             )

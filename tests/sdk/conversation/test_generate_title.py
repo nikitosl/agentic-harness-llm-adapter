@@ -33,7 +33,7 @@ from tests.fixtures.agents import FixtureAgent
 def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test")
-    return FixtureAgent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm)
 
 
 def create_user_message_event(content: str) -> MessageEvent:
@@ -97,7 +97,7 @@ def test_generate_title_without_llm_uses_agent_llm(mock_completion):
     configure a dedicated title LLM.
     """
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     user_message = create_user_message_event("Help me create a Python script")
     conv.state.events.append(user_message)
@@ -114,7 +114,7 @@ def test_generate_title_skips_llm_for_settings_built_acp_agent(tmp_path):
     agent = ACPAgentSettings(
         acp_server="custom", acp_command=["true"], acp_model="claude-opus-4-7"
     ).create_agent()
-    conv = Conversation(agent=agent, workspace=str(tmp_path), visualizer=None)
+    conv = Conversation(agent=agent, workspace=str(tmp_path))
     conv.state.events.append(create_user_message_event("Fix the login bug"))
 
     with patch(
@@ -129,7 +129,7 @@ def test_generate_title_skips_llm_for_settings_built_acp_agent(tmp_path):
 def test_generate_title_no_user_messages():
     """Test generate_title raises ValueError when no user messages exist."""
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     # Don't add any user messages - the conversation might have system messages
 
@@ -144,7 +144,7 @@ def test_generate_title_no_user_messages():
 def test_generate_title_llm_error_fallback(mock_completion):
     """Test generate_title falls back to simple truncation when LLM fails."""
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     # Add a user message
     user_message = create_user_message_event("Fix the bug in my application")
@@ -233,7 +233,7 @@ def test_generate_title_with_llm_uses_default_for_blank_prompt(mock_completion, 
 def test_generate_title_truncation_respects_max_length(mock_completion):
     """When LLM fails, truncation fallback respects max_length."""
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     # Add a user message that is longer than max_length
     long_message = "Create a web application with advanced features and database"
@@ -253,7 +253,7 @@ def test_generate_title_truncation_respects_max_length(mock_completion):
 def test_generate_title_with_llm_truncates_long_response(mock_completion):
     """Test generate_title truncates long LLM responses to max_length."""
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     # Add a user message
     user_message = create_user_message_event("Create a web application")
@@ -280,7 +280,7 @@ def test_generate_title_with_llm_truncates_long_response(mock_completion):
 def test_generate_title_with_custom_llm(mock_completion):
     """Test generate_title with a custom LLM provided."""
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     # Add a user message
     user_message = create_user_message_event("Debug my code")
@@ -306,7 +306,7 @@ def test_generate_title_with_custom_llm(mock_completion):
 def test_generate_title_empty_llm_response_fallback(mock_completion):
     """Test generate_title falls back when LLM returns empty response."""
     agent = create_test_agent()
-    conv = Conversation(agent=agent, visualizer=None)
+    conv = Conversation(agent=agent)
 
     # Add a user message
     user_message = create_user_message_event("Help with testing")
@@ -358,8 +358,8 @@ def test_generate_title_disables_streaming_when_llm_streams(mock_transport):
         usage_id="title-stream-test",
         stream=True,
     )
-    agent = FixtureAgent(llm=streaming_llm, tools=[])
-    conv = Conversation(agent=agent, visualizer=None)
+    agent = FixtureAgent(llm=streaming_llm)
+    conv = Conversation(agent=agent)
 
     user_message = create_user_message_event("Help me create a Python script")
     conv.state.events.append(user_message)

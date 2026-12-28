@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel
 
-from openhands.sdk.conversation.visualizer import ConversationVisualizerBase
 from openhands.sdk.hooks.config import HookDefinition, HookType
 from openhands.sdk.hooks.types import HookDecision, HookEvent
 from openhands.sdk.llm import Message, TextContent, content_to_str
@@ -167,10 +166,6 @@ class HookExecutor:
         llm: "LLM | None" = None,
         llm_getter: "Callable[[], LLM | None] | None" = None,
         llm_call_context: "LLMCallContext | None" = None,
-        persistence_dir: str | None = None,
-        visualizer: type[ConversationVisualizerBase]
-        | ConversationVisualizerBase
-        | None = None,
         conversation_stats: "ConversationStats | None" = None,
     ):
         self.working_dir = working_dir or os.getcwd()
@@ -181,8 +176,6 @@ class HookExecutor:
         # is built, and a captured instance would go stale.
         self._llm_getter = llm_getter
         self.llm_call_context = llm_call_context
-        self.persistence_dir = persistence_dir
-        self.visualizer = visualizer
         self.conversation_stats = conversation_stats
 
     @property

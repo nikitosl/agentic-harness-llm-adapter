@@ -1,7 +1,6 @@
 """Merge patches for active ACP settings and preserved legacy MCP catalogs."""
 
 import pytest
-from pydantic import SecretStr
 
 from openhands.sdk.settings import ACPAgentSettings, apply_agent_settings_diff
 
@@ -120,14 +119,12 @@ def test_empty_diff_returns_validated_base() -> None:
         assert result.acp_server == "claude-code"
 
 
-def test_base_instance_keeps_verification_key_during_an_unrelated_patch():
+def test_base_with_retired_verification_key_still_patches():
     base = ACPAgentSettings.model_validate(
         {"verification": {"critic_api_key": "sample-key"}}
     )
     result = apply_agent_settings_diff(base, {"acp_model": "new"})
-    key = result.verification.critic_api_key
-    assert isinstance(key, SecretStr)
-    assert key.get_secret_value() == "sample-key"
+    assert "verification" not in result.model_dump()
     assert result.acp_model == "new"
 
 

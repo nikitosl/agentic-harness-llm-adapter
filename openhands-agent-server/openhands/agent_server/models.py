@@ -24,8 +24,6 @@ from openhands.sdk.conversation.secret_registry import SecretRegistry
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.conversation.types import ConversationTags
 from openhands.sdk.event.base import Event
-from openhands.sdk.event.reaction import ReactionEmoji
-from openhands.sdk.event.types import EventID
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.llm.message import (  # re-export
     ImageContent as ImageContent,
@@ -37,12 +35,6 @@ from openhands.sdk.profiles.agent_profile import (
     LaunchedAgentProfile as LaunchedAgentProfile,
 )
 from openhands.sdk.secret import SecretSource
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import (
-    ConfirmationPolicyBase,
-    NeverConfirm,
-)
-from openhands.sdk.tool.client_tool import ClientToolSpec
 from openhands.sdk.utils import OpenHandsUUID, utc_now
 from openhands.sdk.utils.models import (
     DiscriminatedUnionMixin,
@@ -196,28 +188,12 @@ class _ConversationInfoBase(BaseModel):
             "cost. `None` means no budget limit."
         ),
     )
-    stuck_detection: bool = Field(
-        default=True,
-        description="Whether to enable stuck detection for the agent.",
-    )
     execution_status: ConversationExecutionStatus = Field(
         default=ConversationExecutionStatus.IDLE
-    )
-    confirmation_policy: ConfirmationPolicyBase = Field(default=NeverConfirm())
-    security_analyzer: SecurityAnalyzerBase | None = Field(
-        default=None,
-        description="Optional security analyzer to evaluate action risks.",
     )
     activated_knowledge_skills: list[str] = Field(
         default_factory=list,
         description="List of activated knowledge skills name",
-    )
-    invoked_skills: list[str] = Field(
-        default_factory=list,
-        description=(
-            "Names of progressive-disclosure skills explicitly invoked via the "
-            "`invoke_skill` tool."
-        ),
     )
     blocked_actions: dict[str, str] = Field(
         default_factory=dict,
@@ -323,8 +299,7 @@ class _ConversationInfoBase(BaseModel):
             'claude-agent-acp\'s ``"default"``); match it against '
             "``available_models`` to get a display label. ``None`` for older "
             "ACP servers that don't surface the field, or while the agent is "
-            "still initializing. Native OpenHands agents leave this ``None`` — "
-            "consumers should read ``agent.llm.model`` for those."
+            "still initializing."
         ),
     )
     available_models: list[ACPModelInfo] = Field(
@@ -337,7 +312,7 @@ class _ConversationInfoBase(BaseModel):
             "verbatim so clients can render a model picker and resolve "
             "``current_model_id`` to a display label themselves — the server "
             "does no name curation. Empty for ACP servers that don't surface "
-            "the (UNSTABLE) capability and for native OpenHands agents. "
+            "the (UNSTABLE) capability. "
             "Client contract: ``current_model_id`` is NOT guaranteed to be a "
             "member — a forced ``acp_model`` override may name a model absent "
             "from the list — so treat a miss as 'show the raw id'. Some "
@@ -389,8 +364,7 @@ class _ConversationInfoBase(BaseModel):
             "Mirrors the SDK's switch gate: ``True`` for known switch-capable "
             "providers; ``False`` for unknown/custom ACP servers because their "
             "generic config writes are not guaranteed live-switch primitives. "
-            "``False`` for native "
-            "OpenHands agents, for a known provider that declares no support, "
+            "``False`` for a known provider that declares no support, "
             "and before the conversation has started a session."
         ),
     )
@@ -418,23 +392,6 @@ class ConversationInfo(_ConversationInfoBase):
     agent: HistoricalAgentInfo | AgentBase = Field(
         ...,
         description="The agent running in the conversation.",
-    )
-    client_tools: list[ClientToolSpec] = Field(
-        default_factory=list,
-        description=(
-            "Client-defined tool specs registered for this conversation. "
-            "Surfaced so that a client re-attaching by conversation id can "
-            "register the dynamic ClientAction_* action types before syncing "
-            "persisted events, avoiding 'Unknown kind' deserialization errors."
-        ),
-    )
-    tool_module_qualnames: dict[str, str] = Field(
-        default_factory=dict,
-        description=(
-            "Tool names mapped to importable module qualnames. SDK clients use "
-            "this metadata to restore the registrations needed to deserialize "
-            "the conversation's tool events when attaching."
-        ),
     )
     runtime_info: ConversationRuntimeInfo | None = Field(
         default=None,
@@ -528,33 +485,6 @@ def trim_conversation_response_skills(info: ConversationInfo) -> ConversationInf
     return info.model_copy(update={"agent": trimmed_agent})
 
 
-class ReactionRequest(BaseModel):
-    """Payload to add or remove the user's emoji reaction on a message."""
-
-    emoji: ReactionEmoji = Field(description="The emoji, as a shortcode.")
-    target_event_id: EventID | None = Field(
-        default=None,
-        description="The message to react to; the agent's latest when left out.",
-    )
-    removed: bool = Field(default=False, description="True to remove the reaction.")
-
-
-class AskUserAnswerRequest(BaseModel):
-    """The user's answer to the agent's pending ``ask_user`` question."""
-
-    ask_id: EventID = Field(
-        description="Id of the agent's `ask_user` call (its ActionEvent) answered."
-    )
-    option_index: int | None = Field(
-        default=None, ge=0, description="The option picked, counted from 0."
-    )
-    text: str | None = Field(
-        default=None,
-        max_length=10_000,
-        description="The user's own words, instead of an option or with one.",
-    )
-
-
 class ElicitationResponseRequest(BaseModel):
     """The person's answer to an ACP agent's pending form question."""
 
@@ -570,13 +500,6 @@ class ElicitationResponseRequest(BaseModel):
     )
 
 
-class ConfirmationResponseRequest(BaseModel):
-    """Payload to accept or reject a pending action."""
-
-    accept: bool
-    reason: str = "User rejected the action."
-
-
 class Success(BaseModel):
     success: bool = True
 
@@ -588,25 +511,6 @@ class FileUploadResult(Success):
 class EventPage(OpenHandsModel):
     items: list[Event]
     next_page_id: str | None = None
-
-
-class AddModelRouterRouteRequest(BaseModel):
-    """Payload to add a saved LLM profile as a model-router route."""
-
-    profile_name: str = Field(description="Saved LLM profile to install as a route.")
-    route_name: str | None = Field(
-        default=None,
-        description=(
-            "Optional route name to add to the model router. Defaults to profile_name."
-        ),
-    )
-    base_route_name: str = Field(
-        default="default",
-        description=(
-            "Route name assigned to the conversation's current LLM when it must be "
-            "wrapped in a model router."
-        ),
-    )
 
 
 class AddMCPServersRequest(BaseModel):
@@ -661,20 +565,6 @@ class UpdateSecretsRequest(BaseModel):
                 converted[key] = value
 
         return converted
-
-
-class SetConfirmationPolicyRequest(BaseModel):
-    """Payload to set confirmation policy for a conversation."""
-
-    policy: ConfirmationPolicyBase = Field(description="The confirmation policy to set")
-
-
-class SetSecurityAnalyzerRequest(BaseModel):
-    "Payload to set security analyzer for a conversation"
-
-    security_analyzer: SecurityAnalyzerBase | None = Field(
-        description="The security analyzer to set"
-    )
 
 
 class UpdateConversationRequest(BaseModel):

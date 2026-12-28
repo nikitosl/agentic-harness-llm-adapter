@@ -11,6 +11,18 @@ from fastapi.testclient import TestClient
 from openhands.agent_server.api import create_app
 
 
+def _variant_refs(schemas: dict, name: str) -> list[str]:
+    """Refs a union schema resolves to.
+
+    A union with a single member is rendered as a plain ``$ref`` instead of a
+    ``oneOf``; both forms are followed here.
+    """
+    schema = schemas[name]
+    if "$ref" in schema:
+        return [schema["$ref"]]
+    return [variant["$ref"] for variant in schema["oneOf"]]
+
+
 @pytest.fixture
 def client():
     """Create a test client for the API."""
@@ -34,15 +46,17 @@ def test_action_schema_has_discriminator(client):
         assert name in schemas, f"{name} schema should be in components/schemas"
         action_schema = schemas[name]
 
-        assert "oneOf" in action_schema, f"{name} should have oneOf field"
-        assert action_schema["oneOf"], f"{name} should have at least one variant"
-        for variant in action_schema["oneOf"]:
-            assert "$ref" in variant, f"Each variant should be a $ref, got: {variant}"
+        refs = _variant_refs(schemas, name)
+        assert "#/components/schemas/FinishAction" in refs
 
-        assert "discriminator" in action_schema, (
-            f"{name} should have discriminator field for proper OpenAPI documentation"
-        )
-        assert action_schema["discriminator"]["propertyName"] == "kind"
+        # A single remaining action kind is rendered as a plain $ref; once
+        # there are several, Swagger needs the discriminator.
+        if "oneOf" in action_schema:
+            assert "discriminator" in action_schema, (
+                f"{name} should have discriminator field for proper OpenAPI "
+                "documentation"
+            )
+            assert action_schema["discriminator"]["propertyName"] == "kind"
 
 
 def test_observation_schema_has_discriminator(client):
@@ -107,16 +121,9 @@ def test_action_variants_have_proper_schemas(client):
     openapi_schema = response.json()
     schemas = openapi_schema["components"]["schemas"]
 
-    action_schema = schemas.get("Action", {})
-    one_of = action_schema.get("oneOf", [])
-
     # Extract action type names from $refs
-    action_types = []
-    for variant in one_of:
-        ref = variant.get("$ref", "")
-        if ref.startswith("#/components/schemas/"):
-            type_name = ref.split("/")[-1]
-            action_types.append(type_name)
+    action_types = [ref.split("/")[-1] for ref in _variant_refs(schemas, "Action")]
+    assert action_types
 
     # Check that referenced schemas exist and are proper objects
     for action_type in action_types:
@@ -152,7 +159,7 @@ def test_action_variants_have_proper_schemas(client):
 
 
 def test_conversation_contracts_use_unified_acp_capable_endpoint(client):
-    """The main conversation endpoint accepts both OpenHands and ACP agents."""
+    """The main conversation endpoint accepts and returns ACP agents."""
     response = client.get("/openapi.json")
     assert response.status_code == 200
 
@@ -162,22 +169,24 @@ def test_conversation_contracts_use_unified_acp_capable_endpoint(client):
     request = schemas["StartConversationRequest"]
     agent_property = request["properties"]["agent"]
     agent_ref = agent_property.get("$ref") or agent_property["anyOf"][0]["$ref"]
-    agent_schema = schemas[agent_ref.split("/")[-1]]
-    assert "oneOf" in agent_schema
-    refs = {variant["$ref"] for variant in agent_schema["oneOf"]}
-    assert "#/components/schemas/Agent-Input" in refs
+    refs = set(_variant_refs(schemas, agent_ref.split("/")[-1]))
     assert "#/components/schemas/ACPAgent-Input" in refs
+    assert "#/components/schemas/Agent-Input" not in refs
     assert "agent_settings" in request["properties"]
     assert "agent" not in request.get("required", [])
 
-    response_schema = schemas["ConversationInfo"]
-    response_agent_schema = schemas[
-        response_schema["properties"]["agent"]["$ref"].split("/")[-1]
+    response_agent = schemas["ConversationInfo"]["properties"]["agent"]
+    response_agent_refs = [
+        option["$ref"] for option in response_agent.get("anyOf", [response_agent])
     ]
-    assert "oneOf" in response_agent_schema
-    response_refs = {variant["$ref"] for variant in response_agent_schema["oneOf"]}
-    assert "#/components/schemas/Agent-Output" in response_refs
+    response_refs = {
+        ref
+        for agent_ref in response_agent_refs
+        if agent_ref.endswith("/AgentBase-Output")
+        for ref in _variant_refs(schemas, agent_ref.split("/")[-1])
+    }
     assert "#/components/schemas/ACPAgent-Output" in response_refs
+    assert "#/components/schemas/Agent-Output" not in response_refs
     assert "ACPConversationInfo" not in schemas
 
     page_schema = schemas["ConversationPage"]
@@ -188,16 +197,3 @@ def test_conversation_contracts_use_unified_acp_capable_endpoint(client):
     assert "/api/conversations" in openapi_schema["paths"]
     # The deprecated /api/acp/conversations routes were removed in v1.27.0.
     assert "/api/acp/conversations" not in openapi_schema["paths"]
-
-
-@pytest.mark.parametrize("name", ["DelegateAction", "DelegateObservation"])
-def test_legacy_delegate_schemas_are_deprecated_but_still_available(client, name):
-    response = client.get("/openapi.json")
-    assert response.status_code == 200
-    schemas = response.json()["components"]["schemas"]
-    variants = [schema for schema in schemas.values() if schema.get("title") == name]
-    assert variants
-    for schema in variants:
-        assert schema["deprecated"] is True
-        assert "1.60.0" in schema["description"]
-        assert schema["properties"]["kind"]["const"] == name

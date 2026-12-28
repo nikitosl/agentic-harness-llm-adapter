@@ -8,14 +8,19 @@ delivers the provider's redirect to wherever the provider sent it.
 
 from __future__ import annotations
 
+import socket
+import threading
 import time
 from collections.abc import Generator
 from urllib.parse import parse_qs, urlparse
 
 import httpx
 import pytest
+import uvicorn
 from fastapi.testclient import TestClient
+from fastmcp import FastMCP
 from fastmcp.server.auth.providers.in_memory import InMemoryOAuthProvider
+from mcp.server.auth.settings import ClientRegistrationOptions
 from pydantic import SecretStr
 
 from openhands.agent_server.api import create_app
@@ -27,13 +32,70 @@ from openhands.agent_server.mcp_router import (
     _oauth_probe_jobs,
     _register_oauth_job,
 )
-from tests.agent_server.test_mcp_oauth_store import (  # noqa: F401 - fixtures
-    oauth_provider,
-    protected_oauth_mcp_server,
-)
 
 
 PUBLIC_REDIRECT = "https://canvas.example.test/api/mcp/oauth/redirect"
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("", 0))
+        return int(sock.getsockname()[1])
+
+
+def _wait_for_http_server(port: int, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with httpx.Client(timeout=0.2) as client:
+                client.get(f"http://127.0.0.1:{port}/")
+            return
+        except httpx.ConnectError:
+            time.sleep(0.05)
+        except Exception:
+            return
+    raise RuntimeError(f"Timed out waiting for test MCP server on port {port}")
+
+
+@pytest.fixture
+def oauth_provider() -> InMemoryOAuthProvider:
+    """The authorization server of ``protected_oauth_mcp_server``."""
+    return InMemoryOAuthProvider(
+        base_url=f"http://127.0.0.1:{_find_free_port()}",
+        client_registration_options=ClientRegistrationOptions(
+            enabled=True,
+            valid_scopes=["mail.read"],
+            default_scopes=["mail.read"],
+        ),
+        required_scopes=["mail.read"],
+    )
+
+
+@pytest.fixture
+def protected_oauth_mcp_server(oauth_provider: InMemoryOAuthProvider):
+    port = urlparse(str(oauth_provider.base_url)).port
+    assert port is not None
+    mcp = FastMCP("protected-oauth-mcp", auth=oauth_provider)
+
+    @mcp.tool()
+    def read_subject(subject: str) -> str:
+        return f"OAuth mail subject: {subject}"
+
+    server = uvicorn.Server(
+        uvicorn.Config(
+            mcp.http_app(path="/mcp", transport="http"),
+            host="127.0.0.1",
+            port=port,
+            timeout_graceful_shutdown=2,
+        )
+    )
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    _wait_for_http_server(port)
+    yield f"http://127.0.0.1:{port}/mcp"
+    # A server left running keeps calling asyncio.sleep, which other tests patch.
+    server.should_exit = True
+    thread.join(timeout=5)
 
 
 def _client(**config: object) -> TestClient:

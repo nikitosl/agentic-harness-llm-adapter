@@ -175,14 +175,6 @@ def test_legacy_chat_is_readable_and_cannot_resume(tmp_path, monkeypatch):
             },
         )
         assert saved.status_code == 200, saved.text
-        placeholder = client.post(
-            f"/api/conversations/{chat}/events",
-            json={
-                "run": False,
-                "content": [{"type": "text", "text": "old project action"}],
-            },
-        )
-        assert placeholder.status_code == 200
 
     path = next(config.conversations_path.glob("*/base_state.json"))
     state = json.loads(path.read_bytes())
@@ -194,29 +186,6 @@ def test_legacy_chat_is_readable_and_cannot_resume(tmp_path, monkeypatch):
         / "base_state.json"
     )
     state["agent"] = json.loads(legacy_state.read_bytes())["agent"]
-    action_path = next(
-        p
-        for p in (path.parent / "events").glob("*.json")
-        if "old project action" in p.read_text()
-    )
-    action_id = json.loads(action_path.read_bytes())["id"]
-    action = {
-        "id": action_id,
-        "kind": "ActionEvent",
-        "source": "agent",
-        "thought": [],
-        "tool_name": "read_artifact",
-        "tool_call_id": "call1",
-        "tool_call": {
-            "id": "call1",
-            "origin": "completion",
-            "name": "read_artifact",
-            "arguments": '{"name":"notes"}',
-        },
-        "llm_response_id": "response1",
-        "action": {"kind": "ReadArtifactAction", "name": "notes"},
-    }
-    action_path.write_text(json.dumps(action))
     original = json.dumps(state).encode()
     path.write_bytes(original)
     with TestClient(create_app(config)) as client:
@@ -235,11 +204,6 @@ def test_legacy_chat_is_readable_and_cannot_resume(tmp_path, monkeypatch):
         events = client.get(url + "/events/search")
         assert events.status_code == 200
         assert "archived message" in json.dumps(events.json()["items"])
-        historical_action = next(
-            e for e in events.json()["items"] if e["id"] == action_id
-        )
-        assert historical_action["kind"] == "ActionEvent"
-        assert historical_action["action"]["name"] == "notes"
         assert (
             client.post(
                 url + "/events",

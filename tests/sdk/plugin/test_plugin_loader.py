@@ -34,7 +34,6 @@ def basic_agent(mock_llm):
     """Create a basic agent for testing."""
     return FixtureAgent(
         llm=mock_llm,
-        tools=[],
     )
 
 
@@ -46,7 +45,6 @@ def agent_with_context(mock_llm):
     )
     return FixtureAgent(
         llm=mock_llm,
-        tools=[],
         agent_context=context,
     )
 
@@ -56,7 +54,6 @@ def agent_with_mcp(mock_llm):
     """Create an agent with existing MCP config."""
     return FixtureAgent(
         llm=mock_llm,
-        tools=[],
         mcp_config=coerce_mcp_config({"existing-server": {"command": "test"}}),
     )
 

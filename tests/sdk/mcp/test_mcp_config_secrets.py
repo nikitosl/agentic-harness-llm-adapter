@@ -1,7 +1,8 @@
+from openhands.sdk.llm import LLM
 from openhands.sdk.mcp.config import coerce_mcp_config, dump_mcp_config
-from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.utils.pydantic_secrets import REDACTED_SECRET_VALUE
+from tests.fixtures.agents import FixtureAgent
 
 
 def test_all_mcp_secret_fields_round_trip_through_encrypted_json() -> None:
@@ -54,13 +55,13 @@ def test_all_mcp_secret_fields_round_trip_through_encrypted_json() -> None:
         },
     }
     cipher = Cipher("mcp-secret-round-trip")
-    definition = AgentDefinition(
-        name="all-mcp-secrets",
+    agent = FixtureAgent(
+        llm=LLM(model="test-model", usage_id="all-mcp-secrets"),
         mcp_config=coerce_mcp_config(raw_config),
     )
 
-    payload = definition.model_dump_json(context={"cipher": cipher})
-    restored = AgentDefinition.model_validate_json(
+    payload = agent.model_dump_json(context={"cipher": cipher})
+    restored = FixtureAgent.model_validate_json(
         payload,
         context={"cipher": cipher},
     )

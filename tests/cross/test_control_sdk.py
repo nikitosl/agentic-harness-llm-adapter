@@ -1,9 +1,7 @@
 """Tests for the verify-sdk skill's control-sdk driver.
 
 The driver lives at `.agents/skills/verify-sdk/scripts/control_sdk.py`. These
-tests drive a real, scripted conversation through it end to end (the file
-editor tool only, so no tmux is needed) and cover its checks and argument
-handling.
+tests cover its checks and argument handling.
 """
 
 from __future__ import annotations
@@ -92,68 +90,6 @@ def test_send_run_means_then_run_but_run_with_a_path_names_the_run():
     assert control_sdk.normalize_argv(argv)[-1] == "--then-run"
     argv = ["conversation", "send", "C", "--run", "/tmp/r", "--text", "hi"]
     assert control_sdk.normalize_argv(argv) == argv
-
-
-def test_a_scripted_conversation_persists_across_commands(home, capsys):
-    code, run = _cli(capsys, "new", "--field", "run")
-    assert code == 0, run
-    os.environ["SDK_VERIFY_RUN"] = run
-    script = json.dumps(
-        [
-            {
-                "tool": "file_editor",
-                "args": {
-                    "command": "create",
-                    "path": f"{run}/workspace/notes.txt",
-                    "file_text": "alpha\n",
-                },
-            },
-            {"finish": "created notes.txt"},
-        ]
-    )
-    code, cid = _cli(
-        capsys,
-        "conversation",
-        "new",
-        "--tools",
-        "file_editor",
-        "--script-json",
-        script,
-        "--field",
-        "id",
-    )
-    assert code == 0, cid
-    code, out = _cli(
-        capsys,
-        "conversation",
-        "send",
-        cid,
-        "--text",
-        "write notes",
-        "--run",
-        "--check",
-        "execution_status",
-        "eq",
-        "finished",
-        "--check",
-        "last_agent_message",
-        "eq",
-        "created notes.txt",
-    )
-    assert code == 0, out
-    assert (Path(run) / "workspace/notes.txt").read_text() == "alpha\n"
-    # A new process (here: a new call) resumes the saved conversation.
-    code, out = _cli(capsys, "conversation", "state", cid)
-    assert out["script_left"] == 0
-    assert out["event_files"] == out["event_count"] >= 5
-    code, out = _cli(capsys, "conversation", "events", cid, "--kind", "ActionEvent")
-    assert [e["tool"] for e in out["events"]] == ["file_editor", "finish"]
-    # A failing check exits 1 and shows the actual value.
-    code, out = _cli(
-        capsys, "conversation", "state", cid, "--check", "event_count", "eq", "0"
-    )
-    assert code == 1
-    assert out["checks"][0]["ok"] is False
 
 
 def test_a_real_model_without_its_key_is_blocked(home, capsys):

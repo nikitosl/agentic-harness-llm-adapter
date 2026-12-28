@@ -26,7 +26,6 @@ def make_event(index: int = 0) -> m.DiagnosticEvent:
         runtime=m.RuntimeProperties(
             server_version="1.36.1",
             sdk_version="1.36.1",
-            tools_version="1.36.1",
             build_git_sha="unknown",
             build_git_ref="unknown",
             python_version="3.13",
@@ -37,11 +36,9 @@ def make_event(index: int = 0) -> m.DiagnosticEvent:
             conversation_ref="a" * 32,
             llm_model_family="anthropic",
             agent_kind="agent",
-            tool_count=index,
             is_fork=False,
             has_agent_profile=False,
             workspace_kind="localworkspace",
-            confirmation_policy="neverconfirm",
         ),
     )
 

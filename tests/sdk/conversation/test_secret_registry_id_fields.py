@@ -17,7 +17,6 @@ from openhands.sdk.conversation.secret_registry import SecretRegistry
 from openhands.sdk.event import (
     ActionEvent,
     AgentErrorEvent,
-    Condensation,
     EventID,
     HookExecutionEvent,
     LLMCompletionLogEvent,
@@ -26,7 +25,6 @@ from openhands.sdk.event import (
     UserRejectObservation,
 )
 from openhands.sdk.event.acp_tool_call import ACPToolCallEvent
-from openhands.sdk.event.security import SecurityAnalysisEvent
 from openhands.sdk.io.local import LocalFileStore
 from openhands.sdk.llm import Message, MessageToolCall, TextContent
 from openhands.sdk.tool.builtins.finish import FinishObservation
@@ -63,12 +61,11 @@ def test_masked_event_reloads_from_disk(tmp_path):
     first = _message(None)
     log.append(first)
     analysis = _registry().mask_secrets_in_model(
-        SecurityAnalysisEvent(
+        MessageEvent(
             id=ID,
             parent_id=first.id,
-            analyzer="LLMSecurityAnalyzer",
-            policy="NeverConfirm",
-            risks={},
+            source="agent",
+            llm_message=Message(role="assistant", content=[TextContent(text=TEXT)]),
         )
     )
     log.append(analysis)
@@ -83,11 +80,14 @@ def test_masked_event_reloads_from_disk(tmp_path):
 # getter for a text field that holds ``TEXT`` and must still be masked.
 _CASES: list[tuple[Any, list[str], Callable[[Any], Any]]] = [
     (
-        SecurityAnalysisEvent(
-            id=ID, parent_id=ID, analyzer=TEXT, policy="NeverConfirm", risks={}
+        MessageEvent(
+            id=ID,
+            parent_id=ID,
+            source="user",
+            llm_message=Message(role="user", content=[TextContent(text=TEXT)]),
         ),
         ["id", "parent_id"],
-        lambda e: e.analyzer,
+        lambda e: e.llm_message.content[0].text,
     ),
     (
         ActionEvent(
@@ -138,11 +138,6 @@ _CASES: list[tuple[Any, list[str], Callable[[Any], Any]]] = [
         lambda e: e.title,
     ),
     (
-        Condensation(forgotten_event_ids={ID}, llm_response_id=ID, summary=TEXT),
-        ["forgotten_event_ids", "llm_response_id"],
-        lambda e: e.summary,
-    ),
-    (
         HookExecutionEvent(
             hook_event_type="PreToolUse",
             hook_command="hook.sh",
@@ -176,16 +171,15 @@ def test_masks_text_but_not_id_fields(event, id_fields, get_text):
     assert get_text(masked) == f"text {MASK}"
 
 
-def test_security_analysis_details_keyed_by_event_id_are_still_masked():
-    """``dict[EventID, ...]`` marks only the keys; the values hold analyzer text."""
-    event = SecurityAnalysisEvent(
-        analyzer="LLMSecurityAnalyzer",
-        policy="NeverConfirm",
-        risks={},
-        details={ID: {"reason": TEXT}},
-    )
+class _DetailsByEventId(BaseModel):
+    details: dict[EventID, dict[str, str]] = {}
 
-    masked = _registry().mask_secrets_in_model(event)
+
+def test_details_keyed_by_event_id_are_still_masked():
+    """``dict[EventID, ...]`` marks only the keys; the values hold free text."""
+    model = _DetailsByEventId(details={ID: {"reason": TEXT}})
+
+    masked = _registry().mask_secrets_in_model(model)
 
     assert masked.details == {ID: {"reason": f"text {MASK}"}}
 

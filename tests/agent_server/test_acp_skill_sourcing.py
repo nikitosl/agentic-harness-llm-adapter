@@ -98,7 +98,6 @@ def test_openhands_agent_keeps_load_project_skills() -> None:
     """The guard is ACP-only — a regular agent still loads project skills."""
     agent = FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="agent"),
-        tools=[],
         agent_context=AgentContext(load_project_skills=True),
     )
     assert agent.agent_context is not None
@@ -139,9 +138,14 @@ def test_managed_sourcing_keeps_managed_skills(tmp_path: Path) -> None:
     assert MANAGED_SKILL in _installed_suffix(agent, project)
 
 
-def test_native_sourcing_clears_lazy_skill_sources() -> None:
+def test_native_sourcing_clears_lazy_skill_sources(monkeypatch) -> None:
     """Flags and marketplace registrations resolve to skills later, so a strip
     that only emptied ``skills`` would let them back in."""
+    # The flags would otherwise clone the public skills repository.
+    monkeypatch.setattr(
+        "openhands.sdk.context.agent_context.load_available_skills",
+        lambda **_: {},
+    )
     agent = _apply_acp_skill_sourcing(
         _acp_agent(
             load_user_skills=True,
@@ -164,7 +168,6 @@ def test_native_sourcing_clears_lazy_skill_sources() -> None:
 def test_native_sourcing_leaves_a_non_acp_agent_alone() -> None:
     agent = FixtureAgent(
         llm=LLM(model="gpt-4o", usage_id="agent"),
-        tools=[],
         agent_context=AgentContext(skills=[_managed_skill()]),
     )
     sourced = _apply_acp_skill_sourcing(agent, "native")

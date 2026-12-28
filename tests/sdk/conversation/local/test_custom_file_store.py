@@ -17,7 +17,7 @@ from tests.fixtures.agents import FixtureAgent
 def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return FixtureAgent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm)
 
 
 def test_conversation_state_uses_injected_file_store(tmp_path, caplog):
@@ -84,7 +84,6 @@ def test_local_conversation_uses_injected_file_store(tmp_path):
         workspace=tmp_path / "workspace",
         conversation_id=conversation_id,
         file_store=file_store,
-        visualizer=None,
     )
 
     assert conversation.id == conversation_id
@@ -97,7 +96,6 @@ def test_local_conversation_uses_injected_file_store(tmp_path):
         workspace=tmp_path / "workspace",
         conversation_id=conversation_id,
         file_store=file_store,
-        visualizer=None,
     )
 
     assert resumed_conversation.id == conversation_id
@@ -116,7 +114,6 @@ def test_local_conversation_keeps_persistence_dir_with_injected_file_store(tmp_p
         persistence_dir=persistence_root,
         conversation_id=conversation_id,
         file_store=file_store,
-        visualizer=None,
     )
 
     expected_persistence_dir = Path(persistence_root) / conversation_id.hex

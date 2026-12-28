@@ -5,9 +5,7 @@ from openhands.agent_server.api import create_app
 from openhands.agent_server.config import Config
 
 
-@pytest.mark.parametrize(
-    "route", ["profiles", "llm/provider-connections", "meta-profiles", "tools/catalog"]
-)
+@pytest.mark.parametrize("route", ["profiles", "llm/provider-connections"])
 def test_local_model_settings_load(route, tmp_path, monkeypatch):
     monkeypatch.setenv("OH_PERSISTENCE_DIR", str(tmp_path))
     client = TestClient(create_app(Config(session_api_keys=[], static_files_path=None)))

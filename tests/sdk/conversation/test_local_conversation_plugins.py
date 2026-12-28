@@ -4,10 +4,8 @@ import json
 import logging
 import shutil
 import uuid
-from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -21,7 +19,6 @@ from openhands.sdk.event.conversation_error import ConversationErrorEvent
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.hooks.config import HookDefinition, HookMatcher
 from openhands.sdk.marketplace import MarketplaceRegistration
-from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.config import MCPServer, dump_mcp_config
 from openhands.sdk.plugin import (
     PluginFetchError,
@@ -34,41 +31,7 @@ from openhands.sdk.plugin import (
 )
 from openhands.sdk.skills import Skill
 from openhands.sdk.skills.skill import DEFAULT_MARKETPLACE_PATH
-from openhands.sdk.tool.builtins import ThinkTool
 from tests.fixtures.agents import FixtureAgent
-
-
-class EmptyMCPClient:
-    def __init__(self):
-        self.tools = []
-        self._tools_reconciled_callback: Any = None
-
-
-class RecordingMCPToolProvider:
-    def __init__(
-        self,
-        created: list[Any],
-        client: object | None = None,
-        state_locked: Callable[[], bool] | None = None,
-    ):
-        self.created = created
-        self.client: Any = client or EmptyMCPClient()
-        self.state_locked = state_locked
-
-    def create_tools(
-        self,
-        mcp_config: dict[str, MCPServer],
-        timeout: float = 30.0,
-        *,
-        on_tools_changed: Any = None,
-        on_tools_reconciled: Any = None,
-    ) -> MCPClient:
-        if self.state_locked is None:
-            self.created.append(mcp_config)
-        else:
-            self.created.append((mcp_config, self.state_locked()))
-        self.client._tools_reconciled_callback = on_tools_reconciled
-        return cast(MCPClient, self.client)
 
 
 @pytest.fixture
@@ -85,7 +48,6 @@ def basic_agent(mock_llm):
     """Create a basic agent for testing."""
     return FixtureAgent(
         llm=mock_llm,
-        tools=[],
     )
 
 
@@ -216,7 +178,6 @@ class TestLocalConversationPlugins:
         ) as load_available_skills:
             agent = FixtureAgent(
                 llm=mock_llm,
-                tools=[],
                 agent_context=AgentContext(
                     load_public_skills=True,
                     registered_marketplaces=[
@@ -240,7 +201,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=agent,
             workspace=workspace,
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -265,7 +225,6 @@ class TestLocalConversationPlugins:
         ):
             agent = FixtureAgent(
                 llm=mock_llm,
-                tools=[],
                 agent_context=AgentContext(
                     registered_marketplaces=[
                         MarketplaceRegistration(
@@ -280,7 +239,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=agent,
             workspace=workspace,
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -305,7 +263,6 @@ class TestLocalConversationPlugins:
         ):
             agent = FixtureAgent(
                 llm=mock_llm,
-                tools=[],
                 agent_context=AgentContext(
                     registered_marketplaces=[
                         MarketplaceRegistration(
@@ -318,7 +275,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=agent,
             workspace=workspace,
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -363,7 +319,6 @@ class TestLocalConversationPlugins:
         ):
             agent = FixtureAgent(
                 llm=mock_llm,
-                tools=[],
                 agent_context=AgentContext(
                     registered_marketplaces=[
                         MarketplaceRegistration(
@@ -378,7 +333,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=agent,
             workspace=workspace,
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -410,7 +364,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -425,7 +378,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=agent,
             workspace=workspace,
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -454,7 +406,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -467,9 +418,7 @@ class TestLocalConversationPlugins:
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
         conversation.update_secrets(
             {
                 "MARKETPLACE_TOKEN": "token-value",
@@ -510,7 +459,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -526,9 +474,7 @@ class TestLocalConversationPlugins:
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         with caplog.at_level(
             "WARNING", logger="openhands.sdk.conversation.impl.local_conversation"
@@ -554,7 +500,6 @@ class TestLocalConversationPlugins:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(tmp_path / "missing-plugin"))],
-            visualizer=None,
         )
 
         try:
@@ -614,7 +559,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -623,9 +567,7 @@ class TestLocalConversationPlugins:
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         with caplog.at_level(
             "WARNING", logger="openhands.sdk.conversation.impl.local_conversation"
@@ -664,7 +606,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -675,9 +616,7 @@ class TestLocalConversationPlugins:
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         conversation.send_message("hello")
 
@@ -710,7 +649,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -719,9 +657,7 @@ class TestLocalConversationPlugins:
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         conversation.send_message("hello")
 
@@ -749,7 +685,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -765,9 +700,7 @@ class TestLocalConversationPlugins:
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         try:
             with pytest.raises(ValueError, match="Duplicate marketplace registration"):
@@ -792,7 +725,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(name="manual", source=str(marketplace_dir))
@@ -803,7 +735,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=agent,
             workspace=workspace,
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -835,7 +766,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(
@@ -851,7 +781,6 @@ class TestLocalConversationPlugins:
             agent=agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(explicit_plugin))],
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -901,7 +830,6 @@ class TestLocalConversationPlugins:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
         )
 
         # Plugins are lazy loaded - trigger loading
@@ -934,16 +862,13 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(name="manual", source=str(marketplace_dir))
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         conversation.load_plugin("manual-plugin@manual")
 
@@ -983,16 +908,13 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(name="manual", source=str(marketplace_dir))
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
         conversation.update_secrets(
             {"PLUGIN_TOKEN": "token-value", "PLUGIN_REF": "release-branch"}
         )
@@ -1023,71 +945,6 @@ class TestLocalConversationPlugins:
 
         conversation.close()
 
-    def test_load_plugin_adds_runtime_tools_without_reinitializing_existing_tools(
-        self, tmp_path: Path, mock_llm
-    ):
-        mcp_tools_created = []
-
-        class RuntimeOnlyTool(ThinkTool):
-            name = "runtime_only"
-
-        runtime_tool = RuntimeOnlyTool.create()[0]
-
-        class RuntimeMCPClient:
-            def __init__(self):
-                self.tools = [runtime_tool]
-                self._tools_reconciled_callback: Any = None
-
-        marketplace_dir = create_test_marketplace(
-            tmp_path / "marketplace",
-            plugins=[
-                {
-                    "name": "mcp-plugin",
-                    "mcp_config": {
-                        "mcpServers": {"runtime-server": {"command": "runtime"}}
-                    },
-                }
-            ],
-        )
-        workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        agent = FixtureAgent(
-            llm=mock_llm,
-            tools=[],
-            agent_context=AgentContext(
-                registered_marketplaces=[
-                    MarketplaceRegistration(name="manual", source=str(marketplace_dir))
-                ]
-            ),
-        )
-        runtime_client = RuntimeMCPClient()
-        conversation = LocalConversation(
-            agent=agent,
-            workspace=workspace,
-            visualizer=None,
-            mcp_tool_provider=RecordingMCPToolProvider(
-                mcp_tools_created,
-                runtime_client,
-                state_locked=lambda: conversation.state.locked(),
-            ),
-        )
-        conversation._ensure_agent_ready()
-        existing_tools = dict(conversation.agent.tools_map)
-
-        conversation.load_plugin("mcp-plugin")
-
-        for name, tool in existing_tools.items():
-            assert conversation.agent.tools_map[name] is tool
-        assert conversation.agent.tools_map[runtime_tool.name] is runtime_tool
-        assert callable(runtime_client._tools_reconciled_callback)
-        assert "runtime-server" in conversation.agent.mcp_config
-        assert len(mcp_tools_created) == 1
-        created_config, state_locked = mcp_tools_created[0]
-        assert not state_locked
-        assert "runtime-server" in created_config
-
-        conversation.close()
-
     def test_load_plugin_merges_runtime_hooks_and_restarts_processor(
         self, tmp_path: Path, mock_llm
     ):
@@ -1113,7 +970,6 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(name="manual", source=str(marketplace_dir))
@@ -1131,7 +987,6 @@ class TestLocalConversationPlugins:
             agent=agent,
             workspace=workspace,
             hook_config=explicit_hooks,
-            visualizer=None,
         )
         initial_processor = MagicMock()
         initial_processor.on_event = MagicMock()
@@ -1193,16 +1048,13 @@ class TestLocalConversationPlugins:
         workspace.mkdir()
         agent = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 registered_marketplaces=[
                     MarketplaceRegistration(name="manual", source=str(marketplace_dir))
                 ]
             ),
         )
-        conversation = LocalConversation(
-            agent=agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=agent, workspace=workspace)
 
         conversation.load_plugin("hook-plugin")
         if load_twice:
@@ -1231,7 +1083,6 @@ class TestLocalConversationPlugins:
         conversation = LocalConversation(
             agent=basic_agent,
             workspace=workspace,
-            visualizer=None,
         )
 
         with pytest.raises(ValueError, match="registered_marketplaces"):
@@ -1261,7 +1112,6 @@ class TestLocalConversationPlugins:
                 PluginSource(source=str(plugin1)),
                 PluginSource(source=str(plugin2)),
             ],
-            visualizer=None,
         )
 
         # Plugins are lazy loaded - trigger loading
@@ -1309,7 +1159,6 @@ class TestLocalConversationPlugins:
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
             hook_config=explicit_hooks,
-            visualizer=None,
         )
 
         # Hooks are lazy loaded - trigger loading
@@ -1341,7 +1190,6 @@ class TestLocalConversationPlugins:
                 PluginSource(source=str(plugin_b)),
             ],
             hook_config=explicit_hooks,
-            visualizer=None,
         )
 
         conversation._ensure_plugins_loaded()
@@ -1352,45 +1200,6 @@ class TestLocalConversationPlugins:
             for matcher in conversation.state.hook_config.pre_tool_use
             for hook in matcher.hooks
         ] == [None, str(plugin_a.resolve()), str(plugin_b.resolve())]
-        conversation.close()
-
-    def test_hook_sub_conversations_receive_persistence_base_dir(
-        self, tmp_path: Path, basic_agent
-    ):
-        """Agent hook persistence should not nest under the parent conversation id."""
-        workspace = tmp_path / "workspace"
-        workspace.mkdir()
-        persistence_base = tmp_path / "state"
-        hook_config = HookConfig(
-            pre_tool_use=[
-                HookMatcher(matcher="*", hooks=[HookDefinition(command="echo test")])
-            ]
-        )
-
-        processor = MagicMock()
-        processor.on_event = MagicMock()
-        processor.set_conversation_state = MagicMock()
-        processor.run_session_start = MagicMock()
-
-        conversation = LocalConversation(
-            agent=basic_agent,
-            workspace=workspace,
-            persistence_dir=persistence_base,
-            hook_config=hook_config,
-            visualizer=None,
-        )
-
-        with patch(
-            "openhands.sdk.conversation.impl.local_conversation.create_hook_callback",
-            return_value=(processor, processor.on_event),
-        ) as mock_create_hook_callback:
-            conversation._ensure_plugins_loaded()
-
-        assert conversation.state.persistence_dir is not None
-        assert Path(conversation.state.persistence_dir).parent == persistence_base
-        assert mock_create_hook_callback.call_args.kwargs["persistence_dir"] == str(
-            persistence_base
-        )
         conversation.close()
 
     def test_plugins_not_loaded_until_needed(self, tmp_path: Path, basic_agent):
@@ -1407,7 +1216,6 @@ class TestLocalConversationPlugins:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
         )
 
         # Before loading, plugins should not be applied
@@ -1430,9 +1238,6 @@ class TestLocalConversationPlugins:
         This is a regression test for a bug where MCP tools from plugins were not
         being created because the agent was initialized before plugins were loaded.
         """
-        # Inject an MCP provider to avoid actually starting MCP servers in tests
-        mcp_tools_created = []
-        mcp_tool_provider = RecordingMCPToolProvider(mcp_tools_created)
 
         plugin_dir = create_test_plugin(
             tmp_path / "plugin",
@@ -1446,8 +1251,6 @@ class TestLocalConversationPlugins:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
-            mcp_tool_provider=mcp_tool_provider,
         )
 
         # Before loading plugins, no MCP servers should exist
@@ -1458,11 +1261,6 @@ class TestLocalConversationPlugins:
 
         # After loading, MCP servers should be merged
         assert "test-server" in conversation.agent.mcp_config
-
-        # The agent should have been initialized with the complete MCP servers
-        # This verifies that create_mcp_tools was called with the plugin's MCP servers
-        assert len(mcp_tools_created) > 0
-        assert "test-server" in mcp_tools_created[-1]
 
         conversation.close()
 
@@ -1489,7 +1287,6 @@ class TestConversationFactoryPlugins:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
         )
 
         assert isinstance(conversation, LocalConversation)
@@ -1518,7 +1315,6 @@ class TestConversationFactoryPlugins:
             agent=basic_agent,
             workspace=str(workspace),
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
         )
 
         # Plugins are lazy loaded - trigger loading
@@ -1536,7 +1332,6 @@ class TestConversationFactoryPlugins:
         conversation = Conversation(
             agent=basic_agent,
             workspace=workspace,
-            visualizer=None,
         )
 
         # Should work without errors
@@ -1559,9 +1354,6 @@ class TestPluginMcpSecretsExpansion:
         This test verifies that ${VAR} placeholders (without defaults) are
         correctly expanded using secrets from SecretRegistry.
         """
-        # Inject an MCP provider to avoid actually starting MCP servers
-        mcp_tools_created = []
-        mcp_tool_provider = RecordingMCPToolProvider(mcp_tools_created)
 
         # Create plugin with MCP config using ${VAR} WITHOUT default
         plugin_dir = create_test_plugin(
@@ -1583,8 +1375,6 @@ class TestPluginMcpSecretsExpansion:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
-            mcp_tool_provider=mcp_tool_provider,
         )
 
         # Inject secret BEFORE triggering plugin loading
@@ -1617,9 +1407,6 @@ class TestPluginMcpSecretsExpansion:
 
         Expected: Secret value should be used, not the default.
         """
-        # Inject an MCP provider to avoid actually starting MCP servers
-        mcp_tools_created = []
-        mcp_tool_provider = RecordingMCPToolProvider(mcp_tools_created)
 
         # Create plugin with MCP config using ${VAR:-default} WITH default
         plugin_dir = create_test_plugin(
@@ -1643,8 +1430,6 @@ class TestPluginMcpSecretsExpansion:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
-            mcp_tool_provider=mcp_tool_provider,
         )
 
         # Inject secret BEFORE triggering plugin loading
@@ -1677,9 +1462,6 @@ class TestPluginMcpSecretsExpansion:
         This test verifies that ${VAR:-default} correctly falls back to the
         default value when no secret is injected.
         """
-        # Inject an MCP provider to avoid actually starting MCP servers
-        mcp_tools_created = []
-        mcp_tool_provider = RecordingMCPToolProvider(mcp_tools_created)
 
         # Create plugin with MCP config using ${VAR:-default}
         # Note: MCP config structure requires valid fields, so we use 'headers'
@@ -1705,8 +1487,6 @@ class TestPluginMcpSecretsExpansion:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
-            mcp_tool_provider=mcp_tool_provider,
         )
 
         # Do NOT inject any secrets - should use defaults
@@ -1749,7 +1529,6 @@ class TestPluginSourceSecretExpansion:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=plugin_source, ref=ref)],
-            visualizer=None,
         )
         return conversation, plugin_dir
 
@@ -1905,9 +1684,7 @@ class TestAmbientPluginAutoLoad:
         workspace = tmp_path / "workspace"
         workspace.mkdir()
 
-        conversation = LocalConversation(
-            agent=basic_agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=basic_agent, workspace=workspace)
         conversation._ensure_plugins_loaded()
 
         assert conversation.agent.agent_context is not None
@@ -1934,9 +1711,7 @@ class TestAmbientPluginAutoLoad:
         workspace = tmp_path / "workspace"
         workspace.mkdir()
 
-        conversation = LocalConversation(
-            agent=basic_agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=basic_agent, workspace=workspace)
         conversation.send_message("hello")
 
         assert conversation.agent.agent_context is not None
@@ -1970,7 +1745,6 @@ class TestAmbientPluginAutoLoad:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(explicit_src))],
-            visualizer=None,
         )
         conversation._ensure_plugins_loaded()
 
@@ -1996,9 +1770,7 @@ class TestAmbientPluginAutoLoad:
         workspace = tmp_path / "workspace"
         workspace.mkdir()
 
-        conversation = LocalConversation(
-            agent=basic_agent, workspace=workspace, visualizer=None
-        )
+        conversation = LocalConversation(agent=basic_agent, workspace=workspace)
         conversation._ensure_plugins_loaded()
 
         assert conversation.agent.agent_context is not None
@@ -2026,7 +1798,6 @@ class TestAmbientPluginAutoLoad:
             plugins=[
                 PluginSource(source="https://oauth2:LEAKME@host.example.com/o/r.git")
             ],
-            visualizer=None,
         )
         with (
             caplog.at_level(logging.DEBUG),
@@ -2071,7 +1842,6 @@ class TestAmbientPluginResume:
     def _caller_agent(self, mock_llm) -> FixtureAgent:
         return FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 skills=[Skill(name="caller-skill", content="Caller")],
             ),
@@ -2086,7 +1856,6 @@ class TestAmbientPluginResume:
             workspace=workspace,
             persistence_dir=tmp_path / "conversations",
             conversation_id=conversation_id,
-            visualizer=None,
             delete_on_close=False,
         )
         conversation._ensure_plugins_loaded()
@@ -2155,7 +1924,6 @@ class TestAmbientPluginResume:
             plugins=[PluginSource(source=str(explicit_src))],
             persistence_dir=tmp_path / "conversations",
             conversation_id=cid,
-            visualizer=None,
             delete_on_close=False,
         )
         conversation._ensure_plugins_loaded()
@@ -2220,7 +1988,6 @@ class TestAmbientPluginResume:
         disable_plugin("amb", installed_dir=install_store)
         custom = FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 skills=[Skill(name="amb-skill", content="Caller")],
             ),
@@ -2233,7 +2000,6 @@ class TestAmbientPluginResume:
                     workspace=workspace,
                     persistence_dir=tmp_path / "conversations",
                     conversation_id=cid,
-                    visualizer=None,
                 )
             ) as original:
                 with closing(original.fork(agent=custom)) as fork:
@@ -2259,7 +2025,6 @@ class TestAmbientPluginResume:
                 workspace=workspace,
                 persistence_dir=tmp_path / "conversations",
                 conversation_id=cid,
-                visualizer=None,
             )
         ) as original:
             with closing(original.fork()) as fork:
@@ -2343,8 +2108,6 @@ class TestAgentPluginsMCPExpansion:
             agent=basic_agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(plugin_dir))],
-            visualizer=None,
-            mcp_tool_provider=RecordingMCPToolProvider([]),
         )
         conversation.update_secrets({"SECRET_TOKEN": "my-actual-secret"})
         conversation._ensure_agent_ready()
@@ -2357,8 +2120,8 @@ class TestAgentPluginsMCPExpansion:
     def test_load_plugin_does_not_expand_package_servers(
         self, tmp_path: Path, mock_llm, monkeypatch: pytest.MonkeyPatch
     ):
-        """load_plugin() expands twice -- the runtime servers and the merged
-        config -- and both must leave an Agent Plugins package literal."""
+        """load_plugin() expands the merged MCP config, which must leave an
+        Agent Plugins package literal."""
         monkeypatch.setattr(
             "openhands.sdk.plugin.format.agent_plugins_mcp.DEFAULT_PLUGIN_DATA_DIR",
             tmp_path / "plugin-data",
@@ -2401,11 +2164,9 @@ class TestAgentPluginsMCPExpansion:
         )
         workspace = tmp_path / "workspace"
         workspace.mkdir()
-        mcp_tools_created: list[Any] = []
         conversation = LocalConversation(
             agent=FixtureAgent(
                 llm=mock_llm,
-                tools=[],
                 agent_context=AgentContext(
                     registered_marketplaces=[
                         MarketplaceRegistration(
@@ -2415,8 +2176,6 @@ class TestAgentPluginsMCPExpansion:
                 ),
             ),
             workspace=workspace,
-            visualizer=None,
-            mcp_tool_provider=RecordingMCPToolProvider(mcp_tools_created),
         )
         conversation.update_secrets({"SECRET_TOKEN": "my-actual-secret"})
         conversation._ensure_agent_ready()
@@ -2425,7 +2184,6 @@ class TestAgentPluginsMCPExpansion:
 
         merged = conversation.agent.mcp_config["portable-server"]
         assert merged.args == literal_args
-        assert mcp_tools_created[-1]["portable-server"].args == literal_args
         conversation.close()
 
 
@@ -2451,7 +2209,6 @@ def test_public_skills_disabled_keeps_marketplace_github(
     conversation = LocalConversation(
         agent=FixtureAgent(
             llm=mock_llm,
-            tools=[],
             agent_context=AgentContext(
                 load_public_skills=True,
                 registered_marketplaces=[
@@ -2462,8 +2219,6 @@ def test_public_skills_disabled_keeps_marketplace_github(
             ),
         ),
         workspace=workspace,
-        visualizer=None,
-        mcp_tool_provider=RecordingMCPToolProvider([]),
     )
     conversation._ensure_plugins_loaded()
 

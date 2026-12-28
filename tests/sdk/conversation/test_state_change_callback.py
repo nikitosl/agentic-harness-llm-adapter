@@ -146,13 +146,13 @@ def test_callback_with_different_field_types(state):
     with state:
         state.execution_status = ConversationExecutionStatus.RUNNING
         state.max_iterations = 100
-        state.stuck_detection = False
+        state.activated_knowledge_skills = ["skill"]
 
     # Verify callback was called for each change
     assert len(callback_calls) == 3
     assert callback_calls[0].key == "execution_status"
     assert callback_calls[1].key == "max_iterations"
-    assert callback_calls[2].key == "stuck_detection"
+    assert callback_calls[2].key == "activated_knowledge_skills"
 
 
 def test_callback_receives_correct_new_value(state):

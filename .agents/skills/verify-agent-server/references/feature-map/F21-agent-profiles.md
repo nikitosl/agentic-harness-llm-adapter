@@ -30,7 +30,6 @@ Routes: `GET /api/agent-profiles`, `GET /api/agent-profiles/{name}`,
 
 - `F21.auth-required`: every agent-profile route answers 401 without a valid `X-Session-API-Key`, and nothing is written (not even the lazy seed).
 - `F21.lazy-seed`: the first list on an empty store seeds one `default` OpenHands profile (revision 0, `llm_profile_ref` = the active LLM profile), points `active_agent_profile_id` at it, and later lists reuse it; a persisted missing or dangling pointer is repaired to the same default.
-- `F21.seed-no-ghost-llm`: on a never-configured server the seeded `default` keeps a soft `llm_profile_ref` `default` without writing a keyless `default` LLM profile (materialize reports it unresolved); once the live LLM has a real key, the next seed mirrors it into a keyed `default` LLM profile.
 - `F21.seed-acp`: when the live `agent_settings` are ACP, the first list seeds an ACP `default` profile with the live backend and model, no LLM reference, and no LLM profile written.
 - `F21.save-create`: `POST /api/agent-profiles/{name}` answers 201 and stores the profile under the path name with a server-minted id (a client `id` and body `name` are ignored) at revision 0; GET, the list summary and the file agree.
 - `F21.save-overwrite`: saving an existing name replaces the whole profile (no merge), keeps its `id` and sets `revision` to the previous one plus one, ignoring a client `revision`.
@@ -39,13 +38,13 @@ Routes: `GET /api/agent-profiles`, `GET /api/agent-profiles/{name}`,
 - `F21.name-rules`: names must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` on every name route and in `new_name`; 64 characters are accepted, 65, a leading dot or dash and a space are 422; activate's id is at most 128 characters (422).
 - `F21.not-found`: GET, rename and stored materialize of an unknown name are 404 `Agent profile '<name>' not found`, activate of an unknown id or of a name is 404, and DELETE of an unknown name is 200.
 - `F21.activate`: `POST /api/agent-profiles/{profile_id}/activate` sets only `active_agent_profile_id` (`agent_settings_applied` false): the list and settings show the id and `agent_settings` is unchanged.
-- `F21.activate-corrupt-settings`: with an unparsable `settings.json`, activate answers 500 `Failed to activate agent profile` (where LLM and meta-profile activation answer 409) and leaves the file as it was; the same activation works again once the file is restored.
+- `F21.activate-corrupt-settings`: with an unparsable `settings.json`, activate answers 500 `Failed to activate agent profile` (where LLM-profile activation answers 409) and leaves the file as it was; the same activation works again once the file is restored.
 - `F21.corrupt-settings-fail-closed`: with an unparsable `settings.json`, the list and a stored materialize answer 409 `Settings file is corrupted or encrypted with a different key` instead of building from defaults, and DELETE of a stored profile is 409 with the profile file still there; GET by name (which reads only the profile file) stays 200, and DELETE works again once the file is restored.
 - `F21.rename`: rename moves the profile to the new name with the same `id` and `revision`, keeps the active pointer, frees the old name (404), answers 200 "unchanged" for the same name and 409 when the target exists.
 - `F21.delete`: DELETE removes the profile file; deleting another profile leaves the pointer alone, deleting the active one selects the existing default, or reseeds it when absent.
 - `F21.delete-active-acp-reset`: deleting the active profile while `agent_settings` are ACP resets them to OpenHands defaults, keeps the server's `mcp_config`, and selects the default profile.
 - `F21.materialize-valid`: materializing a stored profile whose references resolve answers `valid` true with `llm_profile_resolved`, `llm_api_key_set`, the resolved MCP keys and skills, the secret allow-list and `resolved_settings` with the key masked (the raw key appears nowhere), and persists nothing.
-- `F21.materialize-dangling`: dangling LLM, MCP and meta-profile references and a tool the server cannot run give 200 `valid` false with every problem in `errors`, the dangling names in their fields, and no `resolved_settings`.
+- `F21.materialize-dangling`: dangling LLM and MCP references and a tool the server cannot run give 200 `valid` false with every problem in `errors`, the dangling names in their fields, and no `resolved_settings`.
 - `F21.materialize-draft`: a draft body is previewed under the path name without being saved: an ACP draft reports its credential secret names, `disabled_skills` removes a skill from `resolved_skills`, `mcp_server_refs` null exposes every configured MCP server and `[]` none, and an invalid draft or an extra top-level key is 422.
 - `F21.limit`: the store holds at most 50 profiles: creating a 51st is 409 and writes nothing, overwriting one at the cap still works.
 - `F21.corrupt-file`: a profile file that is not valid JSON is skipped by the list, GET, stored materialize and rename of it are 400 with the parse error, and DELETE still removes it.
@@ -192,35 +191,6 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
   and in the file; the second list returns the same single profile. After
   arranging a stale persisted pointer, the next list restores that same
   default id in both views (#5983).
-- **No ghost LLM profile (`F21.seed-no-ghost-llm`).** A second server that
-  never had an LLM configured, then the same server with a real key.
-  ```sh
-  B=$(control-agent-server launch --new --name f21-seed --print-run)
-  trap 'control-agent-server stop --run "$B" >/dev/null' EXIT
-  control-agent-server api GET /api/agent-profiles --run "$B" --expect 200 --check profiles len-eq 1 \
-    --check profiles.0.name eq default --check profiles.0.llm_profile_ref eq default --save F21.seed-no-ghost-llm/keyless-seed
-  control-agent-server api GET /api/profiles --run "$B" --check profiles len-eq 0 --check active_profile missing
-  control-agent-server state ls 'home/.openhands/profiles/*.json' --run "$B" --expect-count 0
-  control-agent-server api POST /api/agent-profiles/default/materialize --run "$B" --json '{}' --expect 200 \
-    --check valid eq false --check llm_profile_resolved eq false --check errors contains "LLM profile 'default' not found"
-  control-agent-server api PATCH /api/settings --run "$B" \
-    --json '{"agent_settings_diff": {"llm": {"model": "openai/qa-f21-model", "api_key": "qa-f21-fake-key"}}}' \
-    --expect 200 --check llm_api_key_is_set eq true
-  control-agent-server api DELETE /api/agent-profiles/default --run "$B" --expect 200
-  RESEEDED=$(control-agent-server api GET /api/agent-profiles/default --run "$B" --field profile.id)
-  control-agent-server api GET /api/settings --run "$B" --check active_agent_profile_id eq "$RESEEDED"
-  control-agent-server api GET /api/agent-profiles --run "$B" --check profiles len-eq 1 --check profiles.0.llm_profile_ref eq default \
-    --check active_agent_profile_id exists
-  control-agent-server api GET /api/profiles --run "$B" --check profiles len-eq 1 --check profiles.0.name eq default \
-    --check profiles.0.model eq openai/qa-f21-model --check profiles.0.api_key_set eq true --save F21.seed-no-ghost-llm/mirrored
-  control-agent-server api POST /api/agent-profiles/default/materialize --run "$B" --json '{}' --expect 200 \
-    --check llm_profile_resolved eq true --check llm_api_key_set eq true
-  ```
-  The keyless seed writes no LLM profile and materialize calls its
-  reference unresolved. After the live LLM gets a key, deleting the active
-  `default` immediately reseeds and selects its replacement, this time
-  mirroring the LLM into a keyed `default` LLM
-  profile that the agent profile resolves. Server B is stopped on exit.
 - **ACP seed (`F21.seed-acp`).** A third server whose live settings are
   switched to ACP before anything lists the profiles.
   ```sh
@@ -401,7 +371,7 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
   ```
   With a readable file the activation is 200. Over the corrupt file it is a
   deliberate 500 (`exception` `500: Failed to activate agent profile`; the
-  LLM-profile and meta-profile activations answer 409 here, F20 and F22),
+  LLM-profile activation answers 409 here, F20),
   and the file still holds the corrupt text: the server refused to replace
   it with defaults. With the original file back, activation is 200 again
   and the settings, key included, are intact.
@@ -548,12 +518,12 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
   check references; materialize reports them.
   ```sh
   control-agent-server api POST /api/agent-profiles/qa-f21-dangling --expect 201 \
-    --json '{"llm_profile_ref": "qa-f21-missing", "tools": [], "mcp_server_refs": ["qa-f21-mcp", "qa-f21-nomcp"], "enable_classify_and_switch_llm_tool": true, "meta_profile_ref": "qa-f21-nometa"}'
+    --json '{"llm_profile_ref": "qa-f21-missing", "tools": [], "mcp_server_refs": ["qa-f21-mcp", "qa-f21-nomcp"]}'
   control-agent-server api POST /api/agent-profiles/qa-f21-dangling/materialize --expect 200 --check valid eq false \
     --check errors contains "LLM profile 'qa-f21-missing' not found" --check errors contains 'MCP server(s) not configured: qa-f21-nomcp' \
-    --check errors contains "Meta-profile 'qa-f21-nometa' not found" --check llm_profile_resolved eq false \
+    --check llm_profile_resolved eq false \
     --check dangling_mcp_server_refs len-eq 1 --check dangling_mcp_server_refs contains qa-f21-nomcp \
-    --check resolved_mcp_config_keys contains qa-f21-mcp --check dangling_meta_profile_ref eq qa-f21-nometa \
+    --check resolved_mcp_config_keys contains qa-f21-mcp \
     --check resolved_settings missing --save F21.materialize-dangling/stored
   control-agent-server api POST /api/agent-profiles/qa-f21-dangling/materialize --expect 200 \
     --json '{"profile": {"llm_profile_ref": "deepseek-flash", "tools": [{"name": "qa_no_such_tool"}], "mcp_server_refs": []}}' \
@@ -561,7 +531,7 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
     --check errors contains 'Tool(s) this server cannot run: qa_no_such_tool' --check resolved_settings missing --save F21.materialize-dangling/tool
   control-agent-server api DELETE /api/agent-profiles/qa-f21-dangling --expect 200
   ```
-  Both are 200 with `valid` false: the three missing references are listed
+  Both are 200 with `valid` false: the two missing references are listed
   together (the existing `qa-f21-mcp` still resolves), and an unknown tool
   is reported as unusable.
 - **Draft preview (`F21.materialize-draft`).** Drafts are never saved.
@@ -1104,8 +1074,7 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
   ```
   Correct behavior: the two agree, either because materialize names the
   dangling reference in `dangling_llm_profile_ref` (as it names dangling
-  MCP servers and meta-profiles in `dangling_mcp_server_refs` and
-  `dangling_meta_profile_ref`) or because the seed code stops promising it.
+  MCP servers in `dangling_mcp_server_refs`) or because the seed code stops promising it.
   The draft is previewed without being saved and the arrange step proves
   the reference is reported (`valid` false, `llm_profile_resolved` false,
   the `errors` entry). The seed code describes exactly that report
@@ -1155,10 +1124,9 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
   Expected: both files type-check, so a TypeScript consumer (Agent
   Canvas's profile editor) can read every field the server sends under its
   real name: `AgentProfileDiagnostics` declares `resolved_mcp_config_keys`,
-  `resolved_skills`, `disabled_skills` and the meta-profile fields (and no
+  `resolved_skills` and `disabled_skills` (and no
   `resolved_mcp_servers`), `OpenHandsAgentProfile` declares
-  `disabled_skills`, `meta_profile_ref` and
-  `enable_classify_and_switch_llm_tool` (and no `skills`, which a save
+  `disabled_skills` (and no `skills`, which a save
   refuses with 422 `extra_forbidden`), and `ACPAgentProfile` declares
   `acp_startup_timeout`. Both profile kinds also carry `sandbox` and
   `sandbox_grouping_strategy` (`null` when unset, `F21.sandbox-metadata`,
@@ -1230,9 +1198,7 @@ printf -- '---\nname: qa-f21-skill\ndescription: QA F21 user skill\n---\nQA_F21_
   cloned from GitHub into `OH_PERSISTENCE_DIR/cache/skills` on first use
   (tolerated when offline). The recipes assert only on the run's own
   `qa-f21-skill` and `len-ge 1`.
-- A profile always launches its LLM with streaming on; the meta-profile
-  reference is only checked when `enable_classify_and_switch_llm_tool` is
-  true.
+- A profile always launches its LLM with streaming on.
 - Secrets given at conversation start are kept in memory and survive a
   restart, but `GET /api/conversations/{id}` shows an empty
   `secret_registry` until the conversation's state is saved again (a run,

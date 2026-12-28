@@ -20,21 +20,11 @@ from openhands.sdk.mcp.exceptions import (
 
 
 if TYPE_CHECKING:
-    from openhands.sdk.mcp.definition import MCPToolAction, MCPToolObservation
-    from openhands.sdk.mcp.tool import MCPToolDefinition, MCPToolExecutor
-    from openhands.sdk.mcp.utils import MCPToolProvider, create_mcp_tools
+    from openhands.sdk.mcp.utils import create_mcp_tools
 
 
 def __getattr__(name: str):
-    if name in {"MCPToolAction", "MCPToolObservation"}:
-        from openhands.sdk.mcp import definition
-
-        value = getattr(definition, name)
-    elif name in {"MCPToolDefinition", "MCPToolExecutor"}:
-        from openhands.sdk.mcp import tool
-
-        value = getattr(tool, name)
-    elif name in {"MCPToolProvider", "create_mcp_tools"}:
+    if name == "create_mcp_tools":
         from openhands.sdk.mcp import utils
 
         value = getattr(utils, name)
@@ -52,11 +42,6 @@ __all__ = [
     "MCPOAuthState",
     "MCPOAuthStateResponse",
     "MCPServer",
-    "MCPToolDefinition",
-    "MCPToolAction",
-    "MCPToolObservation",
-    "MCPToolExecutor",
-    "MCPToolProvider",
     "create_mcp_tools",
     "to_fastmcp_mcp_config",
     "MCPError",

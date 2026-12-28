@@ -16,7 +16,7 @@ keeps its skills out of the catalogs and conversations, and
 `OH_PUBLIC_CATALOG_ENABLED=false` empties the marketplace catalog, which then
 says `disabled: true`.
 
-Source: `openhands-agent-server/openhands/agent_server/skills_router.py`, `openhands-agent-server/openhands/agent_server/skills_service.py`, `openhands-agent-server/openhands/agent_server/catalog.py`, `openhands-sdk/openhands/sdk/skills/`, `openhands-sdk/openhands/sdk/extensions/`, `openhands-sdk/openhands/sdk/marketplace/`, `openhands-sdk/openhands/sdk/git/cached_repo.py`, `openhands-sdk/openhands/sdk/context/agent_context.py`, `openhands-sdk/openhands/sdk/workspace/remote/base.py`, `clients/typescript/src/client/skills-client.ts`
+Source: `openhands-agent-server/openhands/agent_server/skills_router.py`, `openhands-agent-server/openhands/agent_server/skills_service.py`, `openhands-agent-server/openhands/agent_server/catalog.py`, `openhands-sdk/openhands/sdk/skills/`, `openhands-sdk/openhands/sdk/extensions/`, `openhands-sdk/openhands/sdk/marketplace/`, `openhands-sdk/openhands/sdk/git/cached_repo.py`, `openhands-sdk/openhands/sdk/context/agent_context.py`, `clients/typescript/src/client/skills-client.ts`
 
 Needs: `git`
 
@@ -43,7 +43,6 @@ Routes: `POST /api/skills`, `GET /api/skills/catalog`, `POST /api/skills/sync`, 
 - `F25.install-errors`: an unfetchable source (missing path, unparsable source, escaping `repo_path`) is 400, an invalid skill (no SKILL.md, name mismatch, invalid directory name) is 422, an empty source is 422, and nothing is installed.
 - `F25.install-bad-frontmatter`: a SKILL.md with malformed YAML frontmatter is rejected as an invalid skill (422) and nothing is installed.
 - `F25.install-git`: a `file://` git source with `repo_path` installs offline and records the source, `repo_path` and the resolved commit SHA.
-- `F25.sdk-load-skills`: `RemoteWorkspace.load_skills_from_agent_server()` turns the merged catalog of its `working_dir` into SDK `Skill` objects (project, user and enabled installed skills, keyword triggers kept) and an `AgentContext` that does not reload public skills.
 - `F25.install-github`: the working GitHub form (`github:OpenHands/extensions` plus `repo_path`) installs a public skill from github.com at a full commit SHA, and uninstalling it removes it.
 - `F25.install-documented-sources`: every GitHub source form the OpenAPI description of `InstallSkillRequest.source` advertises installs, including the `github:owner/repo/<path>` shorthand.
 - `F25.refresh`: refresh re-fetches from the recorded source: a new commit in the git source updates `resolved_ref` and the installed files, an edited local source updates the description, and the enabled flag is preserved.
@@ -100,10 +99,6 @@ Routes: `POST /api/skills`, `GET /api/skills/catalog`, `POST /api/skills/sync`, 
   `F25.invoke-skill`). Agent profiles resolve user and public skills
   at launch instead. The recipes enable `load_user_skills` in the saved
   settings and start conversations from them, as `conversation start` does.
-- SDK: `RemoteWorkspace.load_skills_from_agent_server()` (and
-  `CloudWorkspace`) call `POST /api/skills` with explicit flags and
-  `project_dir`, retrying and returning `[]` on errors (driven by
-  `F25.sdk-load-skills` through `exec`).
 - TypeScript client: `SkillsClient.getSkills`, `syncSkills`, `installSkill`,
   `listInstalledSkills`, `getInstalledSkill`, `toggleSkill`, `uninstallSkill`,
   `refreshSkill`, `getMarketplace` (`clients/typescript/src/client/skills-client.ts`;
@@ -383,40 +378,6 @@ Preconditions:
   ```
   `file://` is treated as a git URL: the repository is cloned into the
   extensions cache and `resolved_ref` is the fixture's HEAD.
-- **SDK consumer (`F25.sdk-load-skills`).** `RemoteWorkspace` with
-  `working_dir` set to the fixture project loads skills through the server,
-  as cloud conversations do, through `exec`.
-
-  Requires: `F25.install-local`, `F25.install-git`
-  ```sh
-  cat > "$F/qa_f25_sdk_skills.py" <<'PY'
-  import json
-  import os
-  import sys
-
-  from openhands.sdk.workspace import RemoteWorkspace
-
-  project = sys.argv[1]
-  ws = RemoteWorkspace(host=os.environ["AGENT_SERVER_URL"], api_key=os.environ["SESSION_API_KEY"], working_dir=project)
-  skills, ctx = ws.load_skills_from_agent_server(load_public=False, load_org=False)
-  by_name = {s.name: s for s in skills}
-  print(json.dumps({n: [type(s.trigger).__name__, s.source] for n, s in sorted(by_name.items())}))
-  assert set(by_name) == {"agents", "qa-legacy", "qa-f25-proj-skill", "qa-f25-user", "qa-f25-skill", "qa-f25-src-skill"}, by_name
-  assert type(by_name["qa-legacy"].trigger).__name__ == "KeywordTrigger"
-  assert by_name["agents"].trigger is None
-  assert by_name["qa-f25-proj-skill"].source.startswith(project), by_name["qa-f25-proj-skill"].source
-  assert "/skills/installed/qa-f25-skill/" in by_name["qa-f25-skill"].source
-  assert ctx.load_public_skills is False
-  assert {s.name for s in ctx.skills} == set(by_name)
-  print("QA_F25_SDK_OK")
-  PY
-  control-agent-server exec --expect-output QA_F25_SDK_OK --save F25.sdk-load-skills/program -- uv run python "$F/qa_f25_sdk_skills.py" "$P"
-  ```
-  The SDK sends `project_dir` = `working_dir` with the flags it was given and
-  gets exactly the six project, user and installed skills (the project copy
-  of `qa-f25-proj-skill` wins); keyword triggers survive the conversion,
-  `AGENTS.md` stays always-on, and the returned context carries the same
-  skills with `load_public_skills` false.
 - **Install from GitHub (`F25.install-github`).** Install the public
   `skills/github` skill from github.com (network) in the form that works, read
   it back, uninstall it.

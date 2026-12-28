@@ -24,7 +24,6 @@ from openhands.sdk.plugin.types import (
     PluginManifest,
 )
 from openhands.sdk.skills.skill import Skill
-from openhands.sdk.subagent.schema import AgentDefinition
 
 
 if TYPE_CHECKING:
@@ -62,9 +61,6 @@ class Plugin(BaseModel):
     )
     mcp_config: dict[str, MCPServer] = Field(
         default_factory=dict, description="MCP servers from .mcp.json"
-    )
-    agents: list[AgentDefinition] = Field(
-        default_factory=list, description="Agent definitions from agents/ directory"
     )
     commands: list[CommandDefinition] = Field(
         default_factory=list, description="Command definitions from commands/ directory"

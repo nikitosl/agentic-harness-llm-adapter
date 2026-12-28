@@ -21,7 +21,6 @@ from openhands.sdk.skills.skill import (
     PUBLIC_SKILLS_PATH_ENV,
     _invalidate_public_skills_cache,
 )
-from openhands.sdk.tool import ToolExecutor
 from openhands.sdk.workspace import LocalWorkspace
 
 
@@ -32,11 +31,12 @@ QWEN3_TOKENIZER_CONFIG = (
 )
 
 # Settings that point an agent server at, or authenticate it to, a live
-# deployment. A run inside an OpenHands sandbox inherits them from the sandbox.
+# deployment, or at the machine's local extensions checkout. A run inside an
+# OpenHands sandbox inherits them from the sandbox.
 _LIVE_DEPLOYMENT_ENV = re.compile(
     r"SESSION_API_KEY|OH_SESSION_API_KEYS_\d+|OH_WEBHOOKS(_\w+)?"
     r"|OH_CONVERSATIONS_PATH|OH_BASH_EVENTS_DIR|OH_INTERNAL_SERVER_URL"
-    r"|OH_LLM_API_KEY_REFRESH_\w+"
+    r"|OH_LLM_API_KEY_REFRESH_\w+|EXTENSIONS_PATH"
 )
 
 
@@ -101,21 +101,6 @@ def mock_conversation_state(mock_llm, tmp_path):
 
 
 @pytest.fixture
-def mock_tool():
-    """Create a mock tool for testing."""
-
-    class MockExecutor(ToolExecutor):
-        def __call__(self, action, conversation=None):
-            return MagicMock(output="mock output", metadata=MagicMock(exit_code=0))
-
-    # Create a simple mock tool without complex dependencies
-    mock_tool = MagicMock()
-    mock_tool.name = "mock_tool"
-    mock_tool.executor = MockExecutor()
-    return mock_tool
-
-
-@pytest.fixture
 def public_repo(tmp_path, monkeypatch):
     """Point the default public skills source at a local `github` + `public-only`
     repository, with both public-extension switches unset."""
@@ -131,18 +116,6 @@ def public_repo(tmp_path, monkeypatch):
     _invalidate_public_skills_cache()
     yield tmp_path / "public"
     _invalidate_public_skills_cache()
-
-
-@pytest.fixture
-def no_locale_env(monkeypatch):
-    """Unset what tmux reads to choose UTF-8 output, and restore it afterwards.
-
-    setenv before delenv makes monkeypatch record each original, so a value the
-    code under test sets is removed too.
-    """
-    for name in ("LC_ALL", "LC_CTYPE", "LANG", "TMUX"):
-        monkeypatch.setenv(name, "")
-        monkeypatch.delenv(name)
 
 
 def create_mock_litellm_response(

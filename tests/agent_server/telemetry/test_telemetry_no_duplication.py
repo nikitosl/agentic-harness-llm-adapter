@@ -98,7 +98,6 @@ def test_versions_match_server_info():
 
     assert runtime.server_version == info.version
     assert runtime.sdk_version == info.sdk_version
-    assert runtime.tools_version == info.tools_version
     assert runtime.build_git_sha == info.build_git_sha
     assert runtime.build_git_ref == info.build_git_ref
 

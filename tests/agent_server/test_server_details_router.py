@@ -59,56 +59,6 @@ def test_ready_resets_after_new_event(client):
     assert response.status_code == 503
 
 
-def test_server_info_reports_usable_tools(client, monkeypatch: pytest.MonkeyPatch):
-    """/server_info should expose the registry-filtered usable tool list."""
-    monkeypatch.setattr(
-        sdr,
-        "list_usable_tools",
-        lambda: ["terminal", "file_editor"],
-    )
-
-    response = client.get("/server_info")
-
-    assert response.status_code == 200
-    assert response.json()["usable_tools"] == ["terminal", "file_editor"]
-
-
-def test_server_info_leaves_out_browser_when_disabled(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """With enable_browser=False, usable_tools agrees with the catalog."""
-    monkeypatch.setattr(
-        sdr,
-        "list_usable_tools",
-        lambda: ["terminal", "browser_tool_set", "file_editor"],
-    )
-    client = TestClient(
-        create_app(Config(static_files_path=None, enable_browser=False))
-    )
-
-    response = client.get("/server_info")
-
-    assert response.status_code == 200
-    assert response.json()["usable_tools"] == ["terminal", "file_editor"]
-
-
-def test_server_info_browser_follows_configured_availability(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """A config-fixed browser availability overrides the process probe."""
-    monkeypatch.setattr(sdr, "list_usable_tools", lambda: ["terminal"])
-    monkeypatch.setattr(
-        sdr, "list_registered_tools", lambda: ["terminal", "browser_tool_set"]
-    )
-
-    assert sdr.build_server_info(browser_available=None).usable_tools == ["terminal"]
-    assert sdr.build_server_info(browser_available=True).usable_tools == [
-        "terminal",
-        "browser_tool_set",
-    ]
-    assert sdr.build_server_info(browser_available=False).usable_tools == ["terminal"]
-
-
 def test_server_info_reports_credential_binding_probe(client):
     response = client.get("/server_info")
 
@@ -123,9 +73,7 @@ def test_server_info_reports_credential_binding_probe(client):
         "conversation_runtime_routes_v1",
         "agent_launch_pipeline_v1",
         "profile_public_skills_v1",
-        "conversation_model_router_routes_v1",
         "conversation_configuration_additions_v1",
-        "conversation_mcp_install_v1",
     } <= set(payload["capabilities"])
     assert payload["conversation_runtime"] == "local"
 
@@ -168,28 +116,12 @@ def test_server_info_reports_configured_conversation_runtime(tmp_path, monkeypat
         )
 
 
-def test_server_info_reports_runtime_timeout_cap(
-    client,
-    monkeypatch: pytest.MonkeyPatch,
-):
-    """/server_info should expose the idle-derived terminal timeout cap."""
-    monkeypatch.setenv("OH_RUNTIME_IDLE_TIMEOUT_SECONDS", "1200")
-
-    response = client.get("/server_info")
-
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["runtime_idle_timeout_seconds"] == 1200
-    assert payload["max_foreground_terminal_timeout_seconds"] == 1080
-
-
 def test_server_info_advertises_profile_secret_enforcement(client):
     response = client.get("/server_info")
     assert response.status_code == 200
     assert "profile_secret_scope_v1" in response.json()["capabilities"]
 
 
-def test_server_info_advertises_tool_catalog_and_draft_materialize(client):
+def test_server_info_advertises_draft_materialize(client):
     capabilities = client.get("/server_info").json()["capabilities"]
-    assert "tool_catalog_v1" in capabilities
     assert "agent_profile_draft_materialize_v1" in capabilities

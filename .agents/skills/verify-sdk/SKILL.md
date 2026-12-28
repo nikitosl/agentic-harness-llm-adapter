@@ -49,7 +49,7 @@ and report `blocked`.
 `sdk-map check` is the read-only health check: it validates the map's
 structure and IDs, the index counts, the baseline line, and that every path
 the map cites still exists. Run it first and whenever a recipe surprises you.
-For the environment, `uv run python -c "import openhands.sdk, openhands.tools"`
+For the environment, `uv run python -c "import openhands.sdk"`
 must succeed.
 
 ## Drive

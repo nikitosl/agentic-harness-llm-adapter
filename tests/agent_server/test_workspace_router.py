@@ -204,18 +204,16 @@ def test_symlink_pointing_inside_workspace_is_served(client_factory, tmp_path):
 
 def test_non_local_workspace_returns_404(tmp_path):
     """A conversation backed by a non-local workspace cannot be served."""
-    from openhands.sdk.workspace.remote.base import RemoteWorkspace
-
     cid = uuid4()
     app = FastAPI()
     add_domain_error_handler(app)
     app.include_router(workspace_router, prefix="/api")
 
     event_service = AsyncMock(spec=EventService)
+    # Any workspace that is not a LocalWorkspace (the remote workspace class
+    # itself was removed).
     event_service.stored = SimpleNamespace(
-        workspace=RemoteWorkspace(
-            host="https://example.invalid", working_dir="/workspace"
-        )
+        workspace=SimpleNamespace(working_dir="/workspace")
     )
     conversation_service = AsyncMock(spec=ConversationService)
 

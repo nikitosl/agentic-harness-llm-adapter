@@ -26,7 +26,7 @@ from pydantic import SecretStr
 from openhands.agent_server.conversation_service import _compose_conversation_info
 from openhands.agent_server.models import ConversationInfo, StoredConversation
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, Tool
+from openhands.sdk import LLM
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.agent.acp_contracts import ACPSessionEffortState
 from openhands.sdk.agent.acp_models import ACPEffortOption, ACPModelInfo
@@ -35,7 +35,6 @@ from openhands.sdk.conversation.state import (
     ConversationState,
 )
 from openhands.sdk.llm.utils.metrics import Metrics
-from openhands.sdk.security.confirmation_policy import NeverConfirm
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import FixtureAgent
 
@@ -47,7 +46,6 @@ def _make_state(agent) -> ConversationState:
         agent=agent,
         workspace=workspace,
         execution_status=ConversationExecutionStatus.IDLE,
-        confirmation_policy=NeverConfirm(),
     )
 
 
@@ -65,21 +63,6 @@ def _make_stored(state: ConversationState) -> StoredConversation:
         created_at=utc_now(),
         updated_at=utc_now(),
     )
-
-
-def test_tool_module_qualnames_are_returned_to_attaching_clients():
-    agent = FixtureAgent(
-        llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="test-llm"),
-        tools=[],
-    )
-    state = _make_state(agent)
-    stored = _make_stored(state).model_copy(
-        update={"tool_module_qualnames": {"TerminalTool": "example.terminal"}}
-    )
-
-    info = _compose_conversation_info(stored, state)
-
-    assert info.tool_module_qualnames == {"TerminalTool": "example.terminal"}
 
 
 def test_current_model_id_is_lifted_from_acp_agent():
@@ -186,7 +169,7 @@ def test_ultracode_falls_back_to_acp_ultracode_before_the_session_starts():
 
 
 def test_ultracode_is_unreported_for_non_acp_agents():
-    state = _make_state(FixtureAgent(llm=LLM(model="gpt-4o", usage_id="x"), tools=[]))
+    state = _make_state(FixtureAgent(llm=LLM(model="gpt-4o", usage_id="x")))
 
     info = _compose_conversation_info(_make_stored(state), state)
 
@@ -214,7 +197,6 @@ def test_current_model_id_is_none_for_native_openhands_agent():
             api_key=SecretStr("test-key"),
             usage_id="test-llm",
         ),
-        tools=[Tool(name="TerminalTool")],
     )
     state = _make_state(agent)
     stored = _make_stored(state)
@@ -339,7 +321,6 @@ def test_available_models_empty_for_native_openhands_agent():
             api_key=SecretStr("test-key"),
             usage_id="test-llm",
         ),
-        tools=[Tool(name="TerminalTool")],
     )
     state = _make_state(agent)
     stored = _make_stored(state)
@@ -447,7 +428,6 @@ def test_supports_runtime_model_switch_defaults_false():
             api_key=SecretStr("test-key"),
             usage_id="test-llm",
         ),
-        tools=[Tool(name="TerminalTool")],
     )
     state = _make_state(agent)
     stored = _make_stored(state)
@@ -461,7 +441,6 @@ def test_conversation_info_stats_omit_per_call_metrics():
     """REST conversation info carries aggregates, not per-call metrics (#6741)."""
     agent = FixtureAgent(
         llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="test-llm"),
-        tools=[],
     )
     state = _make_state(agent)
     metrics = Metrics(model_name="gpt-4o")

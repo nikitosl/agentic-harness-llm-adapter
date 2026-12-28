@@ -12,7 +12,7 @@ under `/api/conversations/{runtime_conversation_id}/file/...`, where the path
 must resolve inside that conversation's workspace; the global routes accept
 any absolute path, so the session key is their only guard.
 
-Source: `openhands-agent-server/openhands/agent_server/file_router.py`, `openhands-agent-server/openhands/agent_server/runtime_router.py`, `openhands-agent-server/openhands/agent_server/_secret_redaction.py`, `openhands-sdk/openhands/sdk/git/utils.py`, `openhands-sdk/openhands/sdk/workspace/remote/remote_workspace_mixin.py`, `clients/typescript/src/client/file-client.ts`, `clients/typescript/src/workspace/remote-workspace.ts`
+Source: `openhands-agent-server/openhands/agent_server/file_router.py`, `openhands-agent-server/openhands/agent_server/runtime_router.py`, `openhands-agent-server/openhands/agent_server/_secret_redaction.py`, `openhands-sdk/openhands/sdk/git/utils.py`, `clients/typescript/src/client/file-client.ts`, `clients/typescript/src/workspace/remote-workspace.ts`
 
 Needs: `llm`, `git`, `node`
 
@@ -32,7 +32,7 @@ Routes: `GET /api/file/home`, `GET /api/file/search_subdirs`,
 - `F14.upload-download`: a multipart upload creates missing parent directories, a download returns byte-identical bytes as an `application/octet-stream` attachment named after the basename, and a second upload to the same path replaces the content.
 - `F14.upload-errors`: an upload without the `file` part or without `path` is 422, and a relative `path` is 400 `Path must be absolute`.
 - `F14.upload-onto-directory`: uploading onto an existing directory, or to a path whose parent is a file, is a client error (400), as `create_directory` answers for the same collisions.
-- `F14.upload-size`: the SDK's `RemoteWorkspace.file_upload` and the TypeScript `RemoteWorkspace.fileUpload` report the uploaded `file_size`, as `LocalWorkspace.file_upload` does; the upload response carries it as `{"success": true, "file_size": N}`.
+- `F14.upload-size`: the TypeScript `RemoteWorkspace.fileUpload` reports the uploaded `file_size`, as `LocalWorkspace.file_upload` does; the upload response carries it as `{"success": true, "file_size": N}`.
 - `F14.upload-atomic`: an overwrite that fails mid-write leaves the previous file intact; today the target is truncated before streaming and keeps a partial file.
 - `F14.download-errors`: downloading a missing file is 404 `File not found`, a directory 400 `Path is not a file`, a relative path 400.
 - `F14.mkdir`: `create_directory` creates missing parents, is idempotent and keeps existing contents, the new directory is listed by `search_subdirs`, and a path that is or runs through a file is 400.
@@ -56,7 +56,6 @@ Routes: `GET /api/file/home`, `GET /api/file/search_subdirs`,
 - `F14.scoped-path-guard`: scoped routes reject paths outside the workspace (another conversation's workspace, `..` traversal, a symlink escape, a sibling with the same prefix, a relative path) with 422 and write nothing, while the global route serves the same path.
 - `F14.scoped-conversation-errors`: a scoped route for an unknown conversation is 404 and does nothing; a malformed conversation id is 422.
 - `F14.scoped-trajectory-archive`: the scoped trajectory route serves only its own conversation (another or malformed id is 422), and the scoped archive packs the workspace, including the agent's file, but refuses a path outside it with 422.
-- `F14.sdk-workspace`: the SDK's `RemoteWorkspace.file_upload`/`file_download` round-trip bytes through the global routes and, with `runtime_conversation_id`, through the scoped routes; a scoped upload outside the workspace returns `success=False` with the 422 and writes nothing. `working_dir` accepts a `str` or a `pathlib.Path` (stored as a string).
 - `F14.restart`: after a restart, uploaded files, the scoped download and the trajectory are still served.
 
 ## How to get to it (agent POV)
@@ -74,11 +73,6 @@ Routes: `GET /api/file/home`, `GET /api/file/search_subdirs`,
 - REST, discovery (global only, there is no scoped variant):
   `GET /api/file/home?include_hidden=...` and
   `GET /api/file/search_subdirs?path=...&limit=...&page_id=...&include_hidden=...`.
-- SDK: `RemoteWorkspace.file_upload()` / `file_download()` (and the async
-  `AsyncRemoteWorkspace` versions) call `/api/file/upload|download`, or the
-  scoped routes when the workspace has `runtime_conversation_id`. Driven by
-  `F14.sdk-workspace` (an `exec` program, both scopes) and `F14.upload-size`
-  (the upload result's `file_size`, against `LocalWorkspace.file_upload`).
 - TypeScript client: `FileClient.uploadFile`, `uploadTextFile`, `downloadFile`,
   `downloadTextFile`, `downloadTrajectory`, `downloadArchive` (a `Blob`)
   and `downloadArchiveBuffer` (an `ArrayBuffer`) with `{format, baseRef,
@@ -206,32 +200,21 @@ Preconditions:
   not a directory`; neither touches what is already there.
 - **Upload size in the consumers' result (`F14.upload-size`).**
   The same 70 kB blob through `LocalWorkspace.file_upload` (the contract the
-  remote workspaces mirror), the SDK's `RemoteWorkspace.file_upload` and the
-  TypeScript client's `RemoteWorkspace.fileUpload`; each program checks the
-  upload landed byte for byte and writes the `file_size` it got.
+  remote workspace mirrors) and the TypeScript client's
+  `RemoteWorkspace.fileUpload`; each program checks the upload landed byte
+  for byte, and the TypeScript one writes the `file_size` it got.
   ```sh
   cat > "$F/sdk_size.py" <<'PY'
-  import os
   import sys
   from pathlib import Path
 
   from openhands.sdk.workspace import LocalWorkspace
-  from openhands.sdk.workspace.remote.base import RemoteWorkspace
 
   fixtures = Path(sys.argv[1])
   blob = (fixtures / "blob.bin").read_bytes()
   local = LocalWorkspace(working_dir=str(fixtures))
   done = local.file_upload(fixtures / "blob.bin", fixtures / "size" / "local.bin")
   assert done.success and done.file_size == len(blob), done
-  remote = RemoteWorkspace(
-      host=os.environ["AGENT_SERVER_URL"],
-      api_key=os.environ["SESSION_API_KEY"],
-      working_dir=str(fixtures),
-  )
-  target = fixtures / "size" / "sdk.bin"
-  up = remote.file_upload(fixtures / "blob.bin", target)
-  assert up.success and up.error is None and target.read_bytes() == blob, up
-  (fixtures / "sdk-size.txt").write_text(str(up.file_size))
   print("SDK_UPLOAD_OK")
   PY
   cat > "$F/ts_size.mjs" <<'JS'
@@ -254,12 +237,11 @@ Preconditions:
   control-agent-server exec --expect-output TS_UPLOAD_OK --save F14.upload-size/ts -- node "$F/ts_size.mjs" "$F"
   control-agent-server api POST /api/file/upload --query path="$F/size/rest.bin" --file file="$F/blob.bin" --expect 200 \
     --check success eq true --check file_size eq 70000 --save F14.upload-size/rest
-  control-agent-server assert --value "$(cat "$F/sdk-size.txt")" --check . eq 70000
   control-agent-server assert --value "$(cat "$F/ts-size.txt")" --check . eq 70000
   ```
   Expected: every upload lands intact, the server answers
-  `{"success": true, "file_size": 70000}` (the bytes it wrote), and both
-  remote workspaces copy that `file_size` into their result, as
+  `{"success": true, "file_size": 70000}` (the bytes it wrote), and the
+  TypeScript remote workspace copies that `file_size` into its result, as
   `LocalWorkspace` reports it (the TypeScript `write_file` tool then says
   `Successfully wrote 70000 bytes`).
 - **Failed overwrite (`F14.upload-atomic`), known bug.** A second server
@@ -768,49 +750,6 @@ Preconditions:
   is against the empty tree and lists the agent's `qa-f14-agent.txt` as a new
   file; the `tar.gz` holds it and the uploaded blob. Archiving the fixture
   repo or another workspace through this scope is 422.
-- **SDK workspace (`F14.sdk-workspace`).** `RemoteWorkspace.file_upload` and
-  `file_download`, first on the host (`/api/file/...`), then scoped to `CID`
-  (`runtime_conversation_id`, `/api/conversations/{id}/file/...`). The plain
-  workspace is built with a `pathlib.Path` `working_dir`, the scoped one with
-  a string.
-  ```sh
-  cat > "$F/sdk_files.py" <<'PY'
-  import os
-  import sys
-  from pathlib import Path
-  from uuid import UUID
-
-  from openhands.sdk.workspace.remote.base import RemoteWorkspace
-
-  fixtures, ws, cid = Path(sys.argv[1]), Path(sys.argv[2]), UUID(sys.argv[3])
-  host, key = os.environ["AGENT_SERVER_URL"], os.environ["SESSION_API_KEY"]
-  blob = (fixtures / "blob.bin").read_bytes()
-  plain = RemoteWorkspace(host=host, api_key=key, working_dir=fixtures)  # a pathlib.Path
-  assert plain.working_dir == str(fixtures), plain.working_dir
-  scoped = RemoteWorkspace(host=host, api_key=key, working_dir=str(ws), runtime_conversation_id=cid)
-  for name, w, remote in (
-      ("plain", plain, fixtures / "sdk" / "blob.bin"),
-      ("scoped", scoped, ws / "qa-f14-sdk" / "blob.bin"),
-  ):
-      up = w.file_upload(fixtures / "blob.bin", remote)
-      assert up.success and up.error is None, (name, up)
-      assert remote.read_bytes() == blob, name
-      local = fixtures / f"sdk-{name}.out"
-      down = w.file_download(remote, local)
-      assert down.success and down.file_size == len(blob), (name, down)
-      assert local.read_bytes() == blob, name
-  refused = scoped.file_upload(fixtures / "v2.txt", fixtures / "sdk-outside.txt")
-  assert not refused.success and "422" in (refused.error or ""), refused
-  assert not (fixtures / "sdk-outside.txt").exists()
-  print("SDK_FILES_OK")
-  PY
-  control-agent-server exec --expect-output SDK_FILES_OK --save F14.sdk-workspace/program -- .venv/bin/python "$F/sdk_files.py" "$F" "$WS" "$CID"
-  ```
-  Both workspaces upload the blob (the file on disk matches) and download it
-  back byte for byte (the `Path` `working_dir` is stored as its string); the
-  scoped workspace's upload outside `WS` returns
-  `success=False` with the 422 in `error` (the SDK swallows HTTP errors into
-  the result) and writes nothing.
 - **Restart (`F14.restart`).** Restart the server and read everything back.
 
   Requires: `F14.trajectory`
@@ -861,8 +800,8 @@ Preconditions:
 
 - The upload destination is the `path` query parameter, not a form field, and
   the multipart field must be named `file`. The response is
-  `{"success": true, "file_size": N}`, the bytes written; the SDK and
-  TypeScript consumers report that `file_size` (`F14.upload-size`).
+  `{"success": true, "file_size": N}`, the bytes written; the
+  TypeScript consumer reports that `file_size` (`F14.upload-size`).
 - Upload truncates the target before streaming, so a failed upload can leave
   a partial file; it is not atomic (`F14.upload-atomic`). That recipe lowers
   the second server's `RLIMIT_FSIZE` with `prlimit` (util-linux, Linux only);

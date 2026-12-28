@@ -1,7 +1,6 @@
 """Tests for conversation_router.py endpoints."""
 
-import time
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,7 +16,6 @@ from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.dependencies import get_conversation_service
 from openhands.agent_server.event_service import EventService
 from openhands.agent_server.exceptions import (
-    CondensationUnavailable,
     ConversationAlreadyRunning,
     GoalAlreadyRunning,
     ServiceInactive,
@@ -33,21 +31,16 @@ from openhands.agent_server.models import (
     StartConversationRequest,
 )
 from openhands.agent_server.utils import utc_now
-from openhands.sdk import LLM, TextContent, Tool
+from openhands.sdk import LLM, TextContent
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.launch import LaunchRuntime, LaunchStores, finalize
-from openhands.sdk.llm import llm_profile_store
-from openhands.sdk.llm.llm_profile_store import LLMProfileStore
-from openhands.sdk.llm.router import MultimodalRouter
 from openhands.sdk.marketplace.registry import (
     PluginNotFoundError,
     PluginResolutionError,
 )
-from openhands.sdk.mcp.exceptions import MCPServerStartError
 from openhands.sdk.plugin import PluginFetchError
-from openhands.sdk.security.llm_analyzer import LLMSecurityAnalyzer
 from openhands.sdk.settings import AGENT_SETTINGS_SCHEMA_VERSION
 from openhands.sdk.workspace import LocalWorkspace
 from tests.agent_server.conftest import client_context, install_test_context
@@ -60,7 +53,7 @@ def client():
     app = FastAPI()
     add_domain_error_handler(app)
     app.include_router(conversation_router, prefix="/api")
-    # switch_llm reads the server context's config to get the optional cipher;
+    # Routes read the server context's config to get the optional cipher;
     # install a no-cipher one.
     install_test_context(
         app, Config(static_files_path=None, session_api_keys=[], secret_key=None)
@@ -87,7 +80,6 @@ def sample_conversation_info():
                 api_key=SecretStr("test-key"),
                 usage_id="test-llm",
             ),
-            tools=[Tool(name="TerminalTool")],
         ),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.IDLE,
@@ -112,12 +104,6 @@ def mock_event_service():
 
 
 @pytest.fixture
-def llm_security_analyzer():
-    """Create an LLMSecurityAnalyzer for testing."""
-    return LLMSecurityAnalyzer()
-
-
-@pytest.fixture
 def sample_start_conversation_request():
     """Create a sample StartConversationRequest for testing."""
     return StartConversationRequest(
@@ -127,7 +113,6 @@ def sample_start_conversation_request():
                 api_key=SecretStr("test-key"),
                 usage_id="test-llm",
             ),
-            tools=[Tool(name="TerminalTool")],
         ),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         initial_message=SendMessageRequest(
@@ -564,13 +549,8 @@ def test_start_conversation_new(
         # Create request data with proper serialization
         request_data = {
             "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
             "initial_message": {
@@ -605,9 +585,8 @@ def test_start_conversation_merges_observability_headers(
     try:
         request_data = {
             "agent": {
-                "kind": "Agent",
-                "llm": {"model": "gpt-4o", "api_key": "test-key"},
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
             "observability_metadata": {"caller": "body"},
@@ -652,9 +631,8 @@ def test_start_conversation_body_observability_overrides_headers(
     try:
         request_data = {
             "agent": {
-                "kind": "Agent",
-                "llm": {"model": "gpt-4o", "api_key": "test-key"},
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
             "observability_span_name": "body.span",
@@ -697,13 +675,8 @@ def test_start_conversation_existing(
         # Create request data with proper serialization
         request_data = {
             "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
         }
@@ -724,121 +697,7 @@ def _launched_agent(request: StartConversationRequest) -> AgentBase:
     def no_stores() -> LaunchStores:
         raise AssertionError("an agent_settings launch reads no store")
 
-    return finalize(
-        launch_source(request, no_stores, None), LaunchRuntime(browser_available=True)
-    ).agent
-
-
-def test_start_conversation_accepts_openhands_agent_settings(
-    client, mock_conversation_service
-):
-    now = utc_now()
-    info = ConversationInfo(
-        id=uuid4(),
-        agent=FixtureAgent(
-            llm=LLM(model="settings-model", usage_id="test-llm"), tools=[]
-        ),
-        workspace=LocalWorkspace(working_dir="/tmp/test"),
-        execution_status=ConversationExecutionStatus.IDLE,
-        title="Settings Conversation",
-        created_at=now,
-        updated_at=now,
-    )
-    mock_conversation_service.start_conversation.return_value = (info, True)
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            "/api/conversations",
-            json={
-                "agent_settings": {
-                    "schema_version": 1,
-                    "agent_kind": "llm",
-                    "llm": {"model": "settings-model", "usage_id": "test-llm"},
-                    "tools": [],
-                    "verification": {
-                        "confirmation_mode": True,
-                        "security_analyzer": "llm",
-                    },
-                },
-                "workspace": {"working_dir": "/tmp/test"},
-            },
-        )
-
-        assert response.status_code == 201
-        request = mock_conversation_service.start_conversation.call_args.args[0]
-        assert request.agent is None
-        assert (
-            request.model_dump(mode="json")["agent_settings"] == request.agent_settings
-        )
-        agent = _launched_agent(request)
-        assert agent.kind == "Agent"
-        assert agent.llm.model == "settings-model"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_start_conversation_agent_settings_uses_sdk_default_tools(
-    client, mock_conversation_service, monkeypatch, tmp_path
-):
-    profile_dir = tmp_path / "profiles"
-    profile_dir.mkdir()
-    monkeypatch.setattr(llm_profile_store, "_DEFAULT_PROFILE_DIR", profile_dir)
-    LLMProfileStore(base_dir=profile_dir).save(
-        "fast", LLM(model="fast-model", usage_id="fast")
-    )
-
-    now = utc_now()
-    info = ConversationInfo(
-        id=uuid4(),
-        agent=FixtureAgent(
-            llm=LLM(model="settings-model", usage_id="test-llm"), tools=[]
-        ),
-        workspace=LocalWorkspace(working_dir="/tmp/test"),
-        execution_status=ConversationExecutionStatus.IDLE,
-        title="Settings Conversation",
-        created_at=now,
-        updated_at=now,
-    )
-    mock_conversation_service.start_conversation.return_value = (info, True)
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            "/api/conversations",
-            json={
-                "agent_settings": {
-                    "schema_version": 1,
-                    "agent_kind": "llm",
-                    "llm": {"model": "settings-model", "usage_id": "test-llm"},
-                    "enable_switch_llm_tool": True,
-                    "tools": [
-                        {"name": "terminal", "params": {}},
-                        {"name": "file_editor", "params": {}},
-                        {"name": "task_tracker", "params": {}},
-                        {"name": "browser_tool_set", "params": {}},
-                    ],
-                },
-                "workspace": {"working_dir": "/tmp/test"},
-            },
-        )
-
-        assert response.status_code == 201
-        request = mock_conversation_service.start_conversation.call_args.args[0]
-        agent = _launched_agent(request)
-        assert "SwitchLLMTool" in agent.include_default_tools
-        assert {tool.name for tool in agent.tools} == {
-            "terminal",
-            "file_editor",
-            "task_tracker",
-            "browser_tool_set",
-        }
-    finally:
-        client.app.dependency_overrides.clear()
+    return finalize(launch_source(request, no_stores, None), LaunchRuntime()).agent
 
 
 def test_start_conversation_accepts_acp_agent(client, mock_conversation_service):
@@ -961,7 +820,7 @@ def test_start_conversation_agent_takes_precedence_over_agent_settings(
     now = utc_now()
     info = ConversationInfo(
         id=uuid4(),
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir="/tmp/test"),
         execution_status=ConversationExecutionStatus.IDLE,
         created_at=now,
@@ -976,10 +835,7 @@ def test_start_conversation_agent_takes_precedence_over_agent_settings(
         response = client.post(
             "/api/conversations",
             json={
-                "agent": {
-                    "llm": {"model": "gpt-4o", "usage_id": "test-llm"},
-                    "tools": [],
-                },
+                "agent": {"kind": "ACPAgent", "acp_command": ["echo", "test"]},
                 "agent_settings": {"agent_kind": "invalid"},
                 "workspace": {"working_dir": "/tmp/test"},
             },
@@ -987,7 +843,7 @@ def test_start_conversation_agent_takes_precedence_over_agent_settings(
 
         assert response.status_code == 201
         request = mock_conversation_service.start_conversation.call_args.args[0]
-        assert request.agent.kind == "Agent"
+        assert request.agent.kind == "ACPAgent"
     finally:
         client.app.dependency_overrides.clear()
 
@@ -1045,9 +901,8 @@ def test_start_conversation_non_object_secret_is_422(
     try:
         request = {
             "agent": {
-                "kind": "Agent",
-                "llm": {"model": "gpt-4o", "api_key": "k", "usage_id": "test-llm"},
-                "tools": [],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
             "secrets": {"PLAIN": value},
@@ -1105,13 +960,8 @@ def test_start_conversation_minimal_request(
         # Create minimal valid request
         minimal_request = {
             "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
         }
@@ -1121,41 +971,6 @@ def test_start_conversation_minimal_request(
         assert response.status_code == 201
         data = response.json()
         assert data["id"] == str(sample_conversation_info.id)
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_start_conversation_legacy_request_without_agent_kind(
-    client, mock_conversation_service, sample_conversation_info
-):
-    """v1 conversation creation should preserve the pre-ACP agent shape."""
-
-    mock_conversation_service.start_conversation.return_value = (
-        sample_conversation_info,
-        True,
-    )
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        request_data = {
-            "agent": {
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
-            },
-            "workspace": {"working_dir": "/tmp/test"},
-        }
-
-        response = client.post("/api/conversations", json=request_data)
-
-        assert response.status_code == 201
-        mock_conversation_service.start_conversation.assert_called_once()
     finally:
         client.app.dependency_overrides.clear()
 
@@ -1764,155 +1579,6 @@ def test_run_conversation_other_error(
         client.app.dependency_overrides.clear()
 
 
-def test_add_conversation_mcp_servers_success(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.add_mcp_servers.return_value = None
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/mcp",
-            json={"mcp_servers": {"docs": {"command": "true"}}},
-        )
-
-        assert response.status_code == 200
-        assert response.json()["success"] is True
-        mock_event_service.add_mcp_servers.assert_called_once()
-        servers = mock_event_service.add_mcp_servers.call_args.args[0]
-        assert set(servers) == {"docs"}
-        assert servers["docs"].command == "true"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_mcp_servers_not_found(
-    client, mock_conversation_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = None
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/mcp",
-            json={"mcp_servers": {"docs": {"command": "true"}}},
-        )
-
-        assert response.status_code == 404
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_mcp_servers_decrypts_oauth_state(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    from base64 import urlsafe_b64encode
-
-    from openhands.sdk.utils.cipher import Cipher
-
-    secret_key = urlsafe_b64encode(b"m" * 32).decode("ascii")
-    cipher = Cipher(secret_key)
-    encrypted_access_token = cipher.encrypt(SecretStr("linear-access-token"))
-    assert encrypted_access_token is not None
-    install_test_context(
-        client.app,
-        Config(
-            static_files_path=None,
-            session_api_keys=[],
-            secret_key=SecretStr(secret_key),
-        ),
-    )
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.add_mcp_servers.return_value = None
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/mcp",
-            json={
-                "mcp_servers": {
-                    "linear": {
-                        "transport": "http",
-                        "url": "https://mcp.linear.app/mcp",
-                        "auth": {
-                            "strategy": "oauth2",
-                            "state": {
-                                "tokens": {"access_token": encrypted_access_token}
-                            },
-                        },
-                    }
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        servers = mock_event_service.add_mcp_servers.call_args.args[0]
-        auth = servers["linear"].auth
-        assert auth is not None
-        state = auth.state
-        assert state is not None
-        tokens = state.tokens
-        assert tokens is not None
-        access_token = tokens.access_token
-        assert access_token is not None
-        assert access_token.get_secret_value() == "linear-access-token"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_mcp_servers_invalid(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.add_mcp_servers.side_effect = ValueError("legacy protocol")
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/mcp",
-            json={"mcp_servers": {"old": {"command": "true"}}},
-        )
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == "legacy protocol"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_mcp_servers_start_failure_is_invalid(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.add_mcp_servers.side_effect = MCPServerStartError(
-        "dies", "Could not start MCP server dies: Connection closed"
-    )
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/mcp",
-            json={"mcp_servers": {"dies": {"command": "true"}}},
-        )
-
-        assert response.status_code == 400
-        assert response.json()["detail"] == (
-            "Could not start MCP server dies: Connection closed"
-        )
-    finally:
-        client.app.dependency_overrides.clear()
-
-
 def test_update_conversation_secrets_success(
     client, mock_conversation_service, mock_event_service, sample_conversation_id
 ):
@@ -1971,70 +1637,6 @@ def test_update_conversation_secrets_not_found(
 
         response = client.post(
             f"/api/conversations/{sample_conversation_id}/secrets", json=request_data
-        )
-
-        assert response.status_code == 404
-
-        # Verify service was called
-        mock_conversation_service.get_event_service.assert_called_once_with(
-            sample_conversation_id
-        )
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_set_conversation_confirmation_policy_success(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """Test set_conversation_confirmation_policy endpoint with successful update."""
-
-    # Mock the service responses
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.set_confirmation_policy.return_value = None
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        request_data = {"policy": {"kind": "NeverConfirm"}}
-
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/confirmation_policy",
-            json=request_data,
-        )
-
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is True
-
-        # Verify services were called
-        mock_conversation_service.get_event_service.assert_called_once_with(
-            sample_conversation_id
-        )
-        mock_event_service.set_confirmation_policy.assert_called_once()
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_set_conversation_confirmation_policy_not_found(
-    client, mock_conversation_service, sample_conversation_id
-):
-    """Test set_conversation_confirmation_policy endpoint when conversation is not found."""  # noqa: E501
-
-    # Mock the service response - conversation not found
-    mock_conversation_service.get_event_service.return_value = None
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        request_data = {"policy": {"kind": "NeverConfirm"}}
-
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/confirmation_policy",
-            json=request_data,
         )
 
         assert response.status_code == 404
@@ -2165,114 +1767,6 @@ def test_generate_title_endpoint_removed_from_openapi(client):
     )
 
 
-def test_start_conversation_with_tool_module_qualnames(
-    client, mock_conversation_service, sample_conversation_info
-):
-    """Test start_conversation endpoint with tool_module_qualnames field."""
-
-    # Mock the service response
-    mock_conversation_service.start_conversation.return_value = (
-        sample_conversation_info,
-        True,
-    )
-
-    # Override the dependency
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        request_data = {
-            "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [
-                    {"name": "glob"},
-                    {"name": "grep"},
-                    {"name": "planning_file_editor"},
-                ],
-            },
-            "workspace": {"working_dir": "/tmp/test"},
-            "tool_module_qualnames": {
-                "glob": "openhands.tools.glob.definition",
-                "grep": "openhands.tools.grep.definition",
-                "planning_file_editor": (
-                    "openhands.tools.planning_file_editor.definition"
-                ),
-            },
-        }
-
-        response = client.post("/api/conversations", json=request_data)
-
-        assert response.status_code == 201
-        data = response.json()
-        assert data["id"] == str(sample_conversation_info.id)
-
-        # Verify service was called
-        mock_conversation_service.start_conversation.assert_called_once()
-        call_args = mock_conversation_service.start_conversation.call_args
-        request_arg = call_args[0][0]
-        assert hasattr(request_arg, "tool_module_qualnames")
-        assert request_arg.tool_module_qualnames == {
-            "glob": "openhands.tools.glob.definition",
-            "grep": "openhands.tools.grep.definition",
-            "planning_file_editor": ("openhands.tools.planning_file_editor.definition"),
-        }
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_start_conversation_without_tool_module_qualnames(
-    client, mock_conversation_service, sample_conversation_info
-):
-    """Test start_conversation endpoint without tool_module_qualnames field."""
-
-    # Mock the service response
-    mock_conversation_service.start_conversation.return_value = (
-        sample_conversation_info,
-        True,
-    )
-
-    # Override the dependency
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        request_data = {
-            "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
-            },
-            "workspace": {"working_dir": "/tmp/test"},
-        }
-
-        response = client.post("/api/conversations", json=request_data)
-
-        assert response.status_code == 201
-        data = response.json()
-        assert data["id"] == str(sample_conversation_info.id)
-
-        # Verify service was called
-        mock_conversation_service.start_conversation.assert_called_once()
-        call_args = mock_conversation_service.start_conversation.call_args
-        request_arg = call_args[0][0]
-        assert hasattr(request_arg, "tool_module_qualnames")
-        # Should default to empty dict
-        assert request_arg.tool_module_qualnames == {}
-    finally:
-        client.app.dependency_overrides.clear()
-
-
 def test_start_conversation_autotitle_defaults_to_true(
     client, mock_conversation_service, sample_conversation_info
 ):
@@ -2288,13 +1782,8 @@ def test_start_conversation_autotitle_defaults_to_true(
     try:
         request_data = {
             "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
         }
@@ -2323,13 +1812,8 @@ def test_start_conversation_autotitle_false(
     try:
         request_data = {
             "agent": {
-                "kind": "Agent",
-                "llm": {
-                    "model": "gpt-4o",
-                    "api_key": "test-key",
-                    "usage_id": "test-llm",
-                },
-                "tools": [{"name": "TerminalTool"}],
+                "kind": "ACPAgent",
+                "acp_command": ["echo", "test"],
             },
             "workspace": {"working_dir": "/tmp/test"},
             "autotitle": False,
@@ -2342,95 +1826,6 @@ def test_start_conversation_autotitle_false(
         assert request_arg.autotitle is False
     finally:
         client.app.dependency_overrides.clear()
-
-
-def test_set_conversation_security_analyzer_success(
-    client,
-    sample_conversation_id,
-    mock_conversation_service,
-    mock_event_service,
-    llm_security_analyzer,
-):
-    """Test successful setting of security analyzer via API endpoint."""
-    # Setup mocks
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.set_security_analyzer.return_value = None
-
-    # Override dependency
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    # Make request
-    response = client.post(
-        f"/api/conversations/{sample_conversation_id}/security_analyzer",
-        json={"security_analyzer": llm_security_analyzer.model_dump()},
-    )
-
-    # Verify response
-    assert response.status_code == 200
-    assert response.json() == {"success": True}
-
-    # Verify service calls
-    mock_conversation_service.get_event_service.assert_called_once_with(
-        sample_conversation_id
-    )
-    mock_event_service.set_security_analyzer.assert_called_once()
-
-
-def test_set_conversation_security_analyzer_with_none(
-    client, sample_conversation_id, mock_conversation_service, mock_event_service
-):
-    """Test setting security analyzer to None via API endpoint."""
-    # Setup mocks
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.set_security_analyzer.return_value = None
-
-    # Override dependency
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    # Make request with None analyzer
-    response = client.post(
-        f"/api/conversations/{sample_conversation_id}/security_analyzer",
-        json={"security_analyzer": None},
-    )
-
-    # Verify response
-    assert response.status_code == 200
-    assert response.json() == {"success": True}
-
-    # Verify service calls
-    mock_conversation_service.get_event_service.assert_called_once_with(
-        sample_conversation_id
-    )
-    mock_event_service.set_security_analyzer.assert_called_once_with(None)
-
-
-def test_security_analyzer_endpoint_with_malformed_analyzer_data(
-    client, sample_conversation_id, mock_conversation_service, mock_event_service
-):
-    """Test endpoint behavior with malformed security analyzer data."""
-    # Setup mocks
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.set_security_analyzer.return_value = None
-
-    # Override dependency
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    # Test with invalid analyzer type (should be rejected)
-    response = client.post(
-        f"/api/conversations/{sample_conversation_id}/security_analyzer",
-        json={"security_analyzer": {"kind": "InvalidAnalyzerType"}},
-    )
-
-    # Should return validation error for unknown analyzer type
-    assert response.status_code == 422
-    response_data = response.json()
-    assert "detail" in response_data
 
 
 def test_update_secrets_with_string_values(
@@ -2521,117 +1916,6 @@ def test_update_secrets_with_mixed_formats(
         assert "STATIC_SECRET" in secrets_dict
         assert "LOOKUP_SECRET" in secrets_dict
 
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-# --- switch_profile endpoint tests ---
-
-
-def test_switch_conversation_profile_success(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """Test switch_conversation_profile endpoint with a valid profile."""
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_profile",
-            json={"profile_name": "gpt"},
-        )
-
-        assert response.status_code == 200
-        assert response.json()["success"] is True
-
-        mock_conversation_service.get_event_service.assert_called_once_with(
-            sample_conversation_id
-        )
-        mock_event_service.get_conversation.assert_called_once()
-        mock_conversation.switch_profile.assert_called_once_with("gpt")
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_profile_not_found(
-    client, mock_conversation_service, sample_conversation_id
-):
-    """Test switch_conversation_profile endpoint when conversation is not found."""
-    mock_conversation_service.get_event_service.return_value = None
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_profile",
-            json={"profile_name": "gpt"},
-        )
-
-        assert response.status_code == 404
-        mock_conversation_service.get_event_service.assert_called_once_with(
-            sample_conversation_id
-        )
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_profile_nonexistent_profile(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """Test switch_conversation_profile when the profile does not exist on disk."""
-    mock_conversation = MagicMock()
-    mock_conversation.switch_profile.side_effect = FileNotFoundError(
-        "Profile 'missing' not found"
-    )
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_profile",
-            json={"profile_name": "missing"},
-        )
-
-        assert response.status_code == 404
-        assert "missing" in response.json()["detail"]
-        mock_conversation.switch_profile.assert_called_once_with("missing")
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_profile_corrupted_profile(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """Test switch_conversation_profile when the profile is corrupted or invalid."""
-    mock_conversation = MagicMock()
-    mock_conversation.switch_profile.side_effect = ValueError("Invalid profile format")
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_profile",
-            json={"profile_name": "corrupted"},
-        )
-
-        assert response.status_code == 400
-        assert "Invalid profile format" in response.json()["detail"]
-        mock_conversation.switch_profile.assert_called_once_with("corrupted")
     finally:
         client.app.dependency_overrides.clear()
 
@@ -2787,623 +2071,6 @@ def test_load_conversation_plugin_inactive_service_returns_400(
         assert "inactive_service" in response.json()["detail"]
     finally:
         client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_success(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """The /switch_llm endpoint forwards the inline LLM to switch_llm,
-    bypassing the profile store (#3017).
-    """
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    llm_payload = {
-        "model": "openai/gpt-4o",
-        "api_key": "sk-test",
-        "usage_id": "caller-supplied-id",
-    }
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={"llm": llm_payload},
-        )
-
-        assert response.status_code == 200
-        mock_conversation.switch_llm.assert_called_once()
-        forwarded_llm = mock_conversation.switch_llm.call_args.args[0]
-        assert isinstance(forwarded_llm, LLM)
-        assert forwarded_llm.model == "openai/gpt-4o"
-        assert forwarded_llm.usage_id == "caller-supplied-id"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_decrypts_encrypted_api_key(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """When the server has a cipher and the client posts an encrypted api_key
-    (the natural FE flow: GET profile with X-Expose-Secrets: encrypted, then
-    forward into switch_llm), the router decrypts before applying. Regression
-    for #3164.
-    """
-    from base64 import urlsafe_b64encode
-
-    from openhands.sdk.utils.cipher import Cipher
-
-    secret_key = urlsafe_b64encode(b"a" * 32).decode("ascii")
-    cipher = Cipher(secret_key)
-    encrypted_api_key = cipher.encrypt(SecretStr("plaintext-api-key"))
-    assert encrypted_api_key is not None
-
-    # Install a cipher-enabled config on the test app for this test.
-    install_test_context(
-        client.app,
-        Config(
-            static_files_path=None,
-            session_api_keys=[],
-            secret_key=SecretStr(secret_key),
-        ),
-    )
-
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openai/gpt-4o",
-                    "api_key": encrypted_api_key,
-                    "usage_id": "caller-supplied-id",
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        forwarded_llm = mock_conversation.switch_llm.call_args.args[0]
-        assert isinstance(forwarded_llm, LLM)
-        assert isinstance(forwarded_llm.api_key, SecretStr)
-        assert forwarded_llm.api_key.get_secret_value() == "plaintext-api-key"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_plaintext_with_cipher_passes_through(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """A plaintext api_key must pass through untouched even when the server
-    has a cipher configured (no Fernet prefix → no decrypt attempted).
-    Regression guard for #3164: backward-compat for app-servers that supply
-    plaintext keys.
-    """
-    from base64 import urlsafe_b64encode
-
-    secret_key = urlsafe_b64encode(b"a" * 32).decode("ascii")
-    install_test_context(
-        client.app,
-        Config(
-            static_files_path=None,
-            session_api_keys=[],
-            secret_key=SecretStr(secret_key),
-        ),
-    )
-
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openai/gpt-4o",
-                    "api_key": "sk-plaintext",
-                    "usage_id": "caller-supplied-id",
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        forwarded_llm = mock_conversation.switch_llm.call_args.args[0]
-        assert isinstance(forwarded_llm.api_key, SecretStr)
-        assert forwarded_llm.api_key.get_secret_value() == "sk-plaintext"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_acp_agent_returns_400(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """A refused switch_llm (an ACP conversation, #4158) is a 400, not a 500."""
-    mock_conversation = MagicMock()
-    mock_conversation.switch_llm.side_effect = ValueError(
-        "switch_llm and switch_profile are not supported for ACP conversations; "
-        "use switch_acp_model instead."
-    )
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openai/gpt-4o",
-                    "api_key": "sk-test",
-                    "usage_id": "x",
-                }
-            },
-        )
-
-        assert response.status_code == 400
-        assert "switch_acp_model" in response.json()["detail"]
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_not_found(
-    client, mock_conversation_service, sample_conversation_id
-):
-    """The /switch_llm endpoint returns 404 when the conversation is missing."""
-    mock_conversation_service.get_event_service.return_value = None
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openai/gpt-4o",
-                    "api_key": "sk-test",
-                    "usage_id": "x",
-                }
-            },
-        )
-
-        assert response.status_code == 404
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_resolves_provider_connection(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """A provider_connection_id is resolved into the connection's api_key /
-    base_url before the LLM is installed — regression for OpenHands/OpenHands#17206
-    (switching to a linked OpenRouter profile lost credentials)."""
-    # The server's own connection store; its profile store resolves from it.
-    client_context(client).stores.provider_connections.create(
-        _provider_connection("or-conn", api_key="or-secret", base_url=None),
-        cipher=None,
-    )
-
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openrouter/z-ai/glm-5.3-flash",
-                    "provider_connection_id": "or-conn",
-                    "usage_id": "caller-supplied-id",
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        mock_conversation.switch_llm.assert_called_once()
-        forwarded = mock_conversation.switch_llm.call_args.args[0]
-        assert isinstance(forwarded, LLM)
-        assert forwarded.provider_connection_id == "or-conn"
-        assert isinstance(forwarded.api_key, SecretStr)
-        assert forwarded.api_key.get_secret_value() == "or-secret"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_resolves_encrypted_provider_connection(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """Encrypted-at-rest provider credentials are decrypted with the server's
-    cipher before the LLM is installed."""
-    from base64 import urlsafe_b64encode
-
-    from openhands.sdk.utils.cipher import Cipher
-
-    secret_key = urlsafe_b64encode(b"a" * 32).decode("ascii")
-    cipher = Cipher(secret_key)
-    context = install_test_context(
-        client.app,
-        Config(
-            static_files_path=None,
-            session_api_keys=[],
-            secret_key=SecretStr(secret_key),
-        ),
-    )
-
-    # The server's own connection store; its profile store resolves from it.
-    context.stores.provider_connections.create(
-        _provider_connection(
-            "or-conn",
-            api_key="plaintext-or-secret",
-            base_url="https://openrouter.ai/api/v1",
-        ),
-        cipher=cipher,
-    )
-
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openrouter/z-ai/glm-5.3-flash",
-                    "provider_connection_id": "or-conn",
-                    "usage_id": "caller-supplied-id",
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        forwarded = mock_conversation.switch_llm.call_args.args[0]
-        assert isinstance(forwarded.api_key, SecretStr)
-        assert forwarded.api_key.get_secret_value() == "plaintext-or-secret"
-        assert forwarded.base_url == "https://openrouter.ai/api/v1"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_inline_key_without_provider_connection(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """An inline api_key with no provider_connection_id is applied unchanged
-    (byte-identical old path)."""
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openai/gpt-4o",
-                    "api_key": "sk-test",
-                    "usage_id": "caller-supplied-id",
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        forwarded = mock_conversation.switch_llm.call_args.args[0]
-        assert forwarded.api_key.get_secret_value() == "sk-test"
-        assert forwarded.provider_connection_id is None
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_switch_conversation_llm_missing_provider_connection_rejects_before_switch(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    """A dangling provider_connection_id (and no inline key) surfaces 422 before
-    the working LLM is replaced."""
-    # The server's connection store is empty: nothing named ``ghost-conn``.
-    mock_conversation = MagicMock()
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/switch_llm",
-            json={
-                "llm": {
-                    "model": "openrouter/z-ai/glm-5.3-flash",
-                    "provider_connection_id": "ghost-conn",
-                    "usage_id": "caller-supplied-id",
-                }
-            },
-        )
-
-        assert response.status_code == 422
-        assert "ghost-conn" in response.json()["detail"]
-        mock_conversation.switch_llm.assert_not_called()
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-# --- model_router endpoint tests ---
-
-
-def _server_test_router() -> MultimodalRouter:
-    return MultimodalRouter(
-        llms_for_routing={
-            MultimodalRouter.PRIMARY_MODEL_KEY: LLM(model="primary-model"),
-            MultimodalRouter.SECONDARY_MODEL_KEY: LLM(model="secondary-model"),
-        }
-    ).with_manual_route(MultimodalRouter.SECONDARY_MODEL_KEY)
-
-
-def test_get_conversation_model_router_status(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation = MagicMock()
-    mock_conversation.agent = FixtureAgent(llm=_server_test_router(), tools=[])
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.get(
-            f"/api/conversations/{sample_conversation_id}/model_router"
-        )
-
-        assert response.status_code == 200
-        assert response.json() == {
-            "enabled": True,
-            "selection": {
-                "mode": "manual",
-                "manual_route_name": "secondary",
-            },
-            "last_route_name": None,
-            "routes": [
-                {"name": "primary", "model": "primary-model", "label": "primary"},
-                {"name": "secondary", "model": "secondary-model", "label": "secondary"},
-            ],
-        }
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_update_conversation_model_router_manual_selection(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation = MagicMock()
-    mock_conversation.agent = FixtureAgent(llm=_server_test_router(), tools=[])
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.patch(
-            f"/api/conversations/{sample_conversation_id}/model_router",
-            json={
-                "selection": {
-                    "mode": "manual",
-                    "manual_route_name": "primary",
-                }
-            },
-        )
-
-        assert response.status_code == 200
-        mock_conversation.update_model_router_selection.assert_called_once()
-        selection = mock_conversation.update_model_router_selection.call_args.args[0]
-        assert selection.mode == "manual"
-        assert selection.manual_route_name == "primary"
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_update_conversation_model_router_auto_selection(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation = MagicMock()
-    mock_conversation.agent = FixtureAgent(llm=_server_test_router(), tools=[])
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.patch(
-            f"/api/conversations/{sample_conversation_id}/model_router",
-            json={"selection": {"mode": "auto"}},
-        )
-
-        assert response.status_code == 200
-        mock_conversation.update_model_router_selection.assert_called_once()
-        selection = mock_conversation.update_model_router_selection.call_args.args[0]
-        assert selection.mode == "auto"
-        assert selection.manual_route_name is None
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_model_router_route(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation = MagicMock()
-    mock_conversation.agent = FixtureAgent(
-        llm=_server_test_router().with_route("reviewer", LLM(model="reviewer-model")),
-        tools=[],
-    )
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/model_router/routes",
-            json={"profile_name": "reviewer-profile", "route_name": "reviewer"},
-        )
-
-        assert response.status_code == 200
-        mock_event_service.add_model_router_route.assert_awaited_once()
-        assert mock_event_service.add_model_router_route.call_args.args == (
-            "reviewer-profile",
-        )
-        assert mock_event_service.add_model_router_route.call_args.kwargs == {
-            "route_name": "reviewer",
-            "base_route_name": "default",
-        }
-        assert response.json()["routes"][-1] == {
-            "name": "reviewer",
-            "model": "reviewer-model",
-            "label": "reviewer",
-        }
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_model_router_route_defaults_route_name(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation = MagicMock()
-    mock_conversation.agent = FixtureAgent(
-        llm=_server_test_router().with_route(
-            "reviewer-profile", LLM(model="reviewer-model")
-        ),
-        tools=[],
-    )
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.get_conversation.return_value = mock_conversation
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/model_router/routes",
-            json={"profile_name": "reviewer-profile"},
-        )
-
-        assert response.status_code == 200
-        assert mock_event_service.add_model_router_route.call_args.args == (
-            "reviewer-profile",
-        )
-        assert (
-            mock_event_service.add_model_router_route.call_args.kwargs["route_name"]
-            == "reviewer-profile"
-        )
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_model_router_route_not_found(
-    client, mock_conversation_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = None
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/model_router/routes",
-            json={"profile_name": "reviewer-profile", "route_name": "reviewer"},
-        )
-
-        assert response.status_code == 404
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_model_router_route_missing_profile(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.add_model_router_route.side_effect = FileNotFoundError()
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/model_router/routes",
-            json={"profile_name": "missing"},
-        )
-
-        assert response.status_code == 404
-        assert "Profile 'missing' not found" in response.json()["detail"]
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_add_conversation_model_router_route_invalid(
-    client, mock_conversation_service, mock_event_service, sample_conversation_id
-):
-    mock_conversation_service.get_event_service.return_value = mock_event_service
-    mock_event_service.add_model_router_route.side_effect = ValueError(
-        "Model router route already exists: reviewer"
-    )
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(
-            f"/api/conversations/{sample_conversation_id}/model_router/routes",
-            json={"profile_name": "reviewer-profile", "route_name": "reviewer"},
-        )
-
-        assert response.status_code == 400
-        assert "already exists" in response.json()["detail"]
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def _provider_connection(connection_id: str, *, api_key: str, base_url: str | None):
-    from openhands.sdk.llm.provider_connection_store import ProviderConnection
-
-    now = int(time.time())
-    return ProviderConnection(
-        id=connection_id,
-        display_name=connection_id,
-        provider="custom",
-        api_key=SecretStr(api_key),
-        base_url=base_url,
-        created_at=now,
-        updated_at=now,
-    )
 
 
 def test_fork_conversation_success(
@@ -3596,74 +2263,6 @@ def test_navigate_conversation_returns_404(
         client.app.dependency_overrides.clear()
 
 
-def test_start_conversation_client_tool_registration_error_returns_422(
-    client, mock_conversation_service
-):
-    """Client tool registration input errors yield 422, not 500."""
-    from openhands.sdk.tool.client_tool import ClientToolRegistrationError
-
-    mock_conversation_service.start_conversation.side_effect = (
-        ClientToolRegistrationError(
-            "Client tool name 'terminal' collides with an existing non-client tool."
-        )
-    )
-
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    request = StartConversationRequest(
-        agent=FixtureAgent(
-            llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="t"),
-            tools=[],
-        ),
-        workspace=LocalWorkspace(working_dir="/tmp/test"),
-    )
-
-    try:
-        response = client.post(
-            "/api/conversations",
-            json=request.model_dump(mode="json"),
-        )
-
-        assert response.status_code == 422
-        assert "collides with an existing non-client tool" in response.json()["detail"]
-    finally:
-        client.app.dependency_overrides.clear()
-
-
-def test_start_conversation_unavailable_agent_tool_returns_422(
-    client, mock_conversation_service
-):
-    """An agent tool whose module the server cannot import yields 422, not 500."""
-    from openhands.agent_server.exceptions import UnavailableAgentTool
-
-    mock_conversation_service.start_conversation.side_effect = UnavailableAgentTool(
-        "The agent uses tools whose modules the agent server cannot import: "
-        "'qa_ghost_tool' (qa_ghost: No module named 'qa_ghost')"
-    )
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-    request = StartConversationRequest(
-        agent=FixtureAgent(
-            llm=LLM(model="gpt-4o", api_key=SecretStr("test-key"), usage_id="t"),
-            tools=[],
-        ),
-        workspace=LocalWorkspace(working_dir="/tmp/test"),
-    )
-
-    try:
-        response = client.post(
-            "/api/conversations", json=request.model_dump(mode="json")
-        )
-
-        assert response.status_code == 422
-        assert "'qa_ghost_tool'" in response.json()["detail"]
-    finally:
-        client.app.dependency_overrides.clear()
-
-
 @pytest.mark.parametrize("method,suffix", [("get", ""), ("post", "/reprovision")])
 def test_runtime_requires_existing_conversation(
     client, mock_conversation_service, method, suffix
@@ -3674,25 +2273,3 @@ def test_runtime_requires_existing_conversation(
     )
     response = client.request(method, f"/api/conversations/{uuid4()}/runtime{suffix}")
     assert response.status_code == 404
-
-
-def test_condense_conversation_without_condenser_returns_409(
-    client, mock_conversation_service, sample_conversation_id
-):
-    """condense answers 409 with the cause when the agent cannot condense."""
-    mock_conversation_service.condense.side_effect = CondensationUnavailable(
-        "Cannot condense conversation: No condenser configured"
-    )
-    client.app.dependency_overrides[get_conversation_service] = lambda: (
-        mock_conversation_service
-    )
-
-    try:
-        response = client.post(f"/api/conversations/{sample_conversation_id}/condense")
-
-        assert response.status_code == 409
-        assert response.json()["detail"] == (
-            "Cannot condense conversation: No condenser configured"
-        )
-    finally:
-        client.app.dependency_overrides.clear()

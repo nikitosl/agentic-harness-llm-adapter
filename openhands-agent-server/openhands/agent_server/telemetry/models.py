@@ -140,7 +140,6 @@ class RuntimeProperties(BaseModel):
 
     server_version: VersionToken
     sdk_version: VersionToken
-    tools_version: VersionToken
     build_git_sha: VersionToken
     build_git_ref: VersionToken
     python_version: SafeToken
@@ -164,11 +163,9 @@ class ConversationStartedProperties(_BaseProperties):
     conversation_ref: Digest
     llm_model_family: SafeToken
     agent_kind: SafeToken
-    tool_count: int = Field(ge=0)
     is_fork: bool
     has_agent_profile: bool
     workspace_kind: SafeToken
-    confirmation_policy: SafeToken
     is_automation: bool = False
 
 
@@ -288,7 +285,6 @@ EXPECTED_PROPERTY_NAMES: Final[frozenset[str]] = frozenset(
         "schema_version",
         "server_version",
         "sdk_version",
-        "tools_version",
         "build_git_sha",
         "build_git_ref",
         "python_version",
@@ -300,11 +296,9 @@ EXPECTED_PROPERTY_NAMES: Final[frozenset[str]] = frozenset(
         "conversation_ref",
         "llm_model_family",
         "agent_kind",
-        "tool_count",
         "is_fork",
         "has_agent_profile",
         "workspace_kind",
-        "confirmation_policy",
         "is_automation",
         "terminal_status",
         "duration_bucket",

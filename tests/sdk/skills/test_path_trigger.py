@@ -1,5 +1,5 @@
 """Tests for path-scoped skills ("rules"): PathTrigger, glob matching, loading,
-partition exclusion, and the AgentContext tool-use injection matcher."""
+and partition exclusion."""
 
 import shutil
 import subprocess
@@ -141,57 +141,6 @@ def test_partition_excludes_path_rules_from_catalog_and_repo_context() -> None:
     repo_skills, available_skills = ctx._partition_skills()
     assert [s.name for s in repo_skills] == ["repo"]
     assert [s.name for s in available_skills] == []
-
-
-def test_get_tool_use_suffix_match_nomatch_and_dedup() -> None:
-    ctx = AgentContext(
-        skills=[
-            Skill(
-                name="api",
-                content="Use zod.",
-                trigger=PathTrigger(paths=["src/api/**/*.ts"]),
-            )
-        ]
-    )
-    # Matching path injects content and reports the activated rule.
-    result = ctx.get_tool_use_suffix("src/api/users.ts", skip_skill_names=[])
-    assert result is not None
-    content, activated = result
-    assert activated == ["api"]
-    assert "Use zod." in content.text
-
-    # Non-matching path injects nothing.
-    assert ctx.get_tool_use_suffix("README.md", skip_skill_names=[]) is None
-
-    # Already-activated rule is skipped (dedup).
-    assert ctx.get_tool_use_suffix("src/api/users.ts", skip_skill_names=["api"]) is None
-
-
-def test_get_tool_use_suffix_empty_path_returns_none() -> None:
-    ctx = AgentContext(
-        skills=[Skill(name="r", content="c", trigger=PathTrigger(paths=["**/*.ts"]))]
-    )
-    assert ctx.get_tool_use_suffix("", skip_skill_names=[]) is None
-
-
-def test_multiple_rules_match_one_path_all_injected() -> None:
-    ctx = AgentContext(
-        skills=[
-            Skill(name="ts", content="TS rule", trigger=PathTrigger(paths=["**/*.ts"])),
-            Skill(
-                name="api",
-                content="API rule",
-                trigger=PathTrigger(paths=["src/api/**"]),
-            ),
-            Skill(name="py", content="PY rule", trigger=PathTrigger(paths=["**/*.py"])),
-        ]
-    )
-    result = ctx.get_tool_use_suffix("src/api/users.ts", skip_skill_names=[])
-    assert result is not None
-    content, activated = result
-    assert activated == ["ts", "api"]  # both match, py excluded
-    assert "TS rule" in content.text and "API rule" in content.text
-    assert "PY rule" not in content.text
 
 
 def test_path_rule_forces_disable_model_invocation() -> None:
@@ -366,55 +315,6 @@ def test_find_nested_excludes_top_level_and_prunes(
     )
     rel_dirs = {rel_dir.as_posix() for _path, rel_dir in found}
     assert rel_dirs == {"a"}
-
-
-def test_nested_rule_injection_and_dedup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _force_walk_fallback(monkeypatch)
-    _make_agents_workspace(tmp_path)
-    rules = [
-        s for s in load_project_skills(tmp_path) if isinstance(s.trigger, PathTrigger)
-    ]
-    ctx = AgentContext(skills=rules)
-
-    # Touching a file under server/ injects the server rule once.
-    result = ctx.get_tool_use_suffix(file_path="server/app.py", skip_skill_names=[])
-    assert result is not None
-    _content, activated = result
-    assert activated == ["agents:server"]
-
-    # Already-activated rule is not re-injected.
-    assert (
-        ctx.get_tool_use_suffix(file_path="server/other.py", skip_skill_names=activated)
-        is None
-    )
-
-    # A file matching no nested rule injects nothing.
-    assert ctx.get_tool_use_suffix(file_path="README.md", skip_skill_names=[]) is None
-
-
-def test_nested_overlapping_rules_both_inject(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _force_walk_fallback(monkeypatch)
-    # A child dir's glob (pkg/sub/**) is a subset of its parent's (pkg/**), so
-    # a file under the child matches BOTH nested rules ("inherit up the tree").
-    (tmp_path / "pkg").mkdir()
-    (tmp_path / "pkg" / "AGENTS.md").write_text("PARENT rule.\n")
-    (tmp_path / "pkg" / "sub").mkdir()
-    (tmp_path / "pkg" / "sub" / "AGENTS.md").write_text("CHILD rule.\n")
-    rules = [
-        s for s in load_project_skills(tmp_path) if isinstance(s.trigger, PathTrigger)
-    ]
-    ctx = AgentContext(skills=rules)
-
-    result = ctx.get_tool_use_suffix(file_path="pkg/sub/foo.py", skip_skill_names=[])
-    assert result is not None
-    content, activated = result
-    assert sorted(activated) == ["agents:pkg", "agents:pkg/sub"]  # both, once each
-    assert "PARENT rule." in content.text
-    assert "CHILD rule." in content.text
 
 
 @pytest.mark.skipif(not _HAS_GIT, reason="git not available")

@@ -16,7 +16,6 @@ from openhands.sdk.launch.resolve import ResolvedLaunch
 from openhands.sdk.profiles.agent_profile import LaunchedAgentProfile
 from openhands.sdk.settings.model import ACPAgentSettings
 from openhands.sdk.skills import Skill
-from openhands.sdk.tool.spec import Tool
 
 
 ACPSkillSourcing = Literal["native", "openhands_managed"]
@@ -27,9 +26,6 @@ class LaunchRuntime(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    browser_available: bool = Field(
-        default=False, description="Whether the browser tool set can run."
-    )
     acp_skill_sourcing: ACPSkillSourcing = Field(
         default="native",
         description=(
@@ -66,8 +62,6 @@ def finalize(
     *,
     additions: AgentLaunchAdditions | None = None,
     extra_suffixes: Sequence[str] = (),
-    client_tools: Sequence[Tool] = (),
-    experimental_feature_tools: Sequence[Tool] = (),
     acp_elicitation: bool = False,
     load_memory: bool = False,
     managed_secrets: Collection[str] = (),
@@ -75,17 +69,12 @@ def finalize(
 ) -> LaunchedAgent:
     """Build the launch agent for ``source`` in the process that will run it.
 
-    Owns every launch-time field: the tool set (with browser only when the
-    runtime can run it), ``current_datetime``, ``load_memory``, ACP skill
-    sourcing, launch additions, client tools and credentials the runtime
-    manages itself.
-
-    ``experimental_feature_tools`` are tools the user turned on through a feature flag.
-    Only an OpenHands :class:`~openhands.sdk.agent.Agent` gets them: an ACP
-    agent runs its own tools, so it is left as it is.
+    Owns every launch-time field: ``current_datetime``, ``load_memory``, ACP
+    skill sourcing, launch additions and credentials the runtime manages
+    itself.
 
     ``acp_elicitation`` lets an ACP agent ask the person questions through
-    form elicitations; an OpenHands agent ignores it.
+    form elicitations.
 
     """
     if isinstance(source, ResolvedLaunch):
@@ -117,10 +106,6 @@ def finalize(
         agent = _with_launch_skills(agent, additions.skills)
     if managed_secrets:
         agent = _without_context_secrets(agent, managed_secrets)
-    if client_tools:
-        agent = _with_client_tools(agent, client_tools)
-    if experimental_feature_tools and not isinstance(agent, ACPAgent):
-        agent = _with_client_tools(agent, experimental_feature_tools)
     if acp_elicitation and isinstance(agent, ACPAgent):
         agent = agent.model_copy(update={"acp_elicitation": True})
     return LaunchedAgent(agent=agent, profile=profile, _token=_FINALIZE_TOKEN)
@@ -237,11 +222,3 @@ def _without_context_secrets(agent: AgentBase, names: Collection[str]) -> AgentB
     return agent.model_copy(
         update={"agent_context": context.model_copy(update={"secrets": secrets})}
     )
-
-
-def _with_client_tools(agent: AgentBase, client_tools: Sequence[Tool]) -> AgentBase:
-    existing = {tool.name for tool in agent.tools}
-    added = [tool for tool in client_tools if tool.name not in existing]
-    if not added:
-        return agent
-    return agent.model_copy(update={"tools": [*agent.tools, *added]})

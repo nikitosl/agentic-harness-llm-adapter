@@ -31,6 +31,15 @@ from openhands.sdk.utils.pydantic_secrets import REDACTED_SECRET_VALUE
 from tests.agent_server.conftest import client_context, update_test_context
 
 
+@pytest.fixture(autouse=True)
+def _no_user_git_config(monkeypatch, tmp_path_factory):
+    """Keep the machine's git config (e.g. ``url.*.insteadOf``) out of git calls."""
+    empty = tmp_path_factory.mktemp("gitconfig") / "config"
+    empty.write_text("")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
 @pytest.fixture
 def client():
     """Create a test client for the FastAPI app without authentication."""
@@ -805,10 +814,7 @@ def test_deferred_init_trajectory_downloads_follow_init_conversations_path(tmp_p
             headers=headers,
             json={
                 "workspace": {"working_dir": str(tmp_path / "workspace")},
-                "agent": {
-                    "kind": "Agent",
-                    "llm": {"model": "openai/test", "usage_id": "test"},
-                },
+                "agent": {"kind": "ACPAgent", "acp_command": ["echo"]},
             },
         )
         assert response.status_code == 201, response.text

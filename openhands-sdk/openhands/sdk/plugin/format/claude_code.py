@@ -29,8 +29,6 @@ from openhands.sdk.plugin.types import (
     PluginManifest,
 )
 from openhands.sdk.skills.utils import load_mcp_config
-from openhands.sdk.subagent.load import load_agents_from_dir
-from openhands.sdk.subagent.schema import AgentDefinition
 from openhands.sdk.utils.path import resolves_within
 
 
@@ -152,10 +150,6 @@ class ClaudeCodePluginFormat(PluginFormat):
     def load_hooks(self, plugin_dir: Path) -> HookConfig | None:
         """Load hooks configuration from ``hooks/hooks.json``."""
         return _read_hooks_config(plugin_dir)
-
-    def load_agents(self, plugin_dir: Path) -> list[AgentDefinition]:
-        """Load agent definitions from the ``agents/`` directory."""
-        return load_agents_from_dir(plugin_dir / "agents", root=plugin_dir)
 
     def load_commands(self, plugin_dir: Path) -> list[CommandDefinition]:
         """Load command definitions from the ``commands/`` directory."""

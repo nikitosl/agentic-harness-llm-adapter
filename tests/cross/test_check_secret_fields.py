@@ -15,7 +15,6 @@ SCRIPT = REPO_ROOT / "scripts" / "check_secret_fields.py"
 PACKAGES = (
     "openhands-sdk",
     "openhands-agent-server",
-    "openhands-tools",
 )
 
 

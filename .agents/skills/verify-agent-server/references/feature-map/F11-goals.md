@@ -91,7 +91,7 @@ Routes: `POST /api/conversations/{conversation_id}/goal`,
   (`clients/typescript/src/client/conversation-client.ts`) and
   `RemoteConversation.startGoal(objective, maxIterations?)`, `stopGoal()`,
   `resumeGoal()` (`clients/typescript/src/conversation/remote-conversation.ts`).
-- SDK: the Python `RemoteConversation` has no goal method; the SDK's
+- SDK: the SDK's
   `run_goal(conversation, objective, judge_llm, max_iterations=...)`
   (`openhands-sdk/openhands/sdk/conversation/goal/runner.py`) is the
   in-process synchronous driver over the same `GoalController` and judge the
@@ -553,8 +553,7 @@ control-agent-server api GET /api/conversations/count --query status=idle --chec
   loop `interrupted`. With a stub the same reply is both the agent's answer
   and the verdict, which is how these recipes script `complete` and
   `capped`.
-- A `stuck` round does not end the loop (the judge decides), but `paused`
-  and `error` do (`interrupted`). The goal is resumable after `interrupted`
+- A `paused` or `error` round ends the loop (`interrupted`). The goal is resumable after `interrupted`
   (and after a stale `running`), never after `complete` or `capped`.
 - `/goal/resume` sends a fixed resume prompt, not the objective, and keeps
   the stored iteration count, so a resumed loop has fewer rounds left. A

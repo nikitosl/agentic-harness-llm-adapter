@@ -17,13 +17,13 @@ class ConversationDefaultCallbackDummyAgent(AgentBase):
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        super().__init__(llm=llm, tools=[])
+        super().__init__(llm=llm)
 
     def init_state(
         self, state: ConversationState, on_event: ConversationCallbackType
     ) -> None:
         event = SystemPromptEvent(
-            source="agent", system_prompt=TextContent(text="dummy"), tools=[]
+            source="agent", system_prompt=TextContent(text="dummy")
         )
         on_event(event)
 

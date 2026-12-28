@@ -6,8 +6,7 @@ the scan stopped at the gap, the persisted leaf resolved to an unknown id, and
 every event route failed with 500 "Unknown event_id" after a restart (#6174).
 
 Now every surviving event is indexed, a lost ancestor is bridged so the branch
-keeps its system prompt, a lost HEAD is moved once on load, and a lost system
-prompt is re-created as the root of the surviving history.
+keeps its system prompt, and a lost HEAD is moved once on load.
 """
 
 import os
@@ -15,7 +14,7 @@ import uuid
 
 from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationState
-from openhands.sdk.event import Event, SystemPromptEvent
+from openhands.sdk.event import SystemPromptEvent
 from openhands.sdk.event.llm_convertible import MessageEvent
 from openhands.sdk.io import LocalFileStore
 from openhands.sdk.llm import Message, TextContent
@@ -24,7 +23,7 @@ from tests.fixtures.agents import FixtureAgent
 
 
 def _agent() -> FixtureAgent:
-    return FixtureAgent(llm=LLM(model="test-model", usage_id="test-usage"), tools=[])
+    return FixtureAgent(llm=LLM(model="test-model", usage_id="test-usage"))
 
 
 def _user_event(text: str, event_id: str | None = None) -> MessageEvent:
@@ -36,12 +35,10 @@ def _user_event(text: str, event_id: str | None = None) -> MessageEvent:
 
 
 def _init_state(state: ConversationState) -> None:
-    """Run ``Agent.init_state`` the way a (resumed) conversation does."""
-
-    def on_event(event: Event) -> None:
-        state.append_event(event)
-
-    _agent().init_state(state, on_event=on_event)
+    """Record the system prompt an agent emits when a conversation starts."""
+    state.append_event(
+        SystemPromptEvent(system_prompt=TextContent(text="system prompt"))
+    )
 
 
 def _open(tmp_path, cid, agent: FixtureAgent | None = None) -> ConversationState:
@@ -77,7 +74,7 @@ def _delete_all_event_files(tmp_path) -> None:
             os.remove(os.path.join(events_dir, name))
 
 
-def test_missing_middle_event_file_keeps_the_system_prompt_in_view(tmp_path):
+def test_missing_middle_event_file_keeps_the_system_prompt_on_the_branch(tmp_path):
     state = _create_state(tmp_path)
     ids = [e.id for e in state.events]
 
@@ -87,10 +84,10 @@ def test_missing_middle_event_file_keeps_the_system_prompt_in_view(tmp_path):
     assert len(reloaded.events) == 3
     for evt_id in [ids[0], ids[1], ids[3]]:
         assert reloaded.events[reloaded.events.get_index(evt_id)].id == evt_id
-    # The branch is bridged over the hole, so the LLM still gets the prompt
-    # and the history before the lost event.
-    assert [e.id for e in reloaded.view.events] == [ids[0], ids[1], ids[3]]
-    assert isinstance(reloaded.view.events[0], SystemPromptEvent)
+    # The branch is bridged over the hole, so it still starts at the prompt
+    # and keeps the history before the lost event.
+    assert [e.id for e in reloaded.active_branch()] == [ids[0], ids[1], ids[3]]
+    assert isinstance(reloaded.active_branch()[0], SystemPromptEvent)
 
 
 def test_missing_leaf_event_file_moves_head_once(tmp_path, caplog):
@@ -102,7 +99,7 @@ def test_missing_leaf_event_file_moves_head_once(tmp_path, caplog):
         reloaded = _open(tmp_path, state.id)
 
     assert reloaded.leaf_event_id == ids[2]
-    assert [e.id for e in reloaded.view.events] == ids[:3]
+    assert [e.id for e in reloaded.active_branch()] == ids[:3]
     assert f"moved HEAD to '{ids[2]}'" in caplog.text
     assert reloaded.append_event(_user_event("after recovery")) == 3
 
@@ -127,28 +124,6 @@ def test_every_event_file_lost_still_accepts_events(tmp_path):
     assert reloaded.append_event(_user_event("after recovery")) == 1
 
 
-def test_missing_system_prompt_file_is_recreated_as_the_root(tmp_path):
-    state = _create_state(tmp_path)
-    ids = [e.id for e in state.events]
-
-    _delete_event_file(tmp_path, 0)  # the SystemPromptEvent
-    reloaded = _open(tmp_path, state.id)
-    _init_state(reloaded)
-
-    # Re-created under its old id, so the surviving events hang off it again,
-    # and HEAD stayed on the last event instead of moving onto the prompt.
-    view = reloaded.view.events
-    assert isinstance(view[0], SystemPromptEvent)
-    assert [e.id for e in view] == ids
-    assert reloaded.leaf_event_id == ids[3]
-
-    # A later resume finds the re-created prompt and adds nothing.
-    again = _open(tmp_path, state.id)
-    _init_state(again)
-    assert len(again.events) == len(reloaded.events)
-    assert [e.id for e in again.view.events] == ids
-
-
 def test_legacy_log_with_a_gap_reloads_after_an_append(tmp_path):
     """Legacy events (no parent_id) chain by index; a new event behind the gap
     must not sort before the last survivor and close a cycle on reload."""
@@ -161,7 +136,7 @@ def test_legacy_log_with_a_gap_reloads_after_an_append(tmp_path):
     reloaded.append_event(_user_event("new", "11111111-0000-4000-8000-0"))
     again = _open(tmp_path, state.id)
 
-    assert [e.id[:1] for e in again.view.events] == ["a", "c", "1"]
+    assert [e.id[:1] for e in again.active_branch()] == ["a", "c", "1"]
 
 
 def test_intact_log_loads_unchanged(tmp_path):
@@ -170,4 +145,4 @@ def test_intact_log_loads_unchanged(tmp_path):
     reloaded = _open(tmp_path, state.id)
 
     assert len(reloaded.events) == 3
-    assert [e.id for e in reloaded.view.events] == [e.id for e in reloaded.events]
+    assert [e.id for e in reloaded.active_branch()] == [e.id for e in reloaded.events]

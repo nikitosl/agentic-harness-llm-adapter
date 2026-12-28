@@ -33,11 +33,6 @@ from openhands.sdk.conversation.types import (
 from openhands.sdk.hooks import HookConfig
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.secret import SecretSource
-from openhands.sdk.security.analyzer import SecurityAnalyzerBase
-from openhands.sdk.security.confirmation_policy import (
-    ConfirmationPolicyBase,
-    NeverConfirm,
-)
 from openhands.sdk.settings.model import (
     DEFAULT_WORKTREE_BRANCH_PREFIX,
     DOCKER_MEMORY_PATTERN,
@@ -49,8 +44,6 @@ from openhands.sdk.settings.model import (
     validate_agent_settings,
 )
 from openhands.sdk.skills import Skill
-from openhands.sdk.subagent.schema import AgentDefinition
-from openhands.sdk.tool.client_tool import ClientToolSpec
 from openhands.sdk.workspace import LocalWorkspace
 
 
@@ -206,13 +199,6 @@ class ConversationContainerOptions(BaseModel):
             "replaces the server's limit and is not capped by it."
         ),
     )
-    browser: bool = Field(
-        default=True,
-        description=(
-            "False turns the browser off. True cannot turn it on for an image "
-            "without one."
-        ),
-    )
 
 
 class ConversationWorktreeOptions(BaseModel):
@@ -242,6 +228,20 @@ class ConversationWorktreeOptions(BaseModel):
         return self
 
 
+# Fields of the retired built-in agent: its confirmation mode, security
+# analyzer, stuck detection, client-side tools and subagent definitions.
+_RETIRED_CONFIG_FIELDS = frozenset(
+    {
+        "confirmation_policy",
+        "security_analyzer",
+        "stuck_detection",
+        "tool_module_qualnames",
+        "client_tools",
+        "agent_definitions",
+    }
+)
+
+
 class ConversationConfig(BaseModel):
     """Shared conversation configuration — everything except the agent.
 
@@ -253,6 +253,14 @@ class ConversationConfig(BaseModel):
     duplication structurally impossible rather than something a reviewer has to
     remember to exclude.
     """
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_fields(cls, data: Any) -> Any:
+        """Saved ``meta.json`` files and older clients still send these."""
+        if not isinstance(data, dict):
+            return data
+        return {k: v for k, v in data.items() if k not in _RETIRED_CONFIG_FIELDS}
 
     workspace: LocalWorkspace = Field(
         ...,
@@ -285,15 +293,6 @@ class ConversationConfig(BaseModel):
             "parent must already exist and share this conversation's workspace."
         ),
     )
-    confirmation_policy: ConfirmationPolicyBase = Field(
-        default=NeverConfirm(),
-        description="Controls when the conversation will prompt the user before "
-        "continuing. Defaults to never.",
-    )
-    security_analyzer: SecurityAnalyzerBase | None = Field(
-        default=None,
-        description="Optional security analyzer to evaluate action risks.",
-    )
     initial_message: SendMessageRequest | None = Field(
         default=None, description="Initial message to pass to the LLM"
     )
@@ -302,11 +301,6 @@ class ConversationConfig(BaseModel):
         ge=1,
         description="If set, the max number of iterations the agent will run "
         "before stopping. This is useful to prevent infinite loops.",
-    )
-    stuck_detection: bool = Field(
-        default=True,
-        description="If true, the conversation will use stuck detection to "
-        "prevent infinite loops.",
     )
     secrets: dict[str, SecretSource] = Field(
         default_factory=dict,
@@ -325,37 +319,11 @@ class ConversationConfig(BaseModel):
             "config with secrets_encrypted=True so the server can decrypt them."
         ),
     )
-    tool_module_qualnames: dict[str, str] = Field(
-        default_factory=dict,
-        description=(
-            "Mapping of tool names to their module qualnames from the client's "
-            "registry. These modules will be dynamically imported on the server "
-            "to register the tools for this conversation."
-        ),
-    )
-    client_tools: list[ClientToolSpec] = Field(
-        default_factory=list,
-        description=(
-            "Tools defined by the client via JSON spec. These tools have "
-            "no server-side executor — when the agent calls them, an "
-            "ActionEvent is emitted over the WebSocket and the client "
-            "handles execution. The SDK returns an acknowledgment "
-            "observation immediately."
-        ),
-    )
     agent_launch_additions: AgentLaunchAdditions | None = Field(
         default=None,
         description=(
             "Deployment context applied after agent or Agent Profile "
             "resolution. The stored Agent Profile is not modified."
-        ),
-    )
-    agent_definitions: list[AgentDefinition] = Field(
-        default_factory=list,
-        description=(
-            "Agent definitions from the client's registry. These are "
-            "registered on the server so that task tools "
-            "can see user-registered subagents."
         ),
     )
     plugins: list[PluginSource] | None = Field(

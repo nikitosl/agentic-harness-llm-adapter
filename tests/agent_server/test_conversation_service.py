@@ -30,7 +30,7 @@ from openhands.agent_server.conversation_service import (
     _plan_conversation_worktree,
 )
 from openhands.agent_server.event_service import EventService
-from openhands.agent_server.exceptions import ServiceInactive, UnavailableAgentTool
+from openhands.agent_server.exceptions import ServiceInactive
 from openhands.agent_server.models import (
     ConversationInfo,
     ConversationPage,
@@ -40,7 +40,7 @@ from openhands.agent_server.models import (
     UpdateConversationRequest,
 )
 from openhands.agent_server.utils import safe_rmtree as _safe_rmtree
-from openhands.sdk import LLM, AgentBase, Message, Tool
+from openhands.sdk import LLM, AgentBase, Message
 from openhands.sdk.agent.acp_agent import ACPAgent
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
 from openhands.sdk.conversation.request import ConversationWorktreeOptions
@@ -49,7 +49,6 @@ from openhands.sdk.conversation.state import (
     ConversationState,
 )
 from openhands.sdk.credential import CredentialSyncError
-from openhands.sdk.critic.impl.api import APIBasedCritic
 from openhands.sdk.event import ActionEvent, AgentErrorEvent, ObservationEvent
 from openhands.sdk.event.conversation_state import ConversationStateUpdateEvent
 from openhands.sdk.event.llm_convertible import MessageEvent
@@ -59,12 +58,10 @@ from openhands.sdk.llm import MessageToolCall, TextContent
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
 from openhands.sdk.mcp.config import dump_mcp_config
 from openhands.sdk.secret import SecretSource, StaticSecret
-from openhands.sdk.security.confirmation_policy import NeverConfirm
-from openhands.sdk.security.risk import SecurityRisk
 from openhands.sdk.settings import ACPAgentSettings
+from openhands.sdk.tool import FinishAction, FinishObservation
 from openhands.sdk.utils.cipher import Cipher
 from openhands.sdk.workspace import LocalWorkspace
-from openhands.tools.terminal.definition import TerminalAction, TerminalObservation
 from tests.fixtures.agents import FixtureAgent
 
 
@@ -111,7 +108,7 @@ def mock_event_service():
 # base_state.json (ConversationState). Tests that need an agent to build a state
 # use this helper instead of reading it back off StoredConversation.
 def _sample_agent() -> FixtureAgent:
-    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[])
+    return FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"))
 
 
 @pytest.fixture
@@ -120,7 +117,6 @@ def sample_stored_conversation():
     return StoredConversation(
         id=uuid4(),
         workspace=LocalWorkspace(working_dir="workspace/project"),
-        confirmation_policy=NeverConfirm(),
         initial_message=None,
         metrics=None,
         created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -141,7 +137,6 @@ def test_conversation_info_takes_tags_from_the_metadata(sample_stored_conversati
         agent=_sample_agent(),
         workspace=stored.workspace,
         execution_status=ConversationExecutionStatus.RUNNING,
-        confirmation_policy=stored.confirmation_policy,
         tags={"project": "p1"},
     )
 
@@ -162,9 +157,8 @@ async def test_meta_json_has_no_agent_and_reload_uses_base_state(tmp_path):
     workspace_dir = tmp_path / "workspace"
     workspace_dir.mkdir()
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
     async with ConversationService(conversations_dir=conversations_dir) as service:
         info, _ = await service.start_conversation(request)
@@ -246,80 +240,25 @@ async def test_max_budget_per_run_lives_only_in_base_state(tmp_path):
         assert "max_budget_per_run" not in meta
 
 
-@pytest.mark.asyncio
-async def test_server_resolved_tool_modules_are_persisted(tmp_path):
-    """A lightweight creator need not import the runtime's tool modules."""
-    conversations_dir = tmp_path / "conversations"
-    workspace_dir = tmp_path / "workspace"
-    workspace_dir.mkdir()
-    request = StartConversationRequest(
-        agent=FixtureAgent(
-            llm=LLM(model="gpt-4o", usage_id="test-llm"),
-            tools=[Tool(name="terminal")],
-        ),
-        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
-    )
-
-    async with ConversationService(conversations_dir=conversations_dir) as service:
-        info, _ = await service.start_conversation(request)
-
-    meta = json.loads((conversations_dir / info.id.hex / "meta.json").read_text())
-    assert meta["tool_module_qualnames"]["terminal"] == (
-        "openhands.tools.terminal.definition"
-    )
-
-
-@pytest.mark.asyncio
-async def test_agent_tool_from_unimportable_module_rejects_create(tmp_path):
-    """The create fails with a client error instead of every message failing."""
-    conversations_dir = tmp_path / "conversations"
-    workspace_dir = tmp_path / "workspace"
-    workspace_dir.mkdir()
-    qualnames = {"qa_ghost_tool": "qa_ghost_tool_missing_module"}
-
-    def request(tools: list[Tool]) -> StartConversationRequest:
-        return StartConversationRequest(
-            agent=FixtureAgent(
-                llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=tools
-            ),
-            workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-            confirmation_policy=NeverConfirm(),
-            tool_module_qualnames=qualnames,
-        )
-
-    async with ConversationService(conversations_dir=conversations_dir) as service:
-        with pytest.raises(UnavailableAgentTool) as exc_info:
-            await service.start_conversation(request([Tool(name="qa_ghost_tool")]))
-        assert "'qa_ghost_tool'" in str(exc_info.value)
-        assert "qa_ghost_tool_missing_module" in str(exc_info.value)
-        assert not conversations_dir.exists() or not any(conversations_dir.iterdir())
-
-        # An unimportable module whose tool the agent does not use stays a warning.
-        info, is_new = await service.start_conversation(request([]))
-        assert is_new and info.id is not None
-
-
-def _create_running_terminal_action(tool_call_id: str = "call_1") -> ActionEvent:
+def _create_running_action(tool_call_id: str = "call_1") -> ActionEvent:
     tool_call = MessageToolCall.from_chat_tool_call(
         ChatCompletionMessageToolCall(
             id=tool_call_id,
             type="function",
             function=Function(
-                name="terminal",
-                arguments='{"command": "sleep 30"}',
+                name="finish",
+                arguments='{"message": "done"}',
             ),
         )
     )
     return ActionEvent(
-        thought=[TextContent(text="run sleep")],
-        action=TerminalAction(command="sleep 30"),
-        tool_name="terminal",
+        thought=[TextContent(text="finish")],
+        action=FinishAction(message="done"),
+        tool_name="finish",
         tool_call_id=tool_call_id,
         tool_call=tool_call,
         llm_response_id="response_1",
-        security_risk=SecurityRisk.LOW,
-        summary="run sleep",
+        summary="finish",
     )
 
 
@@ -380,80 +319,12 @@ async def persisted_conversation(tmp_path) -> tuple[Path, UUID]:
     workspace_dir = tmp_path / "workspace"
     workspace_dir.mkdir()
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
     async with ConversationService(conversations_dir=conversations_dir) as service:
         conversation_info, _ = await service.start_conversation(request)
     return conversations_dir, conversation_info.id
-
-
-@pytest.mark.asyncio
-async def test_start_conversation_registers_and_injects_client_tools(
-    conversation_service, tmp_path
-):
-    """client_tools specs are registered, injected into the agent, and persisted.
-
-    Persistence on ``StoredConversation`` is what allows forks and server
-    restarts to re-register the dynamic client tools.
-    """
-    from openhands.sdk.tool.client_tool import ClientToolSpec
-
-    workspace_dir = tmp_path / "workspace"
-    workspace_dir.mkdir()
-
-    request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
-        workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
-        client_tools=[
-            ClientToolSpec(
-                name="srv_show_dialog",
-                description="Show a dialog",
-                parameters={
-                    "type": "object",
-                    "properties": {"text": {"type": "string"}},
-                    "required": ["text"],
-                },
-            )
-        ],
-    )
-
-    captured: dict[str, Any] = {}
-
-    async def fake_start_event_service(stored: StoredConversation, **kwargs):
-        agent = kwargs["launched"].agent
-        captured["stored"] = stored
-        captured["agent"] = agent
-        service = AsyncMock(spec=EventService)
-        service.stored = stored
-        service.get_state.return_value = ConversationState(
-            id=stored.id,
-            agent=agent,
-            workspace=stored.workspace,
-            execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored.confirmation_policy,
-        )
-        return service
-
-    with patch.object(
-        conversation_service,
-        "_start_event_service",
-        side_effect=fake_start_event_service,
-    ):
-        await conversation_service.start_conversation(request)
-
-    stored = captured["stored"]
-    agent = captured["agent"]
-    # Injected into the agent's tool specs so _initialize() can resolve it
-    assert "srv_show_dialog" in {t.name for t in agent.tools}
-    # Persisted so forks / restarts can re-register the dynamic action type
-    assert [s.name for s in stored.client_tools] == ["srv_show_dialog"]
-    # The class is registered in the global tool registry
-    from openhands.sdk.tool.registry import list_registered_tools
-
-    assert "srv_show_dialog" in list_registered_tools()
 
 
 @pytest.mark.asyncio
@@ -482,7 +353,6 @@ async def test_start_conversation_decrypts_encrypted_agent_settings_mcp_env(
             },
         },
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
         secrets_encrypted=True,
     )
     assert request.agent is None
@@ -500,7 +370,6 @@ async def test_start_conversation_decrypts_encrypted_agent_settings_mcp_env(
             agent=agent,
             workspace=stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored.confirmation_policy,
         )
         return service
 
@@ -528,9 +397,8 @@ async def test_second_service_does_not_resume_active_running_conversation(tmp_pa
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     async with ConversationService(conversations_dir=conversations_dir) as primary:
@@ -540,7 +408,7 @@ async def test_second_service_does_not_resume_active_running_conversation(tmp_pa
         primary_event_service = primary._event_services[conversation_info.id]
         primary_state = await primary_event_service.get_state()
 
-        running_action = _create_running_terminal_action()
+        running_action = _create_running_action()
         primary_state.events.append(running_action)
         primary_state.execution_status = ConversationExecutionStatus.RUNNING
 
@@ -552,13 +420,9 @@ async def test_second_service_does_not_resume_active_running_conversation(tmp_pa
 
             primary_state.events.append(
                 ObservationEvent(
-                    observation=TerminalObservation.from_text(
-                        "done",
-                        command="sleep 30",
-                        exit_code=0,
-                    ),
+                    observation=FinishObservation.from_text("done"),
                     action_id=running_action.id,
-                    tool_name="terminal",
+                    tool_name="finish",
                     tool_call_id=running_action.tool_call_id,
                 )
             )
@@ -579,9 +443,8 @@ async def test_stale_owner_cannot_append_after_lease_takeover(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     async with ConversationService(conversations_dir=conversations_dir) as primary:
@@ -590,7 +453,7 @@ async def test_stale_owner_cannot_append_after_lease_takeover(tmp_path):
         primary_event_service = primary._event_services[conversation_info.id]
         primary_state = await primary_event_service.get_state()
 
-        running_action = _create_running_terminal_action()
+        running_action = _create_running_action()
         primary_state.events.append(running_action)
         primary_state.execution_status = ConversationExecutionStatus.RUNNING
         _expire_conversation_lease(conversations_dir, conversation_info.id)
@@ -610,13 +473,9 @@ async def test_stale_owner_cannot_append_after_lease_takeover(tmp_path):
             with pytest.raises(ConversationOwnershipLostError):
                 primary_state.events.append(
                     ObservationEvent(
-                        observation=TerminalObservation.from_text(
-                            "late result",
-                            command="sleep 30",
-                            exit_code=0,
-                        ),
+                        observation=FinishObservation.from_text("late result"),
                         action_id=running_action.id,
-                        tool_name="terminal",
+                        tool_name="finish",
                         tool_call_id=running_action.tool_call_id,
                     )
                 )
@@ -633,9 +492,8 @@ async def test_stale_owner_refused_update_leaves_no_trace(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
         tags={"env": "old"},
     )
 
@@ -683,9 +541,8 @@ async def test_event_services_use_centralized_lease_renewal(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     async with ConversationService(conversations_dir=conversations_dir) as svc:
@@ -713,9 +570,8 @@ async def test_centralized_lease_renewal_invokes_renew(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     with patch(
@@ -762,9 +618,8 @@ async def test_event_services_share_dedicated_run_executor(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     async with ConversationService(
@@ -861,7 +716,6 @@ async def test_conversation_read_completes_while_another_conversation_starts(
         return StartConversationRequest(
             agent=_sample_agent(),
             workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-            confirmation_policy=NeverConfirm(),
         )
 
     async with ConversationService(conversations_dir=conversations_dir) as service:
@@ -1052,9 +906,8 @@ async def test_restart_resumes_conversations_after_non_graceful_shutdown(tmp_pat
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     async with ConversationService(conversations_dir=conversations_dir) as primary:
@@ -1092,9 +945,8 @@ async def test_startup_and_search_do_not_hydrate_idle_conversation(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
     async with ConversationService(conversations_dir=conversations_dir) as primary:
         conversation_info, _ = await primary.start_conversation(request)
@@ -1122,9 +974,8 @@ async def test_concurrent_access_hydrates_conversation_once(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
     async with ConversationService(conversations_dir=conversations_dir) as primary:
         conversation_info, _ = await primary.start_conversation(request)
@@ -1297,7 +1148,6 @@ async def test_waiting_hydration_cannot_restore_deleted_conversation(
             agent=_sample_agent(),
             workspace=record.stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=record.stored.confirmation_policy,
         )
         deleting_runtime = AsyncMock(spec=EventService)
         deleting_runtime.is_open.return_value = True
@@ -1363,7 +1213,6 @@ async def test_shutdown_closes_runtime_from_in_flight_hydration(
         agent=_sample_agent(),
         workspace=record.stored.workspace,
         execution_status=ConversationExecutionStatus.IDLE,
-        confirmation_policy=record.stored.confirmation_policy,
     )
     startup_entered = asyncio.Event()
     finish_startup = asyncio.Event()
@@ -1414,9 +1263,8 @@ async def test_fork_rejects_id_of_unloaded_persisted_conversation(tmp_path):
     workspace_dir.mkdir()
 
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
     async with ConversationService(conversations_dir=conversations_dir) as primary:
         source, _ = await primary.start_conversation(request)
@@ -1465,7 +1313,6 @@ class TestConversationServiceSearchConversations:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -1480,23 +1327,14 @@ class TestConversationServiceSearchConversations:
         assert result.next_page_id is None
 
     @pytest.mark.asyncio
-    async def test_search_conversations_with_critic_redacts_api_key(
-        self, conversation_service
-    ):
-        """ConversationInfo should serialize critic secrets without rejecting them."""
+    async def test_search_conversations_redacts_llm_api_key(self, conversation_service):
+        """ConversationInfo should serialize LLM secrets without rejecting them."""
         agent = FixtureAgent(
             llm=LLM(model="gpt-4o", api_key=SecretStr("llm-secret")),
-            tools=[],
-            critic=APIBasedCritic(
-                api_key=SecretStr("critic-secret"),
-                server_url="https://critic.example.com",
-                model_name="critic",
-            ),
         )
         stored_conv = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -1510,22 +1348,16 @@ class TestConversationServiceSearchConversations:
             agent=agent,
             workspace=stored_conv.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored_conv.confirmation_policy,
         )
         conversation_service._event_services[stored_conv.id] = mock_service
 
         result = await conversation_service.search_conversations()
 
         info = result.items[0]
-        assert isinstance(info.agent.critic, APIBasedCritic)
-        assert info.agent.critic.api_key is None
-
         payload = info.model_dump(mode="json")
         assert payload["agent"]["llm"]["api_key"] is None
-        assert payload["agent"]["critic"]["api_key"] is None
         assert "llm-secret" not in str(payload)
-        assert "critic-secret" not in str(payload)
-        assert "critic-secret" not in str(info)
+        assert "llm-secret" not in str(info)
 
     @pytest.mark.asyncio
     async def test_search_conversations_status_filter(self, conversation_service):
@@ -1542,7 +1374,6 @@ class TestConversationServiceSearchConversations:
             stored_conv = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir="workspace/project"),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=datetime(2025, 1, 1, 12, i, 0, tzinfo=UTC),
@@ -1556,7 +1387,6 @@ class TestConversationServiceSearchConversations:
                 agent=_sample_agent(),
                 workspace=stored_conv.workspace,
                 execution_status=status,
-                confirmation_policy=stored_conv.confirmation_policy,
             )
             mock_service.get_state.return_value = mock_state
 
@@ -1593,7 +1423,6 @@ class TestConversationServiceSearchConversations:
             stored_conv = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir="workspace/project"),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=datetime(
@@ -1609,7 +1438,6 @@ class TestConversationServiceSearchConversations:
                 agent=_sample_agent(),
                 workspace=stored_conv.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored_conv.confirmation_policy,
             )
             mock_service.get_state.return_value = mock_state
 
@@ -1669,7 +1497,6 @@ class TestConversationServiceSearchConversations:
             stored_conv = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir="workspace/project"),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=datetime(2025, 1, 1, 12, i, 0, tzinfo=UTC),
@@ -1683,7 +1510,6 @@ class TestConversationServiceSearchConversations:
                 agent=_sample_agent(),
                 workspace=stored_conv.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored_conv.confirmation_policy,
             )
             mock_service.get_state.return_value = mock_state
 
@@ -1738,7 +1564,6 @@ class TestConversationServiceSearchConversations:
             stored_conv = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir="workspace/project"),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=created_at,
@@ -1752,7 +1577,6 @@ class TestConversationServiceSearchConversations:
                 agent=_sample_agent(),
                 workspace=stored_conv.workspace,
                 execution_status=status,
-                confirmation_policy=stored_conv.confirmation_policy,
             )
             mock_service.get_state.return_value = mock_state
 
@@ -1780,7 +1604,6 @@ class TestConversationServiceSearchConversations:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -1829,7 +1652,6 @@ class TestConversationServiceCountConversations:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -1854,7 +1676,6 @@ class TestConversationServiceCountConversations:
             stored_conv = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir="workspace/project"),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=datetime(2025, 1, 1, 12, i, 0, tzinfo=UTC),
@@ -1868,7 +1689,6 @@ class TestConversationServiceCountConversations:
                 agent=_sample_agent(),
                 workspace=stored_conv.workspace,
                 execution_status=status,
-                confirmation_policy=stored_conv.confirmation_policy,
             )
             mock_service.get_state.return_value = mock_state
 
@@ -1903,7 +1723,6 @@ class TestConversationServiceCountConversations:
         legacy_conversation = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -1912,7 +1731,6 @@ class TestConversationServiceCountConversations:
         acp_conversation = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 13, 0, 0, tzinfo=UTC),
@@ -1927,7 +1745,6 @@ class TestConversationServiceCountConversations:
                 agent=_sample_agent(),
                 workspace=stored_conv.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored_conv.confirmation_policy,
             )
             conversation_service._event_services[stored_conv.id] = mock_service
 
@@ -1951,11 +1768,8 @@ class TestConversationServiceStartConversation:
         # Create a start conversation request with secrets
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 secrets=test_secrets,
             )
 
@@ -1972,7 +1786,6 @@ class TestConversationServiceStartConversation:
                     agent=request.agent,
                     workspace=request.workspace,
                     execution_status=ConversationExecutionStatus.IDLE,
-                    confirmation_policy=request.confirmation_policy,
                 )
                 mock_event_service.get_state.return_value = mock_state
                 mock_event_service.stored = StoredConversation(
@@ -2016,11 +1829,8 @@ class TestConversationServiceStartConversation:
         # Create a start conversation request without secrets
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
             )
 
             # Mock the EventService constructor and start method
@@ -2036,7 +1846,6 @@ class TestConversationServiceStartConversation:
                     agent=request.agent,
                     workspace=request.workspace,
                     execution_status=ConversationExecutionStatus.IDLE,
-                    confirmation_policy=request.confirmation_policy,
                 )
                 mock_event_service.get_state.return_value = mock_state
                 mock_event_service.stored = StoredConversation(
@@ -2074,9 +1883,8 @@ class TestConversationServiceStartConversation:
 
         request = StartConversationRequest(
             conversation_id=conversation_id,
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=LocalWorkspace(working_dir=repo_dir),
-            confirmation_policy=NeverConfirm(),
             worktree=True,
         )
 
@@ -2094,7 +1902,6 @@ class TestConversationServiceStartConversation:
                 agent=agent or _sample_agent(),
                 workspace=stored.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored.confirmation_policy,
             )
             return mock_event_service
 
@@ -2136,9 +1943,8 @@ class TestConversationServiceStartConversation:
         repo_dir = tmp_path / "repo"
         _init_git_repo(repo_dir)
         request = StartConversationRequest(
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=LocalWorkspace(working_dir=repo_dir),
-            confirmation_policy=NeverConfirm(),
             worktree=True,
         )
         loop_thread = threading.get_ident()
@@ -2160,7 +1966,6 @@ class TestConversationServiceStartConversation:
                 agent=cast(AgentBase, kwargs.get("agent")) or _sample_agent(),
                 workspace=stored.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored.confirmation_policy,
             )
             return mock_event_service
 
@@ -2193,9 +1998,8 @@ class TestConversationServiceStartConversation:
 
         request = StartConversationRequest(
             conversation_id=conversation_id,
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=LocalWorkspace(working_dir=workspace_dir),
-            confirmation_policy=NeverConfirm(),
             worktree=True,
         )
 
@@ -2213,7 +2017,6 @@ class TestConversationServiceStartConversation:
                 agent=agent or _sample_agent(),
                 workspace=stored.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored.confirmation_policy,
             )
             return mock_event_service
 
@@ -2244,9 +2047,8 @@ class TestConversationServiceStartConversation:
 
         request = StartConversationRequest(
             conversation_id=conversation_id,
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
             workspace=LocalWorkspace(working_dir=workspace_dir),
-            confirmation_policy=NeverConfirm(),
             worktree=True,
         )
 
@@ -2264,7 +2066,6 @@ class TestConversationServiceStartConversation:
                 agent=agent or _sample_agent(),
                 workspace=stored.workspace,
                 execution_status=ConversationExecutionStatus.IDLE,
-                confirmation_policy=stored.confirmation_policy,
             )
             return mock_event_service
 
@@ -2491,11 +2292,8 @@ class TestConversationServiceStartConversation:
         # Create a start conversation request with custom conversation_id
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2511,11 +2309,8 @@ class TestConversationServiceStartConversation:
         # Create a start conversation request with custom conversation_id
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2524,11 +2319,8 @@ class TestConversationServiceStartConversation:
             assert is_new
 
             duplicate_request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2556,11 +2348,8 @@ class TestConversationServiceStartConversation:
 
         def make_request():
             return StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2591,11 +2380,8 @@ class TestConversationServiceStartConversation:
 
         source, _ = await conversation_service.start_conversation(
             StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-                confirmation_policy=NeverConfirm(),
             )
         )
         source_service = await conversation_service.get_event_service(source.id)
@@ -2649,7 +2435,6 @@ class TestConversationServiceStartConversation:
         mock_event_service.stored = StoredConversation(
             id=custom_id,
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -2659,11 +2444,8 @@ class TestConversationServiceStartConversation:
 
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2675,7 +2457,6 @@ class TestConversationServiceStartConversation:
                 mock_new_service.stored = StoredConversation(
                     id=custom_id,
                     workspace=request.workspace,
-                    confirmation_policy=request.confirmation_policy,
                     initial_message=request.initial_message,
                     metrics=None,
                     created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -2686,7 +2467,6 @@ class TestConversationServiceStartConversation:
                     agent=request.agent,
                     workspace=request.workspace,
                     execution_status=ConversationExecutionStatus.IDLE,
-                    confirmation_policy=request.confirmation_policy,
                 )
                 mock_new_service.get_state.return_value = mock_state
                 mock_start.return_value = mock_new_service
@@ -2709,7 +2489,6 @@ class TestConversationServiceStartConversation:
         mock_event_service.stored = StoredConversation(
             id=custom_id,
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -2720,18 +2499,14 @@ class TestConversationServiceStartConversation:
             agent=_sample_agent(),
             workspace=mock_event_service.stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=mock_event_service.stored.confirmation_policy,
         )
         mock_event_service.get_state.return_value = mock_state
         conversation_service._event_services[custom_id] = mock_event_service
 
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2755,7 +2530,6 @@ class TestConversationServiceStartConversation:
         stored = StoredConversation(
             id=custom_id,
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -2772,17 +2546,13 @@ class TestConversationServiceStartConversation:
             agent=acp_agent,
             workspace=stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored.confirmation_policy,
         )
         conversation_service._event_services[custom_id] = mock_event_service
 
         with tempfile.TemporaryDirectory() as temp_dir:
             request = StartConversationRequest(
-                agent=FixtureAgent(
-                    llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]
-                ),
+                agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 conversation_id=custom_id,
             )
 
@@ -2809,7 +2579,6 @@ class TestConversationServiceStartConversation:
             stored = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -2844,7 +2613,6 @@ class TestConversationServiceStartConversation:
             stored = StoredConversation(
                 id=uuid4(),
                 workspace=LocalWorkspace(working_dir=temp_dir),
-                confirmation_policy=NeverConfirm(),
                 initial_message=None,
                 metrics=None,
                 created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -2894,7 +2662,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -2926,7 +2693,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -2959,7 +2725,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         acquire_spy = MagicMock(wraps=mock_state._lock.acquire)
         release_spy = MagicMock(wraps=mock_state._lock.release)
@@ -2995,7 +2760,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = state
 
@@ -3070,7 +2834,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.RUNNING,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = state
         conversation_id = sample_stored_conversation.id
@@ -3141,7 +2904,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3175,7 +2937,6 @@ class TestConversationServiceUpdateConversation:
         stored_conversation = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -3190,7 +2951,6 @@ class TestConversationServiceUpdateConversation:
             agent=acp_agent,
             workspace=stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3223,7 +2983,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3256,7 +3015,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3308,7 +3066,6 @@ class TestConversationServiceUpdateConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3367,7 +3124,6 @@ class TestConversationServiceDeleteConversation:
         mock_service.stored = StoredConversation(
             id=conversation_id,
             workspace=LocalWorkspace(working_dir="/tmp/test_workspace"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -3378,7 +3134,6 @@ class TestConversationServiceDeleteConversation:
             agent=_sample_agent(),
             workspace=mock_service.stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=mock_service.stored.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3424,7 +3179,6 @@ class TestConversationServiceDeleteConversation:
             agent=_sample_agent(),
             workspace=sample_stored_conversation.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=sample_stored_conversation.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3476,7 +3230,6 @@ class TestConversationServiceDeleteConversation:
         mock_service.stored = StoredConversation(
             id=conversation_id,
             workspace=LocalWorkspace(working_dir="/tmp/test_workspace"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -3518,7 +3271,6 @@ class TestConversationServiceDeleteConversation:
         mock_service.stored = StoredConversation(
             id=conversation_id,
             workspace=LocalWorkspace(working_dir="/tmp/test_workspace"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -3529,7 +3281,6 @@ class TestConversationServiceDeleteConversation:
             agent=_sample_agent(),
             workspace=mock_service.stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=mock_service.stored.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3566,14 +3317,12 @@ class TestConversationServiceDeleteConversation:
         mock_service.stored = StoredConversation(
             id=conversation_id,
             workspace=LocalWorkspace(working_dir=tmp_path / "workspace"),
-            confirmation_policy=NeverConfirm(),
         )
         mock_service.get_state.return_value = ConversationState(
             id=conversation_id,
             agent=_sample_agent(),
             workspace=mock_service.stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=mock_service.stored.confirmation_policy,
         )
         mock_service.close.side_effect = CredentialSyncError("broker unavailable")
         binding = MagicMock()
@@ -3612,7 +3361,6 @@ class TestConversationServiceDeleteConversation:
         mock_service.stored = StoredConversation(
             id=conversation_id,
             workspace=LocalWorkspace(working_dir="/tmp/test_workspace"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             created_at=datetime(2025, 1, 1, 12, 0, 0, tzinfo=UTC),
@@ -3623,7 +3371,6 @@ class TestConversationServiceDeleteConversation:
             agent=_sample_agent(),
             workspace=mock_service.stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=mock_service.stored.confirmation_policy,
         )
         mock_service.get_state.return_value = mock_state
 
@@ -3740,11 +3487,10 @@ class TestAutoTitle:
         llm_model: str = "gpt-4o",
         llm_usage_id: str = "test-llm",
     ) -> AsyncMock:
-        agent = FixtureAgent(llm=LLM(model=llm_model, usage_id=llm_usage_id), tools=[])
+        agent = FixtureAgent(llm=LLM(model=llm_model, usage_id=llm_usage_id))
         stored = StoredConversation(
             id=uuid4(),
             workspace=LocalWorkspace(working_dir="workspace/project"),
-            confirmation_policy=NeverConfirm(),
             initial_message=None,
             metrics=None,
             title=title,
@@ -4396,26 +4142,15 @@ class TestConversationTreeForkAndNavigate:
 
     async def _start_with_events(self, svc, workspace_dir, texts):
         """Start a conversation and append ``texts`` as user messages (no run)."""
-        from openhands.sdk.testing import TestLLM
-        from tests.agent_server.scripted_llm import (
-            start_conversation_with_test_llm,
+        request = StartConversationRequest(
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
+            workspace=LocalWorkspace(working_dir=str(workspace_dir)),
+            autotitle=False,
         )
-
-        parent_llm = TestLLM(
-            usage_id="test-llm",
-            model="openai/gpt-4o",
-            api_key=SecretStr("unused"),
-        )
-        info = await start_conversation_with_test_llm(
-            svc,
-            parent_llm=parent_llm,
-            workspace_dir=str(workspace_dir),
-            usage_id="test-llm",
-            initial_text=texts[0],
-        )
+        info, _ = await svc.start_conversation(request)
         event_service = await svc.get_event_service(info.id)
         assert event_service is not None
-        for text in texts[1:]:
+        for text in texts:
             await event_service.send_message(
                 Message(role="user", content=[TextContent(text=text)]),
                 run=False,
@@ -4515,7 +4250,6 @@ class TestConversationTreeForkAndNavigate:
                     api_key=SecretStr("sk-fork-test"),
                     usage_id="test-llm",
                 ),
-                tools=[],
             ),
             workspace=LocalWorkspace(working_dir=tmp_path / "workspace"),
         )
@@ -4643,7 +4377,6 @@ class TestConversationSearchScaling:
             stored = StoredConversation(
                 id=conversation_id,
                 workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-                confirmation_policy=NeverConfirm(),
             )
             stored.created_at = datetime(2026, 1, 1, tzinfo=UTC).replace(microsecond=i)
             stored.updated_at = stored.created_at
@@ -4864,9 +4597,8 @@ class TestConversationSearchScaling:
         self._seed(conversations_dir, 5, workspace_dir)
 
         request = StartConversationRequest(
-            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="live-llm"), tools=[]),
+            agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="live-llm")),
             workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-            confirmation_policy=NeverConfirm(),
         )
         async with ConversationService(conversations_dir=conversations_dir) as svc:
             live, _ = await svc.start_conversation(request)
@@ -5018,9 +4750,8 @@ async def test_search_live_conversation_does_not_wait_for_state_lock(tmp_path):
     workspace_dir = tmp_path / "workspace"
     workspace_dir.mkdir()
     request = StartConversationRequest(
-        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm"), tools=[]),
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
-        confirmation_policy=NeverConfirm(),
     )
 
     async with ConversationService(conversations_dir=conversations_dir) as service:
@@ -5132,15 +4863,8 @@ async def test_explicit_agent_wins_over_agent_settings(conversation_service, tmp
     workspace_dir = tmp_path / "workspace"
     workspace_dir.mkdir()
     request = StartConversationRequest(
-        agent=FixtureAgent(
-            llm=LLM(model="gpt-4o", usage_id="test-llm"),
-            tools=[Tool(name="terminal")],
-        ),
-        agent_settings={
-            "agent_kind": "openhands",
-            "llm": {"model": "gpt-4o", "usage_id": "test-llm"},
-            "tools": [{"name": "file_editor"}],
-        },
+        agent=FixtureAgent(llm=LLM(model="gpt-4o", usage_id="test-llm")),
+        agent_settings={"agent_kind": "acp"},
         workspace=LocalWorkspace(working_dir=str(workspace_dir)),
     )
     captured: dict[str, Any] = {}
@@ -5155,7 +4879,6 @@ async def test_explicit_agent_wins_over_agent_settings(conversation_service, tmp
             agent=agent,
             workspace=stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored.confirmation_policy,
         )
         return service
 
@@ -5166,14 +4889,14 @@ async def test_explicit_agent_wins_over_agent_settings(conversation_service, tmp
     ):
         await conversation_service.start_conversation(request)
 
-    assert [t.name for t in captured["agent"].tools] == ["terminal"]
+    assert isinstance(captured["agent"], FixtureAgent)
+    assert captured["agent"].llm.usage_id == "test-llm"
 
 
 @pytest.mark.asyncio
 async def test_settings_launch_builds_the_agent_once(conversation_service, tmp_path):
     from openhands.sdk.settings import ACPAgentSettings
 
-    conversation_service.enable_browser = True
     workspace_dir = tmp_path / "workspace"
     workspace_dir.mkdir()
     request = StartConversationRequest(
@@ -5194,12 +4917,10 @@ async def test_settings_launch_builds_the_agent_once(conversation_service, tmp_p
             agent=agent,
             workspace=stored.workspace,
             execution_status=ConversationExecutionStatus.IDLE,
-            confirmation_policy=stored.confirmation_policy,
         )
         return service
 
     with (
-        patch("openhands.agent_server.launch.is_tool_usable", return_value=True),
         patch.object(
             ACPAgentSettings,
             "create_agent",
@@ -5215,4 +4936,4 @@ async def test_settings_launch_builds_the_agent_once(conversation_service, tmp_p
         await conversation_service.start_conversation(request)
 
     create_agent.assert_called_once()
-    assert captured["agent"].tools == []
+    assert isinstance(captured["agent"], ACPAgent)

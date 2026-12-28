@@ -72,9 +72,7 @@ def _run_turn(tmp_path, updates: list[Any]) -> tuple[list, list]:
         workspace=LocalWorkspace(working_dir=str(tmp_path)),
     )
     state.events.append(
-        SystemPromptEvent(
-            source="agent", system_prompt=TextContent(text="ACP"), tools=[]
-        )
+        SystemPromptEvent(source="agent", system_prompt=TextContent(text="ACP"))
     )
     state.events.append(
         MessageEvent(

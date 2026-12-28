@@ -440,7 +440,7 @@ async def test_exhausted_stream_timeout_transitions_conversation_to_error(
     tmp_path,
 ) -> None:
     conversation = LocalConversation(
-        agent=FixtureAgent(llm=_TimedOutLLM(model="test-model"), tools=[]),
+        agent=FixtureAgent(llm=_TimedOutLLM(model="test-model")),
         workspace=str(tmp_path),
         visualizer=None,
     )

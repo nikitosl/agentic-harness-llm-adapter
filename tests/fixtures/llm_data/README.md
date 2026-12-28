@@ -78,23 +78,3 @@ Contains complete LiteLLM completion logs:
   "latency_sec": 3.305       // Response latency
 }
 ```
-
-
-## Regenerating Test Data
-
-Use the test data generator utility to create new test fixtures:
-
-```bash
-# Generate new test data
-python tests/fixtures/llm_data/test_data_generator.py --api-key YOUR_API_KEY
-
-# Validate existing test data
-python tests/fixtures/llm_data/test_data_generator.py --api-key YOUR_API_KEY --validate-only
-
-# Custom models and messages
-python tests/fixtures/llm_data/test_data_generator.py \
-  --api-key YOUR_API_KEY \
-  --fncall-model "litellm_proxy/openai/gpt-5.5" \
-  --nonfncall-model "litellm_proxy/deepseek/deepseek-chat" \
-  --user-message "Create a Python script that calculates fibonacci numbers"
-```

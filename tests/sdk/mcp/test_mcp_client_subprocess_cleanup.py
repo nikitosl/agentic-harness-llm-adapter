@@ -54,16 +54,19 @@ def _client(client_type: type[MCPClient] = MCPClient) -> MCPClient:
 
 
 def _is_alive(pid: int) -> bool:
-    try:
-        if Path(f"/proc/{pid}/stat").read_text().split()[2] == "Z":
-            return False
-    except FileNotFoundError:
-        return False
+    """Whether ``pid`` runs and is not a zombie, on Linux and macOS."""
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    return True
+    stat = Path(f"/proc/{pid}/stat")
+    if stat.exists():
+        state = stat.read_text().split()[2]
+    else:
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True
+        ).stdout.strip()
+    return bool(state) and not state.startswith("Z")
 
 
 def _wait_until_dead(pid: int) -> None:

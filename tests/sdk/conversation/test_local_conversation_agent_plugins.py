@@ -10,7 +10,6 @@ directory source, so no plugin is fetched and no network is touched.
 """
 
 from pathlib import Path
-from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,11 +17,9 @@ from pydantic import SecretStr
 
 from openhands.sdk import LLM, Conversation
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.config import MCPServer
 from openhands.sdk.plugin import PluginSource
 from openhands.sdk.plugin.format.agent_plugins_mcp import get_plugin_data_dir
-from openhands.sdk.utils.cipher import Cipher
 from tests.fixtures.agents import FixtureAgent
 
 
@@ -31,32 +28,6 @@ FIXTURES = Path(__file__).parents[2] / "fixtures" / "plugins" / "agent_plugins"
 
 def fixture(name: str) -> Path:
     return (FIXTURES / name).resolve()
-
-
-class EmptyMCPClient:
-    def __init__(self):
-        self.tools = []
-        self._tools_reconciled_callback: Any = None
-
-
-class RecordingMCPToolProvider:
-    """Records each MCP server that reaches tool creation, and starts nothing."""
-
-    def __init__(self, created: dict[str, MCPServer]):
-        self.created = created
-        self.client = EmptyMCPClient()
-
-    def create_tools(
-        self,
-        mcp_config: dict[str, MCPServer],
-        timeout: float = 30.0,
-        *,
-        on_tools_changed: Any = None,
-        on_tools_reconciled: Any = None,
-    ) -> MCPClient:
-        self.created.update(mcp_config)
-        self.client._tools_reconciled_callback = on_tools_reconciled
-        return cast(MCPClient, self.client)
 
 
 @pytest.fixture(autouse=True)
@@ -80,9 +51,7 @@ def no_ambient_plugins(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def agent() -> FixtureAgent:
-    return FixtureAgent(
-        llm=LLM(model="test/model", api_key=SecretStr("test-key")), tools=[]
-    )
+    return FixtureAgent(llm=LLM(model="test/model", api_key=SecretStr("test-key")))
 
 
 @pytest.fixture
@@ -99,7 +68,6 @@ def conversation_with(
         agent=agent,
         workspace=workspace,
         plugins=[PluginSource(source=str(fixture(package)))],
-        visualizer=None,
         **kwargs,
     )
 
@@ -157,7 +125,6 @@ class TestSkills:
             agent=agent,
             workspace=workspace,
             plugins=[PluginSource(source=str(fixture("full-package")))],
-            visualizer=None,
         )
 
         assert isinstance(conversation, LocalConversation)
@@ -183,35 +150,21 @@ class TestSkills:
 
 
 class TestMCPServers:
-    """``mcp.json`` servers reach actual tool creation, fully expanded."""
+    """``mcp.json`` servers reach the agent's MCP config, fully expanded."""
 
-    def test_servers_reach_tool_creation(self, agent: FixtureAgent, workspace: Path):
-        created: dict[str, MCPServer] = {}
-        conversation = conversation_with(
-            "full-package",
-            agent,
-            workspace,
-            mcp_tool_provider=RecordingMCPToolProvider(created),
-        )
+    def test_servers_reach_the_agent_config(self, agent: FixtureAgent, workspace: Path):
+        conversation = conversation_with("full-package", agent, workspace)
         assert conversation.agent.mcp_config == {}
 
         conversation._ensure_agent_ready()
 
         assert set(conversation.agent.mcp_config) == {"local-tools", "remote-api"}
-        assert created, "plugin MCP servers never reached create_tools()"
-        assert set(created) == {"local-tools", "remote-api"}
         conversation.close()
 
     def test_placeholders_are_expanded_on_the_constructed_server(
         self, agent: FixtureAgent, workspace: Path, plugin_data_root: Path
     ):
-        created: dict[str, MCPServer] = {}
-        conversation = conversation_with(
-            "full-package",
-            agent,
-            workspace,
-            mcp_tool_provider=RecordingMCPToolProvider(created),
-        )
+        conversation = conversation_with("full-package", agent, workspace)
 
         conversation._ensure_agent_ready()
 
@@ -219,7 +172,7 @@ class TestMCPServers:
         data = str(
             get_plugin_data_dir(fixture("full-package"), data_root=plugin_data_root)
         )
-        server = created["local-tools"]
+        server = conversation.agent.mcp_config["local-tools"]
         assert server.args == ["--root", root, "--cache", f"{data}/cache"]
         assert env_of(server)["TOOLS_STATE"] == f"{data}/state"
         assert server.cwd == f"{data}/work"
@@ -227,22 +180,18 @@ class TestMCPServers:
         assert env_of(server)["PLUGIN_DATA"] == data
         conversation.close()
 
-    def test_the_declared_transport_reaches_the_tool_provider(
+    def test_the_declared_transport_reaches_the_agent_config(
         self, agent: FixtureAgent, workspace: Path
     ):
         """§7.2.1: the transport the entry declares is the one tools connect with."""
-        created: dict[str, MCPServer] = {}
-        conversation = conversation_with(
-            "full-package",
-            agent,
-            workspace,
-            mcp_tool_provider=RecordingMCPToolProvider(created),
-        )
+        conversation = conversation_with("full-package", agent, workspace)
 
         conversation._ensure_agent_ready()
 
-        assert created["local-tools"].transport == "stdio"
-        assert created["remote-api"].transport == "streamable-http"
+        assert conversation.agent.mcp_config["local-tools"].transport == "stdio"
+        assert (
+            conversation.agent.mcp_config["remote-api"].transport == "streamable-http"
+        )
         conversation.close()
 
     def test_placeholders_are_left_untouched_elsewhere(
@@ -253,18 +202,12 @@ class TestMCPServers:
         The configured ``Host`` is gone by this point: the client generates that
         one itself, so it never reaches the server that gets built.
         """
-        created: dict[str, MCPServer] = {}
-        conversation = conversation_with(
-            "full-package",
-            agent,
-            workspace,
-            mcp_tool_provider=RecordingMCPToolProvider(created),
-        )
+        conversation = conversation_with("full-package", agent, workspace)
 
         conversation._ensure_agent_ready()
 
-        stdio = created["local-tools"]
-        remote = created["remote-api"]
+        stdio = conversation.agent.mcp_config["local-tools"]
+        remote = conversation.agent.mcp_config["remote-api"]
         assert stdio.command == str(fixture("full-package") / "bin" / "serve.sh")
         assert "${PLUGIN_ROOT}" in env_of(stdio)
         assert remote.url == "https://api.example.com/mcp?root=${PLUGIN_ROOT}"
@@ -299,35 +242,6 @@ class TestClientExtension:
         ]
         conversation.close()
 
-    def test_agents_are_registered(self, agent: FixtureAgent, workspace: Path):
-        conversation = conversation_with("full-package", agent, workspace)
-
-        with patch(
-            "openhands.sdk.conversation.impl.local_conversation.register_plugin_agents"
-        ) as register:
-            conversation._ensure_plugins_loaded()
-
-        registered = register.call_args.kwargs["agents"]
-        assert [definition.name for definition in registered] == ["full-package-helper"]
-        conversation.close()
-
-    def test_agents_are_registered_with_the_conversation_cipher(
-        self, agent: FixtureAgent, workspace: Path
-    ):
-        """Plugin agents can decrypt the LLM profiles they name."""
-        cipher = Cipher("plugin-profile-key")
-        conversation = conversation_with(
-            "full-package", agent, workspace, cipher=cipher
-        )
-
-        with patch(
-            "openhands.sdk.conversation.impl.local_conversation.register_plugin_agents"
-        ) as register:
-            conversation._ensure_plugins_loaded()
-
-        assert register.call_args.kwargs["cipher"] is cipher
-        conversation.close()
-
 
 class TestFailureBoundaries:
     """A package's broken parts stay broken alone, or stop the plugin entirely."""
@@ -335,20 +249,13 @@ class TestFailureBoundaries:
     def test_broken_entries_do_not_stop_the_conversation(
         self, agent: FixtureAgent, workspace: Path
     ):
-        created: dict[str, MCPServer] = {}
-        conversation = conversation_with(
-            "partial-failures",
-            agent,
-            workspace,
-            mcp_tool_provider=RecordingMCPToolProvider(created),
-        )
+        conversation = conversation_with("partial-failures", agent, workspace)
 
         conversation._ensure_agent_ready()
 
         assert conversation.agent.agent_context is not None
         assert [s.name for s in conversation.agent.agent_context.skills] == ["good"]
         assert set(conversation.agent.mcp_config) == {"good-server"}
-        assert set(created) == {"good-server"}
         conversation.close()
 
     @pytest.mark.parametrize(
@@ -374,13 +281,7 @@ class TestFailureBoundaries:
         self, agent: FixtureAgent, workspace: Path
     ):
         """An ``mcp.json`` targeting another version disables MCP, not the plugin."""
-        created: dict[str, MCPServer] = {}
-        conversation = conversation_with(
-            "mcp-version-mismatch",
-            agent,
-            workspace,
-            mcp_tool_provider=RecordingMCPToolProvider(created),
-        )
+        conversation = conversation_with("mcp-version-mismatch", agent, workspace)
 
         conversation._ensure_agent_ready()
 
@@ -397,15 +298,11 @@ class TestFailureBoundaries:
         """The Claude Code layout at the root contributes nothing here."""
         conversation = conversation_with("wrong-locations", agent, workspace)
 
-        with patch(
-            "openhands.sdk.conversation.impl.local_conversation.register_plugin_agents"
-        ) as register:
-            conversation._ensure_plugins_loaded()
+        conversation._ensure_plugins_loaded()
 
         assert conversation.agent.agent_context is not None
         assert [s.name for s in conversation.agent.agent_context.skills] == ["only"]
         assert conversation.agent.mcp_config == {}
-        register.assert_not_called()
         conversation.close()
 
     def test_non_fatal_manifest_violations_still_configure_the_agent(

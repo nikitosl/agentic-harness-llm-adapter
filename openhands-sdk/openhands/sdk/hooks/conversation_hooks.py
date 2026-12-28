@@ -3,7 +3,6 @@
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from openhands.sdk.conversation.visualizer import ConversationVisualizerBase
 from openhands.sdk.event import (
     ActionEvent,
     Event,
@@ -438,10 +437,6 @@ def create_hook_callback(
     llm: "LLM | None" = None,
     llm_getter: "Callable[[], LLM | None] | None" = None,
     llm_call_context: "LLMCallContext | None" = None,
-    persistence_dir: str | None = None,
-    visualizer: type[ConversationVisualizerBase]
-    | ConversationVisualizerBase
-    | None = None,
     conversation_stats: "ConversationStats | None" = None,
 ) -> tuple[HookEventProcessor, Any]:
     """Create a hook-enabled event callback. Returns (processor, callback).
@@ -457,8 +452,6 @@ def create_hook_callback(
         llm_getter: Callable returning the conversation's current LLM. Preferred
             over ``llm`` so agent hooks follow switch_llm()/switch_profile().
         llm_call_context: Runtime context inherited by agent hook conversations.
-        persistence_dir: Directory used to persist agent hook sub-conversation events.
-        visualizer: Visualizer instance passed to agent hook sub-conversations.
         conversation_stats: Parent conversation stats that should include hook spend.
 
     Returns:
@@ -471,8 +464,6 @@ def create_hook_callback(
         llm=llm,
         llm_getter=llm_getter,
         llm_call_context=llm_call_context,
-        persistence_dir=persistence_dir,
-        visualizer=visualizer,
         conversation_stats=conversation_stats,
     )
 

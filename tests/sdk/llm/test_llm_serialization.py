@@ -125,7 +125,6 @@ def test_llm_private_attributes_not_serialized() -> None:
     # (LLM creates telemetry automatically)
     assert deserialized_llm._model_info is None
     assert deserialized_llm._tokenizer is None
-    assert deserialized_llm.native_tool_calling is True
     assert (
         deserialized_llm._session is not None
     )  # LLM creates its session (metrics + telemetry) automatically

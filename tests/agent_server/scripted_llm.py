@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import functools
 import time
-from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
@@ -22,15 +21,14 @@ from pydantic import PrivateAttr, SecretStr
 
 from openhands.agent_server.conversation_service import ConversationService
 from openhands.agent_server.models import ConversationInfo, StartConversationRequest
-from openhands.sdk import LLM, Tool
+from openhands.sdk import LLM
 from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.llm import Message, TextContent
 from openhands.sdk.llm.llm_response import LLMResponse
 from openhands.sdk.llm.streaming import AnyTokenCallbackType, TokenCallbackType
-from openhands.sdk.testing import TestLLM
-from openhands.sdk.tool.tool import ToolDefinition
 from openhands.sdk.workspace import LocalWorkspace
 from tests.fixtures.agents import ScriptedReplyAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 if TYPE_CHECKING:
@@ -59,8 +57,6 @@ class SlowTestLLM(TestLLM):
     def completion(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: TokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs: Any,
@@ -69,8 +65,6 @@ class SlowTestLLM(TestLLM):
             time.sleep(self._latency_s)
         return super().completion(
             messages,
-            tools,
-            add_security_risk_prediction,
             on_token,
             call_context=call_context,
             **kwargs,
@@ -79,8 +73,6 @@ class SlowTestLLM(TestLLM):
     async def acompletion(
         self,
         messages: list[Message],
-        tools: Sequence[ToolDefinition] | None = None,
-        add_security_risk_prediction: bool = False,
         on_token: AnyTokenCallbackType | None = None,
         call_context: LLMCallContext | None = None,
         **kwargs: Any,
@@ -96,8 +88,6 @@ class SlowTestLLM(TestLLM):
             functools.partial(
                 parent_completion,
                 messages,
-                tools,
-                add_security_risk_prediction,
                 on_token,
                 call_context,
                 **kwargs,
@@ -111,9 +101,9 @@ def placeholder_llm(usage_id: str) -> LLM:
     The agent-server's ``_start_conversation`` does ``model_dump(mode='json')``
     then revalidates from JSON, which strips TestLLM's private scripted
     responses. We pass this placeholder through that round-trip and swap in
-    the real TestLLM via ``conversation.switch_llm`` *after* the conversation
-    is created — switch_llm uses ``model_copy(update={'llm': ...})`` which
-    preserves the TestLLM instance and its scripted state.
+    the real TestLLM on the conversation's agent *after* the conversation
+    is created — ``model_copy(update={'llm': ...})`` preserves the TestLLM
+    instance and its scripted state.
     """
     return LLM(usage_id=usage_id, model="openai/gpt-4o", api_key=SecretStr("unused"))
 
@@ -137,8 +127,6 @@ async def start_conversation_with_test_llm(
     parent_llm: TestLLM,
     workspace_dir: str,
     usage_id: str,
-    tools: list[Tool] | None = None,
-    tool_concurrency_limit: int = 1,
     initial_text: str | None = "stress test",
 ) -> ConversationInfo:
     """Create a conversation, install ``parent_llm``, then optionally queue
@@ -151,18 +139,14 @@ async def start_conversation_with_test_llm(
     Why we *don't* use StartConversationRequest.initial_message:
         ``_start_conversation`` calls ``send_message(..., run_after_send=True)``
         for the initial message — which schedules a fire-and-forget run
-        BEFORE this helper has had a chance to install the TestLLM via
-        ``switch_llm``. The placeholder LLM then makes a real network call,
-        triggers retries, and the explicit /run later fights it (409, races,
-        flake). Queueing the message after switch_llm with run=False keeps
-        the run path single-shot and deterministic.
+        BEFORE this helper has had a chance to install the TestLLM. The
+        placeholder LLM then makes a real network call, triggers retries,
+        and the explicit /run later fights it (409, races, flake). Queueing
+        the message after the swap with run=False keeps the run path
+        single-shot and deterministic.
     """
     request = StartConversationRequest(
-        agent=ScriptedReplyAgent(
-            llm=placeholder_llm(usage_id),
-            tools=tools or [],
-            tool_concurrency_limit=tool_concurrency_limit,
-        ),
+        agent=ScriptedReplyAgent(llm=placeholder_llm(usage_id)),
         workspace=LocalWorkspace(working_dir=workspace_dir),
         # initial_message intentionally omitted — see docstring.
         autotitle=False,
@@ -176,7 +160,9 @@ async def start_conversation_with_test_llm(
         f"violation."
     )
     conv = event_service.get_conversation()
-    conv.switch_llm(parent_llm)
+    conv.agent = conv.agent.model_copy(update={"llm": parent_llm})
+    with conv.state:
+        conv.state.agent = conv.agent
 
     if initial_text is not None:
         await event_service.send_message(

@@ -1,7 +1,7 @@
 # Bash commands and bash events
 
 Out-of-band shell commands that a consumer (Agent Canvas terminal tabs, the
-SDK's `RemoteWorkspace`, automations) runs on the server without going
+TypeScript client's `RemoteWorkspace`, automations) runs on the server without going
 through the agent: they never appear in the conversation's event stream and
 the model never sees them. Each command is a `BashCommand` event followed by
 one or more `BashOutput` events (stdout and stderr cut into 1 MiB chunks, the
@@ -13,7 +13,7 @@ conversation-scoped `/api/conversations/{id}/bash/...` service (cwd defaults
 to the conversation workspace and must stay inside it, history stored with
 the conversation, no socket).
 
-Source: `openhands-agent-server/openhands/agent_server/bash_router.py`, `openhands-agent-server/openhands/agent_server/bash_service.py`, `openhands-agent-server/openhands/agent_server/runtime_router.py`, `openhands-agent-server/openhands/agent_server/dependencies.py`, `openhands-agent-server/openhands/agent_server/sockets.py`, `openhands-agent-server/openhands/agent_server/models.py`, `openhands-sdk/openhands/sdk/utils/command.py`, `openhands-sdk/openhands/sdk/workspace/remote/remote_workspace_mixin.py`, `clients/typescript/src/client/bash-client.ts`, `clients/typescript/src/events/bash-websocket-client.ts`
+Source: `openhands-agent-server/openhands/agent_server/bash_router.py`, `openhands-agent-server/openhands/agent_server/bash_service.py`, `openhands-agent-server/openhands/agent_server/runtime_router.py`, `openhands-agent-server/openhands/agent_server/dependencies.py`, `openhands-agent-server/openhands/agent_server/sockets.py`, `openhands-agent-server/openhands/agent_server/models.py`, `openhands-sdk/openhands/sdk/utils/command.py`, `clients/typescript/src/client/bash-client.ts`, `clients/typescript/src/events/bash-websocket-client.ts`
 
 Routes: `GET /api/conversations/{runtime_conversation_id}/bash/bash_events/search`,
 `GET /api/conversations/{runtime_conversation_id}/bash/bash_events/{event_id}`,
@@ -42,13 +42,13 @@ Routes: `GET /api/conversations/{runtime_conversation_id}/bash/bash_events/searc
 - `F13.get-events`: `GET /api/bash/bash_events/{event_id}` returns one event by its hex id (404 when unknown), and `GET /api/bash/bash_events/` with a JSON array body returns events in input order with `null` for missing ids (422 without a body).
 - `F13.search`: search filters by `kind__eq`, `command_id__eq` (outputs only), a UTC `timestamp__gte`/`timestamp__lt` window, sorts with `sort_order`, pages with `limit`/`next_page_id`, and rejects bad parameters with 422.
 - `F13.timestamp-offset`: a `timestamp__gte` with a non-UTC offset selects the same instant as its UTC spelling.
-- `F13.output-chunks`: output over 1 MiB is stored as ordered `BashOutput` chunks of 1048576 characters plus a final chunk with the exit code; `order__gt` skips seen chunks, and the SDK's `RemoteWorkspace.execute_command` reassembles them.
+- `F13.output-chunks`: output over 1 MiB is stored as ordered `BashOutput` chunks of 1048576 characters plus a final chunk with the exit code; and `order__gt` skips seen chunks.
 - `F13.order-gt-paging`: `order__gt` filters before `limit` applies, so a poller asking for outputs after order N with a small page gets them.
 - `F13.execute-large-output`: `execute_bash_command` returns the complete stdout of a command whose output is over 1 MiB.
 - `F13.timeout`: a command that outlives its `timeout` is killed with its process group and reports `exit_code` -1.
 - `F13.stop`: stopping a running command by id terminates only that command (final `exit_code` -15, process gone) while another command finishes normally.
 - `F13.stop-idempotent`: stopping an already finished command (hex or dashed id) returns 200, an unknown id 404 and a non-UUID id 422.
-- `F13.scoped-cwd`: conversation-scoped commands run in the conversation workspace by default, accept an absolute cwd inside it (also through the SDK's `runtime_conversation_id`), and reject a cwd outside it, an escaping `..` path or a relative path with 422.
+- `F13.scoped-cwd`: conversation-scoped commands run in the conversation workspace by default, accept an absolute cwd inside it, and reject a cwd outside it, an escaping `..` path or a relative path with 422.
 - `F13.scoped-routes`: the conversation-scoped execute, start, stop, get, batch get and search routes work on the conversation's own history, and the command's files land in the workspace.
 - `F13.scoped-isolation`: scoped events are invisible to the global search, the global socket, the global stop route and other conversations, and are stored under the conversation's directory.
 - `F13.scoped-unknown`: every conversation-scoped bash route answers 404 `Conversation not found` for an unknown conversation id.
@@ -75,11 +75,6 @@ Routes: `GET /api/conversations/{runtime_conversation_id}/bash/bash_events/searc
   `<conversations_path>/<conversation hex>/bash_events`.
 - WebSocket: `/sockets/bash-events` (global scope only), first-frame auth,
   `resend_mode=all` replay, client frames start commands.
-- Python SDK: `RemoteWorkspace.execute_command()` (start, then polls search
-  with `kind__eq=BashOutput`, `command_id__eq` and `order__gt`, joining every
-  chunk), `start_command()`, `get_command_output()`, `stop_command()` (treats
-  404 as already stopped); with `runtime_conversation_id=...` the same calls
-  use the conversation-scoped prefix. `AsyncRemoteWorkspace` mirrors them.
 - TypeScript client: `BashClient` (`searchEvents`, `getEvent`, `getEvents`,
   `batchGetEvents`, `startCommand`, `executeCommand`, `clearEvents`,
   `stopCommand`, scoped through `conversationId`), `BashWebSocketClient`
@@ -92,9 +87,8 @@ Routes: `GET /api/conversations/{runtime_conversation_id}/bash/bash_events/searc
 - Agent Canvas (context only): terminal tabs start and poll commands through
   these routes.
 
-The recipes drive REST and the WebSocket directly, plus two small SDK
-programs (`exec`) for `RemoteWorkspace.execute_command` in both scopes and
-one raw `websockets` program that holds the 51 sockets of
+The recipes drive REST and the WebSocket directly, plus one raw
+`websockets` program that holds the 51 sockets of
 `F13.ws-subscriber-cap` in a single process.
 
 ## Driving it with control-agent-server
@@ -438,7 +432,7 @@ Preconditions:
   `+02:00` window selects the same instant. A bound without an offset is
   read as UTC.
 - **Output chunks (`F13.output-chunks`).** 1,100,012 characters of output,
-  read back through search and through the SDK.
+  read back through search.
   ```sh
   BIG_CMD=$(control-agent-server api POST /api/bash/execute_bash_command \
     --json '{"command": "yes a | head -c 1100000; echo QA_F13_TAIL", "timeout": 60}' \
@@ -450,20 +444,10 @@ Preconditions:
   control-agent-server api GET /api/bash/bash_events/search --query command_id__eq="$BIG_CMD" \
     --query order__gt=0 --check items len-eq 1 --check items.0.order eq 1 \
     --check items.0.stdout contains QA_F13_TAIL --save F13.output-chunks/order-gt-0 --field items.0.order
-  cat > "$AGENT_SERVER_VERIFY_RUN/fixtures/qa_f13_sdk_big.py" <<'PY'
-  import os
-  from openhands.sdk.workspace import RemoteWorkspace
-  ws = RemoteWorkspace(host=os.environ["AGENT_SERVER_URL"], api_key=os.environ["SESSION_API_KEY"], working_dir=os.environ["AGENT_SERVER_VERIFY_RUN"])
-  r = ws.execute_command("yes a | head -c 1100000; echo QA_F13_TAIL", timeout=60)
-  assert r.exit_code == 0 and len(r.stdout) == 1100012 and r.stdout.endswith("a\nQA_F13_TAIL\n"), (r.exit_code, len(r.stdout))
-  print("QA_F13_SDK_BIG_OK", len(r.stdout))
-  PY
-  control-agent-server exec --expect-output QA_F13_SDK_BIG_OK --save F13.output-chunks/sdk -- \
-    .venv/bin/python "$AGENT_SERVER_VERIFY_RUN/fixtures/qa_f13_sdk_big.py"
   ```
   Search returns two chunks (1048576 characters without an exit code, then
   51436 ending in `QA_F13_TAIL` with `exit_code` 0); `order__gt=0` returns
-  only the second; the SDK prints `QA_F13_SDK_BIG_OK 1100012`.
+  only the second.
 - **Order filter and paging (`F13.order-gt-paging`).** A poller
   that has seen order 0 asks for the next output, one per page.
 
@@ -480,10 +464,9 @@ Preconditions:
   positive control: the filter works). Expected: the one-item page holds
   chunk 1 as well: `_search_bash_events_sync` (`bash_service.py`) drops
   outputs with `order <= order__gt` before `limit` counts them, and
-  `next_page_id` names the next event that passes the filter. The Python SDK
-  polls with `order__gt` and `limit=100` and ignores `next_page_id`, so this
-  is what lets `RemoteWorkspace.execute_command` get chunk 100 onwards: each
-  poll returns the next 100 chunks after the highest order it has seen. An
+  `next_page_id` names the next event that passes the filter, so a poller
+  that asks with `order__gt` and `limit=100` and ignores `next_page_id` gets
+  the next 100 chunks after the highest order it has seen. An
   end-to-end check (`yes a | head -c 106000000; echo QA_F13_HUGE_TAIL`)
   writes 100 MiB of event files, so it is not a recipe here.
 - **Large output through execute (`F13.execute-large-output`).**
@@ -562,10 +545,10 @@ Preconditions:
   control-agent-server api POST /api/bash/bash_commands/not-a-uuid/stop --expect 422
   ```
   Finished commands (by hex or dashed id) return `{"success": true}`; an id
-  that was never started is 404 (the SDK and TS client treat that as already
+  that was never started is 404 (the TS client treats that as already
   stopped); a non-UUID is 422.
 - **Scoped cwd (`F13.scoped-cwd`).** Default, inside, outside, escaping,
-  relative, and the SDK's scoped workspace.
+  relative.
   ```sh
   control-agent-server api POST "/api/conversations/$CID/bash/execute_bash_command" \
     --json '{"command": "pwd; mkdir -p qa-sub"}' --expect 200 --check exit_code eq 0 \
@@ -582,22 +565,10 @@ Preconditions:
   control-agent-server api POST "/api/conversations/$CID/bash/execute_bash_command" \
     --json '{"command": "pwd", "cwd": "qa-sub"}' --expect 422 \
     --check detail eq 'cwd must be inside the conversation workspace'
-  cat > "$AGENT_SERVER_VERIFY_RUN/fixtures/qa_f13_sdk_scoped.py" <<'PY'
-  import os, sys
-  from openhands.sdk.workspace import RemoteWorkspace
-  ws = RemoteWorkspace(host=os.environ["AGENT_SERVER_URL"], api_key=os.environ["SESSION_API_KEY"],
-                       working_dir=sys.argv[2], runtime_conversation_id=sys.argv[1])
-  r = ws.execute_command("pwd", timeout=30)
-  assert r.exit_code == 0 and r.stdout == sys.argv[2] + "\n", (r.exit_code, r.stdout, r.stderr)
-  print("QA_F13_SDK_SCOPED_OK")
-  PY
-  control-agent-server exec --expect-output QA_F13_SDK_SCOPED_OK --save F13.scoped-cwd/sdk -- \
-    .venv/bin/python "$AGENT_SERVER_VERIFY_RUN/fixtures/qa_f13_sdk_scoped.py" "$CID" "$WS1"
   ```
   `pwd` prints the workspace, then `qa-sub`; another conversation's
   workspace, an escaping path and a relative path are 422 with
-  `cwd must be inside the conversation workspace`; the SDK with
-  `runtime_conversation_id` lands in the same workspace.
+  `cwd must be inside the conversation workspace`.
 - **Scoped routes (`F13.scoped-routes`).** Execute, read back, start and stop
   inside conversation `CID`.
   ```sh
@@ -845,7 +816,7 @@ Preconditions:
   command (filter frames by `command_id`), there is no connect-time frame,
   frames keep `null` fields, and at most 50 subscribers are accepted (the
   51st is closed with 1013, `F13.ws-subscriber-cap`). Conversation-scoped commands have no socket;
-  poll scoped search (the Python SDK always polls).
+  poll scoped search.
 - `execute_bash_command` holds the HTTP request open for the whole command;
   give `api --timeout` more than the command's `timeout`.
 - `DELETE .../bash_events` does not stop running commands; their later

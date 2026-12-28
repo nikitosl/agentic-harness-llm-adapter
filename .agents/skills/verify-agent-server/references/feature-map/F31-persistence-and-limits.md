@@ -43,7 +43,6 @@ Routes: none
 - `F31.config-null-override`: `OH_<FIELD>_IS_NONE=1` clears a value the configuration file sets, as a non-null `OH_*` value replaces it (seen through `app_backend_public_url` in `/server_info`).
 - `F31.config-invalid-fails-fast`: a non-numeric `OH_MAX_CONCURRENT_RUNS` or an out-of-range limit in the configuration file stops the server during startup instead of serving with a default.
 - `F31.config-silent-env`: an `OH_*` boolean other than `1`/`true` is read as false (it overrides a `true` in the configuration file) and a `Literal` variable outside its choices falls back to the default; the server starts either way, while the same invalid choice in the file stops startup.
-- `F31.tmux-dir-cleanup`: a server that defaulted its own per-process `TMUX_TMPDIR` removes that directory when it stops.
 - `F31.storage-retention`: with the Docker runtime, `conversation_storage_retention_days` archives a stopped conversation inactive past the limit (events readable, resume and proxied routes 410, runtime directory gone), and `conversation_storage_disk_budget` sheds a stopped workspace's gitignored directories while keeping its files, ignored individual files and nested Git checkouts; the runtime remains resumable.
 - `F31.search-unreadable-record`: with one conversation's `base_state.json` failing validation and another's `meta.json` not parsing (both damaged on disk while the server was serving), search answers 200 after a restart with every readable conversation in `items` and each damaged one in `broken_items` (`reason` `state` with its stored title and tags, or `metadata` with no title), count includes them, and DELETE removes each damaged conversation's directory while the fork source and the workspace stay.
 
@@ -71,7 +70,7 @@ Routes: none
   `null`, or `OH_CONVERSATION_IDLE_TTL_SECONDS_IS_NONE=1`, disables
   eviction),
   `max_concurrent_runs` / `OH_MAX_CONCURRENT_RUNS` (10), `OH_SECRET_KEY` (the
-  cipher for secrets at rest), `TMUX_TMPDIR`, and with the Docker runtime
+  cipher for secrets at rest), and with the Docker runtime
   only `conversation_storage_retention_days` and
   `conversation_storage_disk_budget` (unset by default). How any `OH_*`
   boolean or choice is parsed is seen through `deferred_init` /
@@ -759,28 +758,6 @@ Preconditions:
   file stops startup with pydantic's `literal_error`, as a non-numeric
   integer variable does (`F31.config-invalid-fails-fast`): only the
   environment parser is lenient for booleans and choices.
-- **Per-process tmux directory removed on stop (`F31.tmux-dir-cleanup`).**
-  A second run whose `TMUX_TMPDIR` is empty, so the server picks its own.
-  ```sh
-  B=$(control-agent-server launch --new --name f31-tmux --env TMUX_TMPDIR= --print-run)
-  trap 'control-agent-server stop --run "$B" >/dev/null 2>&1 || true' EXIT
-  PIDB=$(jq -r .pid "$B/run.json")
-  TD="$(python3 -c 'import tempfile; print(tempfile.gettempdir())')/openhands-agent-server-$PIDB"
-  control-agent-server logs --run "$B" --grep 'TMUX_TMPDIR not set' --expect-min 1
-  test -d "$TD"
-  control-agent-server stop --run "$B" | jq -e '.server == "terminated"'
-  trap 'rm -rf -- "$TD" || true' EXIT
-  control-agent-server assert --value "$([ -e "$TD" ] && echo true || echo false)" --check . eq false
-  trap - EXIT
-  ```
-  Expected: the directory is gone after a graceful stop (`stop` reports
-  `terminated`, not `killed`, so the lifespan shutdown ran). The log line
-  and the directory existing while `B` runs are the positive controls.
-  The server logs `TMUX_TMPDIR not set; defaulting to per-server tmux
-  directory /tmp/openhands-agent-server-<pid>`, creates it, and at shutdown
-  (`api_lifespan`) restores the variable and removes that directory. A
-  `TMUX_TMPDIR` the user provided is kept and never removed. The `trap`
-  removes a leftover if the assertion fails.
 - **Storage retention and disk budget (`F31.storage-retention`).**
   Needs: `docker`
 
@@ -965,8 +942,8 @@ Preconditions:
   pause, interrupt, `agent_final_response` and the events socket do. Eviction
   and takeover are invisible in the API: read `owner_lease.json` and the log.
 - The server log is wrapped by Rich: a long message is split over several
-  lines. Grep short phrases (`Taking over conversation`, `Evicted idle`,
-  `TMUX_TMPDIR not set`), and count matches before and after because the log
+  lines. Grep short phrases (`Taking over conversation`, `Evicted idle`),
+  and count matches before and after because the log
   keeps every earlier start of the run.
 - A second server reads the catalog once, at its own startup. Conversations
   created on the owner afterwards are 404 there until it restarts, and its
@@ -1012,18 +989,6 @@ Preconditions:
   instead (`env_parser.py`, `F31.config-silent-env`). The configuration
   file is validated strictly. `launch` and `restart` report the failure as
   exit 3 `Server exited ... during startup`.
-- The launcher always sets a short per-run `TMUX_TMPDIR` and removes it on
-  `stop`; `--env TMUX_TMPDIR=` (empty) makes the server choose its own.
-  Startup kills tmux sessions on the `openhands` sockets of whatever
-  `TMUX_TMPDIR` it gets, so never share one between servers.
-- Startup never removes a dead tmux socket file: an `openhands-<32 hex>`
-  socket under `$TMUX_TMPDIR/tmux-<uid>/` whose tmux server was SIGKILLed, or
-  a socket file with no listener, is still there after the next start and
-  every restart, and startup probes each socket file by starting a `tmux`
-  client. A persistent `TMUX_TMPDIR` the user provides (not the per-process
-  default that `F31.tmux-dir-cleanup` removes) therefore grows without bound
-  and slows startup
-  ([#7130](https://github.com/OpenHands/software-agent-sdk/issues/7130)).
 - A second run launched with `--share-conversations-from` has its own
   `OH_SECRET_KEY`, settings, secrets and profiles: it does not share the
   owner's cipher, so the bullets above take over only conversations without

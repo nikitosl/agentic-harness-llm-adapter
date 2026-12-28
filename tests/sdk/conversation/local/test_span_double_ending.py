@@ -15,7 +15,7 @@ from tests.fixtures.agents import FixtureAgent
 def create_test_agent() -> FixtureAgent:
     """Create a test agent."""
     llm = LLM(model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm")
-    return FixtureAgent(llm=llm, tools=[])
+    return FixtureAgent(llm=llm)
 
 
 def test_no_double_span_ending_warning(caplog):
@@ -27,18 +27,13 @@ def test_no_double_span_ending_warning(caplog):
     # Create a temporary workspace
     with tempfile.TemporaryDirectory() as temp_dir:
         # Create conversation
-        conversation = LocalConversation(
-            agent=agent,
-            workspace=temp_dir,
-            visualizer=None,  # Disable visualization to simplify test
-        )
+        conversation = LocalConversation(agent=agent, workspace=temp_dir)
 
         # Capture logs at WARNING level
         with caplog.at_level(logging.WARNING):
             # Mock the agent.step to raise an exception to trigger the finally block
-            with patch(
-                "openhands.sdk.agent.agent.Agent.step",
-                side_effect=Exception("Test exception"),
+            with patch.object(
+                FixtureAgent, "step", side_effect=Exception("Test exception")
             ):
                 # Try to run the conversation (will fail due to mocked exception)
                 with pytest.raises(Exception):
@@ -71,9 +66,7 @@ def test_span_ending_with_successful_run(caplog):
     # Create a temporary workspace
     with tempfile.TemporaryDirectory() as temp_dir:
         # Create conversation
-        conversation = LocalConversation(
-            agent=agent, workspace=temp_dir, visualize=False
-        )
+        conversation = LocalConversation(agent=agent, workspace=temp_dir)
 
         # Mock the agent.step to finish immediately (no iterations)
         def finish_immediately(*args, **kwargs):
@@ -83,9 +76,7 @@ def test_span_ending_with_successful_run(caplog):
 
         # Capture logs at WARNING level
         with caplog.at_level(logging.WARNING):
-            with patch(
-                "openhands.sdk.agent.agent.Agent.step", side_effect=finish_immediately
-            ):
+            with patch.object(FixtureAgent, "step", side_effect=finish_immediately):
                 # Run the conversation successfully
                 conversation.run()
 
@@ -114,9 +105,7 @@ def test_no_span_operations_when_observability_disabled(caplog):
     # Create a temporary workspace
     with tempfile.TemporaryDirectory() as temp_dir:
         # Create conversation
-        conversation = LocalConversation(
-            agent=agent, workspace=temp_dir, visualize=False
-        )
+        conversation = LocalConversation(agent=agent, workspace=temp_dir)
 
         # Mock the agent.step to finish immediately
         def finish_immediately(*args, **kwargs):
@@ -127,9 +116,7 @@ def test_no_span_operations_when_observability_disabled(caplog):
         # Capture logs at WARNING level
         with caplog.at_level(logging.WARNING):
             # Run and close the conversation
-            with patch(
-                "openhands.sdk.agent.agent.Agent.step", side_effect=finish_immediately
-            ):
+            with patch.object(FixtureAgent, "step", side_effect=finish_immediately):
                 conversation.run()
             conversation.close()
 

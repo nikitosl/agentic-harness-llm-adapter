@@ -1,9 +1,9 @@
 import uuid
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import TYPE_CHECKING, Annotated, ClassVar
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar
 
-from pydantic import ConfigDict, Field, field_validator
+from pydantic import ConfigDict, Field, field_validator, model_validator
 from rich.text import Text
 
 from openhands.sdk.event.types import ROOT_PARENT_ID, EventID, SourceType
@@ -22,6 +22,10 @@ class Event(DiscriminatedUnionMixin, ABC):
     """Base class for all events."""
 
     model_config: ClassVar[ConfigDict] = ConfigDict(extra="forbid", frozen=True)
+    #: Fields an older version wrote that no longer exist. Saved events still
+    #: carry them, so loading drops them instead of failing.
+    _retired_fields: ClassVar[frozenset[str]] = frozenset()
+
     id: EventID = Field(
         default_factory=lambda: str(uuid.uuid4()),
         description="Unique event id (ULID/UUID)",
@@ -39,6 +43,13 @@ class Event(DiscriminatedUnionMixin, ABC):
             "rule). Events sharing a parent_id are sibling branches."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_retired_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict) and cls._retired_fields:
+            return {k: v for k, v in data.items() if k not in cls._retired_fields}
+        return data
 
     @field_validator("id")
     @classmethod

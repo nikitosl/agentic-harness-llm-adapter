@@ -43,8 +43,7 @@ def _import_roots() -> list[str]:
     """
     repo_root = Path(__file__).resolve().parents[2]
     roots = [
-        str(repo_root / pkg)
-        for pkg in ("openhands-sdk", "openhands-tools", "openhands-agent-server")
+        str(repo_root / pkg) for pkg in ("openhands-sdk", "openhands-agent-server")
     ]
     roots += list(sys.path)
     roots.append(site.getusersitepackages())
@@ -134,11 +133,6 @@ _IMPORT_TIME_CALL_SITES: dict[str, tuple[str, str, str]] = {
         "openhands.sdk.extensions.installation.manager",
         "DEFAULT_CACHE_DIR",
         "cache/extensions",
-    ),
-    "agent_soul_path": (
-        "openhands.sdk.agent.base",
-        "_SOUL_PATH",
-        "SOUL.md",
     ),
 }
 
@@ -292,18 +286,6 @@ def test_hook_config_reads_user_hooks_json(persistence_dir: Path) -> None:
     assert cfg.pre_tool_use[0].hooks[0].command == "echo hi"
 
 
-def test_load_user_agents_reads_persistence_dir(persistence_dir: Path) -> None:
-    from openhands.sdk.subagent.load import load_user_agents
-
-    agents_dir = persistence_dir / "agents"
-    agents_dir.mkdir(parents=True)
-    (agents_dir / "reviewer.md").write_text(
-        "---\nname: reviewer\ndescription: reviews code\n---\nBe a reviewer.\n"
-    )
-    names = {a.name for a in load_user_agents()}
-    assert "reviewer" in names
-
-
 def test_load_memory_reads_user_index(persistence_dir: Path) -> None:
     from openhands.sdk.context.memory import load_memory
 
@@ -316,39 +298,15 @@ def test_load_memory_reads_user_index(persistence_dir: Path) -> None:
 
 
 def test_prompt_jinja_cache_lives_in_persistence_dir(persistence_dir: Path) -> None:
-    from openhands.sdk.agent import base
     from openhands.sdk.context.prompts import prompt as prompt_mod
 
+    templates_dir = Path(prompt_mod.__file__).parent / "templates"
     prompt_mod._get_env.cache_clear()
     try:
-        prompt_mod._get_env(base._BUILTIN_PROMPT_DIR)
+        prompt_mod._get_env(str(templates_dir))
         assert (persistence_dir / "cache" / "jinja").is_dir()
     finally:
         prompt_mod._get_env.cache_clear()
-
-
-def test_tom_consult_file_store_root(persistence_dir: Path) -> None:
-    pytest.importorskip("tom_swe")
-    from typing import cast
-
-    from openhands.sdk.conversation.state import ConversationState
-    from openhands.sdk.io import LocalFileStore
-    from openhands.tools.tom_consult.definition import (
-        SleeptimeComputeTool,
-        TomConsultTool,
-    )
-    from openhands.tools.tom_consult.executor import TomConsultExecutor
-
-    # ``create`` ignores ``conv_state`` (state is passed at execution time), so a
-    # typed ``None`` keeps pyright happy without building a full state object.
-    conv_state = cast(ConversationState, None)
-    for tool_cls in (TomConsultTool, SleeptimeComputeTool):
-        tools = tool_cls.create(conv_state=conv_state)
-        executor = tools[0].executor
-        assert isinstance(executor, TomConsultExecutor)
-        file_store = executor.file_store
-        assert isinstance(file_store, LocalFileStore)
-        assert file_store.root == str(persistence_dir)
 
 
 def test_canvas_extensions_dir_uses_persistence_dir(persistence_dir: Path) -> None:

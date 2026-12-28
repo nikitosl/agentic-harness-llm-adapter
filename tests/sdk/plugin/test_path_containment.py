@@ -14,7 +14,6 @@ from openhands.sdk.skills import utils as skills_utils
 
 
 SKILL = "---\nname: {name}\ndescription: A skill\n---\nBody\n"
-AGENT = "---\nname: {name}\ndescription: An agent\n---\nPrompt\n"
 COMMAND = "---\ndescription: A command\n---\nDo it\n"
 HOOKS = {
     "hooks": {
@@ -141,22 +140,13 @@ def test_root_skill_escaping_root_is_skipped(plugin_dir, outside):
     assert ClaudeCodePluginFormat().load_skills(plugin_dir) == []
 
 
-@pytest.mark.parametrize(
-    ("kind", "content", "loader"),
-    [
-        ("agents", AGENT.format(name="x"), ClaudeCodePluginFormat.load_agents),
-        ("commands", COMMAND, ClaudeCodePluginFormat.load_commands),
-    ],
-)
-def test_escaping_agent_and_command_files_are_skipped(
-    plugin_dir, outside, kind, content, loader
-):
-    (outside / "evil.md").write_text(content.replace("name: x", "name: evil"))
-    (plugin_dir / kind).mkdir()
-    (plugin_dir / kind / "good.md").write_text(content.replace("name: x", "name: good"))
-    (plugin_dir / kind / "evil.md").symlink_to(outside / "evil.md")
+def test_escaping_command_files_are_skipped(plugin_dir, outside):
+    (outside / "evil.md").write_text(COMMAND)
+    (plugin_dir / "commands").mkdir()
+    (plugin_dir / "commands" / "good.md").write_text(COMMAND)
+    (plugin_dir / "commands" / "evil.md").symlink_to(outside / "evil.md")
 
-    loaded = loader(ClaudeCodePluginFormat(), plugin_dir)
+    loaded = ClaudeCodePluginFormat().load_commands(plugin_dir)
 
     assert [item.name for item in loaded] == ["good"]
 
@@ -164,8 +154,6 @@ def test_escaping_agent_and_command_files_are_skipped(
 def test_extension_directory_escaping_root_is_denied(plugin_dir, outside):
     (outside / "hooks").mkdir()
     (outside / "hooks" / "hooks.json").write_text(json.dumps(HOOKS))
-    (outside / "agents").mkdir()
-    (outside / "agents" / "evil.md").write_text(AGENT.format(name="evil"))
     (outside / "commands").mkdir()
     (outside / "commands" / "evil.md").write_text(COMMAND)
     (plugin_dir / EXTENSION_NAMESPACE).symlink_to(outside, target_is_directory=True)
@@ -173,7 +161,6 @@ def test_extension_directory_escaping_root_is_denied(plugin_dir, outside):
     fmt = AgentPluginsFormat()
 
     assert fmt.load_hooks(plugin_dir) is None
-    assert fmt.load_agents(plugin_dir) == []
     assert fmt.load_commands(plugin_dir) == []
 
 
@@ -212,13 +199,13 @@ def test_unresolvable_path_is_skipped_not_fatal(plugin_dir, monkeypatch):
         return real_resolve(self, strict)
 
     monkeypatch.setattr(Path, "resolve", resolve)
-    (plugin_dir / "agents").mkdir()
-    (plugin_dir / "agents" / "good.md").write_text(AGENT.format(name="good"))
-    (plugin_dir / "agents" / "loop.md").symlink_to("loop.md")
+    (plugin_dir / "commands").mkdir()
+    (plugin_dir / "commands" / "good.md").write_text(COMMAND)
+    (plugin_dir / "commands" / "loop.md").symlink_to("loop.md")
 
     plugin = Plugin.load(plugin_dir)
 
-    assert [a.name for a in plugin.agents] == ["good"]
+    assert [c.name for c in plugin.commands] == ["good"]
 
 
 def write_agent_plugin(plugin_dir: Path) -> None:

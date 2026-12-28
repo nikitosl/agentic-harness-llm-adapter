@@ -32,13 +32,13 @@ class SendMessageDummyAgent(AgentBase):
         llm = LLM(
             model="gpt-4o-mini", api_key=SecretStr("test-key"), usage_id="test-llm"
         )
-        super().__init__(llm=llm, tools=[], agent_context=agent_context)
+        super().__init__(llm=llm, agent_context=agent_context)
 
     def init_state(
         self, state: ConversationState, on_event: ConversationCallbackType
     ) -> None:
         event = SystemPromptEvent(
-            source="agent", system_prompt=TextContent(text="dummy"), tools=[]
+            source="agent", system_prompt=TextContent(text="dummy")
         )
         on_event(event)
 
@@ -222,7 +222,6 @@ async def test_acp_arun_accepts_user_message_while_step_is_in_flight(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=4,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
 
@@ -286,7 +285,6 @@ async def test_acp_arun_marks_queued_message_running_after_finish_gap(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=4,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
 
@@ -344,7 +342,6 @@ async def test_acp_arun_processes_multiple_queued_messages_fifo(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=4,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
 
@@ -398,7 +395,6 @@ async def test_acp_arun_processes_initial_queued_messages_fifo(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("queued one")
     conversation.send_message("queued two")
@@ -439,7 +435,6 @@ async def test_acp_arun_does_not_reprompt_when_cursor_is_current(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("already processed")
     conversation.state.agent_state = {
@@ -476,7 +471,6 @@ async def test_acp_arun_recovers_when_persisted_cursor_is_missing(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("surviving message")
     surviving_message_id = conversation.state.last_user_message_id
@@ -523,7 +517,6 @@ async def test_acp_arun_sends_stop_hook_feedback_to_acp(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
 
@@ -571,7 +564,6 @@ async def test_acp_arun_rechecks_messages_before_finishing(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("already processed")
     conversation.state.agent_state = {
@@ -637,7 +629,6 @@ async def test_acp_arun_does_not_commit_cursor_on_explicit_interrupt(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("cancel me")
     first_message_id = conversation.state.last_user_message_id
@@ -682,7 +673,6 @@ async def _interrupt_first_prompt_then_resume(
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=4,
-        stuck_detection=False,
     )
     conversation.send_message("cancel me")
     prompt_started = asyncio.Event()
@@ -772,7 +762,6 @@ async def test_acp_arun_stays_in_step_after_interrupt_then_superseding_message(
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=4,
-        stuck_detection=False,
     )
     prompt_started = asyncio.Event()
     prompts_seen: list[str] = []
@@ -834,7 +823,6 @@ async def test_acp_arun_commits_cursor_when_cancelled_prompt_completed(tmp_path)
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("complete during cancel")
     first_message_id = conversation.state.last_user_message_id
@@ -880,7 +868,6 @@ async def test_acp_arun_resumes_queued_messages_fifo_after_iteration_cap(tmp_pat
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=1,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
 
@@ -934,7 +921,6 @@ async def test_acp_arun_stops_after_agent_sets_error(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=3,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
     prompts_seen: list[str] = []
@@ -969,7 +955,6 @@ async def test_acp_arun_leaves_queued_message_idle_at_iteration_cap(tmp_path):
         agent=agent,
         workspace=str(tmp_path),
         max_iteration_per_run=1,
-        stuck_detection=False,
     )
     conversation.send_message("initial request")
 
@@ -1178,7 +1163,6 @@ def test_user_message_reaches_callbacks_before_its_state_update(tmp_path):
         workspace=str(tmp_path),
         persistence_dir=str(tmp_path / "conv"),
         callbacks=[seen.append],
-        visualizer=None,
     )
     conversation._state.set_on_state_change(conversation._on_event)
     seen.clear()

@@ -2,7 +2,8 @@
 
 Memory resolution mirrors project skills: AgentContext cannot read the
 workspace at validation time, so LocalConversation loads the MEMORY.md indexes
-on the first ``send_message()`` and the result lands in the SystemPromptEvent.
+on the first ``send_message()`` and the result lands in the agent's context,
+which renders it into the system message suffix.
 """
 
 from pathlib import Path
@@ -13,10 +14,9 @@ import pytest
 from openhands.sdk.context.agent_context import AgentContext
 from openhands.sdk.context.memory import MEMORY_INDEX_RELPATH
 from openhands.sdk.conversation.impl.local_conversation import LocalConversation
-from openhands.sdk.event import SystemPromptEvent
 from openhands.sdk.llm import Message, TextContent
-from openhands.sdk.testing import TestLLM
 from tests.fixtures.agents import FixtureAgent
+from tests.fixtures.test_llm import TestLLM
 
 
 @pytest.fixture(autouse=True)
@@ -36,8 +36,6 @@ def _agent(agent_context: AgentContext) -> FixtureAgent:
             [Message(role="assistant", content=[TextContent(text="ok")])],
             model="test-model",
         ),
-        tools=[],
-        include_default_tools=[],
         agent_context=agent_context,
     )
 
@@ -48,9 +46,8 @@ def _write_memory_index(workspace: Path, text: str) -> None:
     index.write_text(text)
 
 
-def _system_prompt_event(
-    tmp_path: Path, agent_context: AgentContext
-) -> SystemPromptEvent:
+def _system_message_suffix(tmp_path: Path, agent_context: AgentContext) -> str:
+    """The system message suffix of the agent after the first message."""
     conversation = LocalConversation(
         agent=_agent(agent_context),
         workspace=tmp_path / "workspace",
@@ -59,9 +56,9 @@ def _system_prompt_event(
     )
     try:
         conversation.send_message("hi")
-        return next(
-            e for e in conversation.state.events if isinstance(e, SystemPromptEvent)
-        )
+        context = conversation.agent.agent_context
+        assert context is not None
+        return context.get_system_message_suffix() or ""
     finally:
         conversation.close()
 
@@ -70,33 +67,28 @@ def test_load_memory_flag_injects_memory_into_system_prompt(tmp_path: Path):
     workspace = tmp_path / "workspace"
     _write_memory_index(workspace, "- SENTINEL_MEMORY_789\n")
 
-    event = _system_prompt_event(tmp_path, AgentContext(load_memory=True))
+    suffix = _system_message_suffix(tmp_path, AgentContext(load_memory=True))
 
-    assert event.dynamic_context is not None
-    assert "<MEMORY_CONTEXT>" in event.dynamic_context.text
-    assert "SENTINEL_MEMORY_789" in event.dynamic_context.text
-    assert "persistent memory that survives across sessions" in event.system_prompt.text
+    assert "<MEMORY_CONTEXT>" in suffix
+    assert "SENTINEL_MEMORY_789" in suffix
 
 
 def test_load_memory_flag_off_ignores_memory_files(tmp_path: Path):
     workspace = tmp_path / "workspace"
     _write_memory_index(workspace, "- SENTINEL_MEMORY_789\n")
 
-    event = _system_prompt_event(tmp_path, AgentContext())
+    suffix = _system_message_suffix(tmp_path, AgentContext())
 
-    dynamic = event.dynamic_context.text if event.dynamic_context else ""
-    assert "SENTINEL_MEMORY_789" not in dynamic
-    assert "<MEMORY_CONTEXT>" not in dynamic
-    assert "Use `AGENTS.md` under the repository root" in event.system_prompt.text
+    assert "SENTINEL_MEMORY_789" not in suffix
+    assert "<MEMORY_CONTEXT>" not in suffix
 
 
 def test_load_memory_without_memory_files_is_noop(tmp_path: Path):
     (tmp_path / "workspace").mkdir()
 
-    event = _system_prompt_event(tmp_path, AgentContext(load_memory=True))
+    suffix = _system_message_suffix(tmp_path, AgentContext(load_memory=True))
 
-    dynamic = event.dynamic_context.text if event.dynamic_context else ""
-    assert "<MEMORY_CONTEXT>" not in dynamic
+    assert "<MEMORY_CONTEXT>" not in suffix
 
 
 def test_load_memory_failure_does_not_prevent_startup(tmp_path: Path):
@@ -107,7 +99,6 @@ def test_load_memory_failure_does_not_prevent_startup(tmp_path: Path):
         "openhands.sdk.conversation.impl.local_conversation.load_memory",
         side_effect=OSError("disk error"),
     ):
-        event = _system_prompt_event(tmp_path, AgentContext(load_memory=True))
+        suffix = _system_message_suffix(tmp_path, AgentContext(load_memory=True))
 
-    dynamic = event.dynamic_context.text if event.dynamic_context else ""
-    assert "<MEMORY_CONTEXT>" not in dynamic
+    assert "<MEMORY_CONTEXT>" not in suffix

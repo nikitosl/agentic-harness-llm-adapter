@@ -87,8 +87,7 @@ Routes: `GET /api/conversations/{conversation_id}/workspace`,
   and `getStatus()` (also `OpenHandsClient.vscode`) call the global routes, or
   the conversation-scoped ones when constructed with `conversationId` and the
   server advertises `conversation_runtime_routes_v1`.
-- SDK (Python): no wrapper for these routes; `RemoteWorkspace` reads files
-  through the file routes (F14).
+- SDK (Python): no wrapper for these routes.
 - Configuration: `enable_vscode` (`OH_ENABLE_VSCODE`, default true in the
   server, off in `launch` unless `--vscode`), `vscode_port`
   (`OH_VSCODE_PORT`, default 8001; `launch` picks a free one),

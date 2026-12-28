@@ -8,9 +8,25 @@ import pytest
 from pydantic import SecretStr
 
 from openhands.sdk import LLM, Conversation
+from openhands.sdk.conversation.state import ConversationExecutionStatus
 from openhands.sdk.conversation.types import ConversationID
+from openhands.sdk.event import MessageEvent
 from openhands.sdk.llm import Message, TextContent
 from tests.fixtures.agents import FixtureAgent
+
+
+class _OneCompletionAgent(FixtureAgent):
+    """Answers each turn with one real LLM completion over the conversation."""
+
+    def step(self, conversation, on_event, on_token=None):
+        messages = [
+            event.llm_message
+            for event in conversation.state.events
+            if isinstance(event, MessageEvent)
+        ]
+        response = self.llm.completion(messages=messages)
+        on_event(MessageEvent(source="agent", llm_message=response.message))
+        conversation.state.transition(ConversationExecutionStatus.FINISHED, "replied")
 
 
 @pytest.fixture
@@ -145,18 +161,16 @@ def test_reported_cost_survives_conversation_restart(reported_cost_provider, tmp
     base_url, requests = reported_cost_provider
 
     def make_agent():
-        return FixtureAgent(
+        return _OneCompletionAgent(
             llm=LLM(
                 model="openai/cost-auto",
                 api_key=SecretStr("synthetic-only"),
                 base_url=base_url,
                 usage_id="reported-cost",
                 stream=False,
-                native_tool_calling=True,
                 num_retries=0,
                 max_output_tokens=32,
             ),
-            tools=[],
         )
 
     def make_conversation(conversation_id: ConversationID | None = None):
@@ -165,7 +179,6 @@ def test_reported_cost_survives_conversation_restart(reported_cost_provider, tmp
             workspace=tmp_path,
             persistence_dir=tmp_path / "state",
             delete_on_close=False,
-            visualizer=None,
             max_iteration_per_run=2,
             conversation_id=conversation_id,
         )

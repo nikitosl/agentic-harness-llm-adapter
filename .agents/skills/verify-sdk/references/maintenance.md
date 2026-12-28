@@ -55,8 +55,7 @@ bullet there (`sdk-map run --file Snn --only <ID>` from that worktree's own
 
 `sdk-map owners --target "$TARGET"` routes every changed file to the families
 whose `Source:` prefixes cover it and lists `unowned_product_paths` under
-`openhands-sdk/`, `openhands-tools/` and `openhands-workspace/` that no family
-claims. Map each of those to a family or an explicit reason it is not a
+`openhands-sdk/` that no family claims. Map each of those to a family or an explicit reason it is not a
 feature a program calls (an internal refactor, `utils/`, `io/`). Paths the
 index's "Not mapped" section names come back as `not_mapped`, already
 explained; a path that stays unowned needs a family or a line there. For shared models (events,

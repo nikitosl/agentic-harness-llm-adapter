@@ -27,7 +27,7 @@ Examples: none.
 Preconditions:
 - `uv sync --dev` has run; `control-sdk` is on `PATH` (`export PATH="$PWD/.agents/skills/verify-sdk/scripts:$PATH"`). `sdk-map run` does both.
 
-The programs under `programs/S06/` record every scripted LLM call (`recorder.py`, a `TestLLM` subclass), so checks read the exact system blocks and user messages the SDK sent. All of them except `S06/context_block` still drive the retired built-in agent (`Agent`, `openhands.sdk.testing.TestLLM`) and must be rewritten around `ACPAgent` (for example with `programs/S21/fake_acp.py`) before these recipes can pass.
+The programs under `programs/S06/` record every scripted LLM call (`recorder.py`, a `TestLLM` subclass), so checks read the exact system blocks and user messages the SDK sent. All of them except `S06/context_block` were written for the retired built-in agent, whose `Agent` and `openhands.sdk.testing.TestLLM` no longer exist, so they fail on import and must be rewritten around `ACPAgent` (for example with `programs/S21/fake_acp.py`) before these recipes can pass.
 
 - **What the model is sent from an `AgentContext` (`S06.context-suffixes`, `S06.context-skills`, `S06.context-secrets`, `S06.context-datetime`).** A conversation whose context has an always-on skill, a keyword skill, a disabled skill, both suffixes, two secrets and a fixed date runs three scripted turns: the keyword (in another case), the keyword again, and a plain message.
   ```sh

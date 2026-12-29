@@ -64,6 +64,16 @@ def test_system_prompt_event_serialization() -> None:
     assert deserialized == event
 
 
+def test_system_prompt_event_still_sends_empty_tools() -> None:
+    """Clients on released SDKs require `tools`, so it is sent empty."""
+    event = SystemPromptEvent(system_prompt=TextContent(text="prompt"))
+
+    data = event.model_dump(mode="json")
+
+    assert data["tools"] == []
+    assert SystemPromptEvent.model_validate(data) == event
+
+
 def test_action_event_serialization() -> None:
     """Test ActionEvent serialization/deserialization."""
     action = EventsSerializationMockAction()

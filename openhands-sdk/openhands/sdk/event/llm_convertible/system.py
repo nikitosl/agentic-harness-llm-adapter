@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, computed_field
 from rich.text import Text
 
 from openhands.sdk.event.base import N_CHAR_PREVIEW, LLMConvertibleEvent
@@ -34,6 +34,15 @@ class SystemPromptEvent(LLMConvertibleEvent):
             "the system message (not cached)."
         ),
     )
+
+    # Not `deprecated=`: pydantic would then warn on every serialization.
+    @computed_field(
+        description="Always empty. Sent only because released SDKs, such as "
+        "the one Canvas automation runs use, require it when reading the event.",
+    )
+    @property
+    def tools(self) -> list:
+        return []
 
     @property
     def visualize(self) -> Text:

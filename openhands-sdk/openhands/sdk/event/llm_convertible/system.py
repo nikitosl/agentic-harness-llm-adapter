@@ -36,9 +36,14 @@ class SystemPromptEvent(LLMConvertibleEvent):
     )
 
     # Not `deprecated=`: pydantic would then warn on every serialization.
+    # The schema declares an array that cannot hold anything, not untyped items.
     @computed_field(
         description="Always empty. Sent only because released SDKs, such as "
         "the one Canvas automation runs use, require it when reading the event.",
+        json_schema_extra={
+            "items": {"type": "object", "additionalProperties": False},
+            "maxItems": 0,
+        },
     )
     @property
     def tools(self) -> list:

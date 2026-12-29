@@ -64,6 +64,42 @@ def test_system_prompt_event_serialization() -> None:
     assert deserialized == event
 
 
+def test_system_prompt_event_still_sends_empty_tools() -> None:
+    """Clients on released SDKs require `tools`, so it is sent empty."""
+    event = SystemPromptEvent(system_prompt=TextContent(text="prompt"))
+
+    data = event.model_dump(mode="json")
+
+    assert data["tools"] == []
+    assert SystemPromptEvent.model_validate(data) == event
+
+
+def test_system_prompt_event_schema_declares_tools_always_empty() -> None:
+    """The API schema says what `tools` holds: nothing, not untyped items."""
+    schema = SystemPromptEvent.model_json_schema(mode="serialization")
+
+    tools = schema["properties"]["tools"]
+
+    assert tools["type"] == "array"
+    assert tools["maxItems"] == 0
+    assert tools["items"] != {}
+
+
+def test_system_prompt_event_loads_stored_tools_and_sends_them_empty() -> None:
+    """Events stored before the field was retired carry real tool definitions."""
+    stored = {
+        "kind": "SystemPromptEvent",
+        "source": "agent",
+        "system_prompt": {"type": "text", "text": "prompt"},
+        "tools": [{"name": "terminal", "description": "Run commands"}],
+    }
+
+    event = SystemPromptEvent.model_validate(stored)
+
+    assert event.system_prompt.text == "prompt"
+    assert event.model_dump(mode="json")["tools"] == []
+
+
 def test_action_event_serialization() -> None:
     """Test ActionEvent serialization/deserialization."""
     action = EventsSerializationMockAction()
